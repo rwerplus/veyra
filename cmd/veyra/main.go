@@ -90,9 +90,22 @@ func runDesktop() error {
 		return err
 	}
 	defer client.Close()
-	defer stopOwnedDaemon(childCmd)
-
-	return vapp.RunGUI(ctx, client)
+	guiErr := vapp.RunGUI(ctx, client)
+	if childCmd == nil {
+		return guiErr
+	}
+	// An owned daemon must restore the system proxy over authenticated IPC
+	// before we can terminate it. Windows does not support sending Interrupt
+	// to a process in the same way as Unix; forced kill cannot restore settings.
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	if err := client.StopCore(cleanupCtx); err != nil {
+		// Leave the daemon running instead of intentionally stranding the
+		// machine's proxy configuration. The next launch can reconnect.
+		return errors.Join(guiErr, fmt.Errorf("系统代理恢复未确认，守护进程保留供重试: %w", err))
+	}
+	stopOwnedDaemon(childCmd)
+	return guiErr
 }
 
 // ensureDaemonClient connects to an existing Veyra Core Daemon over local IPC,

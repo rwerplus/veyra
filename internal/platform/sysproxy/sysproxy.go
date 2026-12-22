@@ -1,7 +1,8 @@
 package sysproxy
 
 import (
-	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -42,7 +43,7 @@ func (c Config) Endpoint() string {
 	if host == "" || host == "0.0.0.0" {
 		host = "127.0.0.1"
 	}
-	return fmt.Sprintf("%s:%d", host, c.Port)
+	return net.JoinHostPort(host, strconv.Itoa(c.Port))
 }
 
 // MemoryManager is an in-memory sysproxy Manager for tests and headless environments.

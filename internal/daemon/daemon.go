@@ -189,13 +189,14 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if d.cancel != nil {
 		d.cancel()
 	}
-	_ = d.sysproxy.Restore()
-	_ = d.engine.Stop()
+	proxyErr := d.sysproxy.Restore()
+	engineErr := d.engine.Stop()
+	var serverErr error
 	if d.srv != nil {
-		_ = d.srv.Shutdown(ctx)
+		serverErr = d.srv.Shutdown(ctx)
 	}
 	d.wg.Wait()
-	return d.repo.Close()
+	return errors.Join(proxyErr, engineErr, serverErr, d.repo.Close())
 }
 
 func (d *Daemon) authMiddleware(next http.Handler) http.Handler {
@@ -460,12 +461,19 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	d.mu.Unlock()
 
 	if settings.AutoSetSystemProxy && !req.PreserveProxyMode {
-		_ = d.sysproxy.Apply(sysproxy.Config{
+		if err := d.sysproxy.Apply(sysproxy.Config{
 			Enabled: true,
 			Host:    settings.MixedListenAddr,
 			Port:    settings.MixedPort,
 			Bypass:  settings.SystemProxyBypass,
-		})
+		}); err != nil {
+			// The core did start, but the operating system did not accept
+			// our proxy settings. Publish the actual state and surface failure.
+			d.appendLog("error", "sysproxy", "核心已启动，但系统代理设置失败")
+			d.emitStatus(ctx)
+			writeError(w, http.StatusInternalServerError, "核心已启动，但系统代理设置失败: "+err.Error())
+			return
+		}
 	}
 
 	d.appendLog("info", "daemon", fmt.Sprintf("已连接节点 %q (%s %s:%d)，本地混合端口 %d", profile.Name, profile.Protocol, profile.Address, profile.Port, settings.MixedPort))
@@ -480,7 +488,14 @@ func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	_ = d.sysproxy.Restore()
+	if err := d.sysproxy.Restore(); err != nil {
+		// Stopping a still-configured proxy may leave the machine offline.
+		// Keep the core available and let the caller retry restoration.
+		d.appendLog("error", "sysproxy", "恢复系统代理失败，核心未停止")
+		d.emitStatus(r.Context())
+		writeError(w, http.StatusInternalServerError, "恢复系统代理失败，核心未停止: "+err.Error())
+		return
+	}
 	if err := d.engine.Stop(); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -525,18 +540,29 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 
 	if req.SystemProxy != nil {
 		if *req.SystemProxy {
+			if !d.engine.Running() {
+				writeError(w, http.StatusConflict, "请先启动代理核心")
+				return
+			}
 			if _, err := builder.SafeListenAddr(settings); err != nil {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
 		}
-		if err := d.sysproxy.Apply(sysproxy.Config{
-			Enabled: *req.SystemProxy,
-			Host:    settings.MixedListenAddr,
-			Port:    settings.MixedPort,
-			Bypass:  settings.SystemProxyBypass,
-		}); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		var proxyErr error
+		if *req.SystemProxy {
+			proxyErr = d.sysproxy.Apply(sysproxy.Config{
+				Enabled: true, Host: settings.MixedListenAddr, Port: settings.MixedPort,
+				Bypass: settings.SystemProxyBypass,
+			})
+		} else {
+			// Restore only the manager's owned state, never blindly
+			// disable a proxy set by another application.
+			proxyErr = d.sysproxy.Restore()
+		}
+		if proxyErr != nil {
+			d.emitStatus(ctx)
+			writeError(w, http.StatusInternalServerError, proxyErr.Error())
 			return
 		}
 		d.appendLog("info", "sysproxy", fmt.Sprintf("系统代理已切换为 %v (%s:%d)", *req.SystemProxy, settings.MixedListenAddr, settings.MixedPort))

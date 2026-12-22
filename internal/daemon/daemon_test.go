@@ -78,6 +78,7 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 		t.Fatalf("GetSettings: %v", err)
 	}
 	settings.MixedPort = pickFreePort(t)
+	settings.AutoSetSystemProxy = true // opt in explicitly for this isolated fake-manager test
 	if err := client.UpdateSettings(ctx, settings); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}

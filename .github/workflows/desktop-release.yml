@@ -188,9 +188,12 @@ jobs:
           # Run both scans; report transitively affected modules separately
           # from vulnerabilities in symbols reachable in this build.
           set +e
-          govulncheck -db https://vuln.go.dev -tags "$BUILD_TAGS" -scan symbol ./... 2>&1 | tee qa-report/govulncheck-symbol.txt
+          govulncheck -db https://vuln.go.dev -show verbose -tags "$BUILD_TAGS" -scan symbol ./... 2>&1 | tee qa-report/govulncheck-symbol.txt
           symbol_status=${PIPESTATUS[0]}
-          govulncheck -db https://vuln.go.dev -scan module 2>&1 | tee qa-report/govulncheck-module.txt
+          # Module-only mode in v1.11.0 rejects package patterns (including ./...).
+          # With no pattern it loads the current Go package and its imports, so
+          # enter the real executable package instead of the Go-file-free root.
+          govulncheck -C cmd/veyra -db https://vuln.go.dev -show verbose -tags "$BUILD_TAGS" -scan module 2>&1 | tee qa-report/govulncheck-module.txt
           module_status=${PIPESTATUS[0]}
           set -e
           printf 'symbol_exit=%s\nmodule_exit=%s\n' "$symbol_status" "$module_status" | tee qa-report/security-result.txt

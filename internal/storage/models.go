@@ -134,7 +134,7 @@ func DefaultSettings() GlobalSettings {
 		LogLevel:              "info",
 		ActiveGroupID:         1,
 		ActiveRoutingID:       1,
-		AutoSetSystemProxy:    true,
+		AutoSetSystemProxy:    false,
 		MinimizeToTrayOnClose: true,
 		TUNStack:              "mixed",
 		DNSLeakProtect:        false,

@@ -154,7 +154,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				vcomp.HairlineH(t)
 				vcomp.SettingsRow(
 					"连接节点时自动开启系统代理",
-					"启动代理核心后自动写入系统代理设置，断开或退出时自动还原",
+					"仅在系统支持且能安全恢复时设置",
 					t,
 					func() {
 						state.AutoSysProxySwitch = s.AutoSetSystemProxy

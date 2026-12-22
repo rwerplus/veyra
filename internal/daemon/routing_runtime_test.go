@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,12 +24,18 @@ import (
 // A small loopback-only upstream. It acknowledges SOCKS CONNECT but never
 // performs DNS or connects anywhere else. Its distinct reply identifies the
 // actual outbound that delivered the payload, not merely the selected config.
-func markerEndpoint(t *testing.T, marker byte, socks bool) net.Listener {
+type markerListener struct {
+	net.Listener
+	accepted atomic.Int64
+}
+
+func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	fixture := &markerListener{Listener: ln}
 	t.Cleanup(func() { _ = ln.Close() })
 	go func() {
 		for {
@@ -36,6 +43,7 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) net.Listener {
 			if err != nil {
 				return
 			}
+			fixture.accepted.Add(1)
 			go func() {
 				defer c.Close()
 				_ = c.SetDeadline(time.Now().Add(10 * time.Second))
@@ -87,7 +95,7 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) net.Listener {
 			}()
 		}
 	}()
-	return ln
+	return fixture
 }
 
 const markerPayload = "GET /fixture HTTP/1.1\r\nHost: runtime-test.invalid\r\n\r\n"
@@ -164,8 +172,22 @@ func routedMarkerHandshake(t *testing.T, mixedPort int, host string, port int, e
 	return c
 }
 
-func expectSocksRejected(t *testing.T, mixedPort int, host string) {
+// A sniffing inbound can acknowledge SOCKS CONNECT before it evaluates routing.
+// Verify that the complete protocol exchange ends without a single application
+// byte, and that the request did not reach any local outbound fixture.
+func expectSocksRejected(t *testing.T, mixedPort int, host string, outbounds ...*markerListener) {
 	t.Helper()
+	before := make([]int64, len(outbounds))
+	for i, listener := range outbounds {
+		before[i] = listener.accepted.Load()
+	}
+	defer func() {
+		for i, listener := range outbounds {
+			if got := listener.accepted.Load(); got != before[i] {
+				t.Errorf("blocked request %s reached outbound %d: accepts %d -> %d", host, i, before[i], got)
+			}
+		}
+	}()
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", mixedPort), 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -181,16 +203,61 @@ func expectSocksRejected(t *testing.T, mixedPort int, host string) {
 	}
 	req := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
 	req = binary.BigEndian.AppendUint16(req, 443)
+	// Real data with the SAME Host, rather than a contradictory sniffed domain.
+	// Enough bytes to elicit a marker from either fixture on an accidental route.
+	req = append(req, fmt.Sprintf("GET /blocked-fixture HTTP/1.1\r\nHost: %s\r\n\r\n", host)...)
 	if _, err = c.Write(req); err != nil {
 		t.Fatal(err)
 	}
-	_, err = io.ReadFull(c, response)
-	if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatalf("reject timed out: %s", host)
+	closed := func(err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("blocked stream was not closed")
+		}
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			t.Fatalf("reject timed out: %s", host)
+		}
 	}
-	if err == nil && (response[0] != 5 || response[1] == 0) {
-		t.Fatalf("blocked domain unexpectedly opened: %s %v", host, response)
+	// Sniff may cause an early success reply; a normal CONNECT failure reply or
+	// immediate EOF/reset is also valid. In every case require actual closure.
+	head := make([]byte, 4)
+	n, err := io.ReadFull(c, head)
+	if err != nil {
+		if n != 0 && head[0] != 5 {
+			t.Fatalf("unexpected non-SOCKS bytes: %v", head[:n])
+		}
+		closed(err)
+		return
 	}
+	if head[0] != 5 || head[2] != 0 {
+		t.Fatalf("invalid SOCKS reply: %v", head)
+	}
+	var addressLen int
+	switch head[3] {
+	case 1:
+		addressLen = 4
+	case 4:
+		addressLen = 16
+	case 3:
+		b := make([]byte, 1)
+		if _, err = io.ReadFull(c, b); err != nil {
+			t.Fatal(err)
+		}
+		addressLen = int(b[0])
+	default:
+		t.Fatalf("invalid bound address: %v", head)
+	}
+	if _, err = io.CopyN(io.Discard, c, int64(addressLen+2)); err != nil {
+		t.Fatal(err)
+	}
+	// Whether the SOCKS response indicated success or failure, application data
+	// is forbidden. A response byte proves forwarding; a timeout proves neither.
+	data := make([]byte, 1)
+	n, err = c.Read(data)
+	if n != 0 {
+		t.Fatalf("blocked domain %s delivered application data: %x", host, data[:n])
+	}
+	closed(err)
 }
 
 func findLiveConnection(t *testing.T, ctx context.Context, client *api.Client, match func(api.ActiveConnection) bool) api.ActiveConnection {
@@ -322,7 +389,7 @@ func TestRuntimeRoutingApplyModesAndRollback(t *testing.T) {
 		if err != nil || r.Action != "block" {
 			t.Fatalf("rule tester must predict reject for %s: %+v %v", domain, r, err)
 		}
-		expectSocksRejected(t, settings.MixedPort, domain)
+		expectSocksRejected(t, settings.MixedPort, domain, direct, a, b)
 	}
 
 	// Real payload via named node, recorded in live IPC metadata.
