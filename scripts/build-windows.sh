@@ -3,9 +3,9 @@ set -euo pipefail
 
 mkdir -p dist
 
-BUILD_TAGS=""
+BUILD_TAGS="with_clash_api"
 if [[ "${1:-}" == "--full" ]]; then
-  BUILD_TAGS="with_quic,with_utls,with_wireguard,with_gvisor"
+  BUILD_TAGS="with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api"
   echo "[Veyra] Building Windows .exe with full protocol tags (${BUILD_TAGS})..."
 else
   echo "[Veyra] Building standard pure-Go Windows .exe (no console window)..."

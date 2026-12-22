@@ -23,6 +23,7 @@ import (
 	"veyra/internal/ui/pages/settings"
 	"veyra/internal/ui/pages/subscriptions"
 	"veyra/internal/ui/pages/tools"
+	"veyra/internal/ui/pages/update"
 	"veyra/internal/ui/theme"
 )
 
@@ -62,6 +63,8 @@ type Workbench struct {
 	ToolsState         tools.State
 	SettingsState      settings.State
 	CoresState         cores.State
+	AppUpdateState     update.State
+	AppUpdateBackend   update.Backend
 	PoliciesState      policies.State
 	PolicyPending      bool
 	policyResult       chan error
@@ -473,6 +476,7 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnSaveSettings: wb.saveSettings,
 			OnSetTheme:     wb.setThemeMode,
 			OnSetAccent:    wb.setAccentColor,
+			OnUpdatePage:   func() { update.View(&wb.AppUpdateState, wb.AppUpdateBackend, t, wb.RequestRedraw) },
 		})
 	}
 }

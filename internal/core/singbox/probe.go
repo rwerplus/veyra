@@ -38,7 +38,7 @@ func probeConfig(ctx context.Context, raw []byte, endpoint string) (int, error) 
 		return 0, err
 	}
 	opts.Inbounds = nil
-	instance, err := box.New(box.Options{Context: ctx, Options: opts, PlatformLogWriter: platformDiagnostics{}})
+	instance, err := box.New(box.Options{Context: ctx, Options: opts})
 	if err != nil {
 		return 0, err
 	}

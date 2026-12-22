@@ -31,7 +31,7 @@ concurrency:
 env:
   GOTOOLCHAIN: local
   GOFLAGS: -mod=readonly
-  BUILD_TAGS: with_quic,with_utls,with_wireguard,with_gvisor
+  BUILD_TAGS: with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api
   GOVULNCHECK_VERSION: v1.11.0
   # Go 1.26.12 includes security fixes absent from 1.26.0. Maintain as new
   # security patch releases are issued; go.mod still defines the minimum.
@@ -137,6 +137,16 @@ jobs:
             export CGO_LDFLAGS="-mmacosx-version-min=13.0"
           fi
           go test -tags "$BUILD_TAGS" -timeout 15m -run '^TestOfficialCoreRuntime$' -v ./internal/core/external
+
+      - name: Verify official client update download without installation
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          VEYRA_TEST_APP_UPDATE_DOWNLOAD: '1'
+        run: go test -tags "$BUILD_TAGS" -timeout 10m -run '^TestOfficialReleaseDownloadIntegration$' -v ./internal/appupdate
 
       - uses: actions/upload-artifact@v4
         if: hashFiles('LICENSE') != ''

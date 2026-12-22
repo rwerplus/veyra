@@ -18,10 +18,11 @@ $ldflags = "-s -w -H=windowsgui"
 $args = @("build", "-trimpath", "-ldflags", $ldflags)
 
 if ($FullTags) {
-    Write-Host "[Veyra] 正在构建完整协议版 Windows 桌面程序 (with_quic,with_utls,with_wireguard,with_gvisor)..." -ForegroundColor Cyan
-    $args += @("-tags", "with_quic,with_utls,with_wireguard,with_gvisor")
+    Write-Host "[Veyra] 正在构建完整协议版 Windows 桌面程序 (with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api)..." -ForegroundColor Cyan
+    $args += @("-tags", "with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api")
 } else {
     Write-Host "[Veyra] 正在构建标准纯 Go Windows 桌面程序..." -ForegroundColor Cyan
+    $args += @("-tags", "with_clash_api")
 }
 
 $args += @("-o", "dist/veyra.exe", "./cmd/veyra")

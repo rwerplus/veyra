@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/vivaui/viva/ui/desktop"
 
 	"veyra/internal/api"
+	"veyra/internal/appupdate"
 	"veyra/internal/brand"
 	"veyra/internal/store"
 	"veyra/internal/ui/layout"
@@ -20,7 +22,7 @@ import (
 
 // RunGUI launches the GPU-native Viva desktop application connected to the
 // isolated Core Daemon over authenticated local IPC.
-func RunGUI(ctx context.Context, client *api.Client) error {
+func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) error {
 	inv := &vivaapp.Invalidator{}
 	st := store.New(client, func() {
 		inv.Invalidate()
@@ -44,6 +46,8 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 	)
 
 	wb.RequestRedraw = func() { inv.Invalidate() }
+	wb.AppUpdateBackend = appupdate.New(filepath.Join(dataDir, "updates"), version)
+	wb.AppUpdateState.Init(version)
 
 	var (
 		winMu    sync.Mutex

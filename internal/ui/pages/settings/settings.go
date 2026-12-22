@@ -20,12 +20,14 @@ type Actions struct {
 	OnSaveSettings func(next storage.GlobalSettings)
 	OnSetTheme     func(mode string)
 	OnSetAccent    func(accentID string)
+	OnUpdatePage   func()
 }
 
 // State holds persistent form & switch bindings for 系统设置.
 type State struct {
 	MixedPortText string
 	Loaded        bool
+	Tab           string
 
 	AutoSysProxySwitch bool
 	MinToTraySwitch    bool
@@ -40,6 +42,33 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		state.Loaded = true
 	}
 
+	if state.Tab == "" {
+		state.Tab = "appearance"
+	}
+	ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
+		for _, tab := range []struct{ id, label string }{{"appearance", "外观"}, {"general", "常规"}, {"connection", "连接"}, {"update", "更新"}, {"logs", "日志"}, {"diagnostics", "诊断"}} {
+			vcomp.ModeChoice(tab.label, state.Tab == tab.id, false, t, func() { state.Tab = tab.id })
+		}
+	})
+	switch state.Tab {
+	case "update":
+		if act.OnUpdatePage != nil {
+			act.OnUpdatePage()
+		}
+		return
+	case "general":
+		renderGeneral(state, s, t, act)
+		return
+	case "logs":
+		renderLogSettings(s, t, act)
+		return
+	case "diagnostics":
+		renderDiagnostics(snap, t)
+		return
+	case "connection":
+		renderConnection(state, s, t, act)
+		return
+	}
 	// 1. Theme Mode & 6 Accent Swatches
 	vcomp.SectionCard(
 		"外观与主题强调色",
@@ -139,6 +168,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		},
 	)
 
+}
+
+func renderConnection(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
 	// 2. Inbound & Network Preferences
 	vcomp.SectionCard(
 		"入站端口与系统代理",
@@ -186,12 +218,13 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		},
 	)
 
-	// Unimplemented network controls must never suggest protection is active.
-	vcomp.SectionCard("网络防护", "", t, nil, func() {
+	vcomp.SectionCard("网络接管", "", t, nil, func() {
 		vcomp.SettingsRow("TUN 模式", "尚未完成路由、DNS 与权限验收", t, func() { vcomp.TogglePill("TUN（未开放）", false, false, false, t, func() {}) })
-		vcomp.SettingsRow("断网保护", "尚未实现", t, nil)
-		vcomp.SettingsRow("DNS 防泄漏 / 严格路由", "尚未验证", t, nil)
-		vcomp.HairlineH(t)
+	})
+}
+
+func renderGeneral(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
+	vcomp.SectionCard("窗口与托盘", "", t, nil, func() {
 		vcomp.SettingsRow("关闭窗口时最小化到托盘", "", t, func() {
 			state.MinToTraySwitch = s.MinimizeToTrayOnClose
 			if vcomp.Switch(&state.MinToTraySwitch, "最小化到托盘", t) && act.OnSaveSettings != nil {
@@ -201,21 +234,30 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			}
 		})
 	})
-
-	// 4. Core Engine & Runtime Metadata
-	vcomp.SectionCard(
-		"核心引擎与跨平台架构信息",
-		"",
-		t,
-		nil,
-		func() {
-			ui.Row().FillWidth().Gap(12).Children(func() {
-				vcomp.StatCard("当前核心", snap.Status.CoreType+" "+snap.Status.CoreVersion, "版本管理见「内核管理」", t.Accent, t)
-				vcomp.StatCard("图形界面引擎", "Viva 0.7 GPU", "原生系统窗口", t.Success, t)
-				vcomp.StatCard("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), "原生客户端", t.Violet, t)
-			})
-		},
-	)
+}
+func renderLogSettings(s storage.GlobalSettings, t theme.Tokens, act Actions) {
+	vcomp.SectionCard("核心日志级别", "下次核心启动或重新应用配置生效", t, nil, func() {
+		ui.Row().Gap(6).Children(func() {
+			for _, level := range []string{"debug", "info", "warn", "error"} {
+				vcomp.ModeChoice(level, s.LogLevel == level, false, t, func() {
+					if act.OnSaveSettings != nil {
+						next := s
+						next.LogLevel = level
+						act.OnSaveSettings(next)
+					}
+				})
+			}
+		})
+	})
+}
+func renderDiagnostics(snap store.Snapshot, t theme.Tokens) {
+	vcomp.SectionCard("运行诊断", "", t, nil, func() {
+		vcomp.SettingsRow("当前核心", snap.Status.CoreType+" "+snap.Status.CoreVersion, t, nil)
+		vcomp.SettingsRow("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), t, nil)
+		vcomp.SettingsRow("系统代理", fmt.Sprintf("%v", snap.Status.SystemProxy), t, nil)
+		vcomp.SettingsRow("混合代理端口", fmt.Sprintf("%d", snap.Status.MixedPort), t, nil)
+		vcomp.SettingsRow("实际核心运行", fmt.Sprintf("%v", snap.Status.Running), t, nil)
+	})
 }
 
 func renderModeButton(label, mode, active string, onSet func(string)) {

@@ -13,6 +13,7 @@ import (
 
 	"veyra/internal/api"
 	vapp "veyra/internal/app"
+	"veyra/internal/core/overlayjs"
 	"veyra/internal/ctl"
 	"veyra/internal/daemon"
 )
@@ -20,6 +21,9 @@ import (
 var version = "0.1.0-m1"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == overlayjs.WorkerArg {
+		os.Exit(overlayjs.ServeWorker(os.Stdin, os.Stdout))
+	}
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "veyra: %v\n", err)
 		os.Exit(1)
@@ -90,7 +94,7 @@ func runDesktop() error {
 		return err
 	}
 	defer client.Close()
-	guiErr := vapp.RunGUI(ctx, client)
+	guiErr := vapp.RunGUI(ctx, client, version, ep.DataDir)
 	if childCmd == nil {
 		return guiErr
 	}

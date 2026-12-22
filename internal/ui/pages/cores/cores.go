@@ -41,6 +41,7 @@ type State struct {
 	Loaded                      bool
 	result                      chan result
 	GroupEditor                 nativeGroupEditor
+	JSEditor                    jsEditor
 }
 
 func (s *State) Open(b Backend, redraw func()) {
@@ -160,7 +161,7 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 			desc = "JSON · 无 Clash 策略组、三态模式或逐连接统计"
 		}
 		ui.Wrap(desc).FillWidth().Color(t.TextSecondary)
-		ui.Wrap("本机代理 · TUN / DNS 防泄漏 / JS 暂未开放").FillWidth().Color(t.TextMuted)
+		ui.Wrap("本机代理 · TUN / DNS 防泄漏 需独立验收").FillWidth().Color(t.TextMuted)
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			if vcomp.Button("检查官方版本").Small().Disabled(busy).Clicked() {
 				kind := s.Kind
@@ -214,9 +215,14 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		}
 	})
 	vcomp.SectionCard("原生配置", "", t, func() {
-		if vcomp.Button("重新读取已保存配置").Small().Secondary().Disabled(busy).Clicked() {
-			s.load(b, redraw)
-		}
+		ui.Row().Gap(6).Items(ui.Center).Children(func() {
+			if vcomp.Button("JS 覆写").Small().Secondary().Disabled(busy || strings.TrimSpace(s.Draft) == "").Clicked() {
+				s.JSEditor.begin(s.Draft, s.Kind)
+			}
+			if vcomp.Button("重新读取已保存配置").Small().Secondary().Disabled(busy).Clicked() {
+				s.load(b, redraw)
+			}
+		})
 	}, func() {
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			if s.Kind == "mihomo" && vcomp.Button("可视化代理组").Secondary().Small().Disabled(busy).Clicked() {
@@ -262,4 +268,5 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		}
 	})
 	s.GroupEditor.render(s, t)
+	s.JSEditor.render(s, t, redraw)
 }

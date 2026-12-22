@@ -24,6 +24,18 @@ try {
     }
     if ((Invoke-Client @("--version") "version") -ne 0) { throw "Packaged version command failed" }
     if ((Get-Content -Raw (Join-Path $Report "version.stdout.txt")) -notmatch '^veyra\s+') { throw "Version output missing" }
+    # Real packaged GUI-subsystem executable must support the isolated worker's
+    # inherited stdin/stdout; console-only go test subprocesses do not prove this.
+    $workerIn = Join-Path $stage "worker-input.json"
+    $workerOut = Join-Path $Report "worker.stdout.json"
+    $workerErr = Join-Path $Report "worker.stderr.txt"
+    $sample = '{"trusted":true,"config":{"rules":[]},"script":"function main(c){c.rules.push(''MATCH,DIRECT'');return c;}","profile_name":"qa"}'
+    [IO.File]::WriteAllText($workerIn, $sample, [Text.UTF8Encoding]::new($false))
+    $worker = Start-Process -FilePath $binary -ArgumentList "__overlay-js-worker" -PassThru -RedirectStandardInput $workerIn -RedirectStandardOutput $workerOut -RedirectStandardError $workerErr
+    if (-not $worker.WaitForExit(10000)) { Stop-Process -Id $worker.Id -Force -ErrorAction SilentlyContinue; throw "Packaged JS worker timed out" }
+    if ($worker.ExitCode -ne 0) { throw "Packaged JS worker failed" }
+    $result = Get-Content -Raw $workerOut | ConvertFrom-Json
+    if ($result.config.rules[0] -ne "MATCH,DIRECT" -or (Test-Path -LiteralPath $env:VEYRA_DATA_DIR)) { throw "Worker output invalid or daemon state created" }
     $daemon = Start-Process -FilePath $binary -ArgumentList "daemon" -PassThru -RedirectStandardOutput (Join-Path $Report "daemon.stdout.txt") -RedirectStandardError (Join-Path $Report "daemon.stderr.txt")
     $ready = $false
     for ($n=1; $n -le 15; $n++) {

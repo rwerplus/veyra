@@ -2,8 +2,11 @@ package singbox
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -20,6 +23,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
+	"veyra/internal/api"
 	"veyra/internal/core/builder"
 )
 
@@ -61,6 +65,7 @@ type Engine struct {
 	started    time.Time
 	tracker    *trafficTracker
 	logSink    LogSink
+	cacheDir   string
 }
 
 // NewEngine creates a new embedded sing-box core manager.
@@ -81,6 +86,44 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 		return err
 	}
 
+	// The official log PlatformWriter in sing-box v1.12.12 also enables
+	// the internal Clash tracker and cache. Keep it strictly listener-free
+	// and private, rather than defaulting to cache.db in the launch directory.
+	var nonce [16]byte
+	if _, err = rand.Read(nonce[:]); err != nil {
+		cancel()
+		return err
+	}
+	cacheDir := filepath.Join(os.TempDir(), "veyra-core-"+hex.EncodeToString(nonce[:]))
+	if err = api.PreparePrivateDir(cacheDir); err != nil {
+		cancel()
+		return fmt.Errorf("prepare core diagnostics cache: %w", err)
+	}
+	cleanupCache := true
+	defer func() {
+		if cleanupCache {
+			_ = os.RemoveAll(cacheDir)
+		}
+	}()
+	cacheFile := filepath.Join(cacheDir, "cache.db")
+	cache, err := os.OpenFile(cacheFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		cancel()
+		return err
+	}
+	if err = cache.Close(); err != nil {
+		cancel()
+		return err
+	}
+	if err = api.SecurePrivateFile(cacheFile); err != nil {
+		cancel()
+		return err
+	}
+	opts.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{Enabled: true, Path: cacheFile}, ClashAPI: &option.ClashAPIOptions{}}
+	if opts.Log == nil {
+		opts.Log = &option.LogOptions{Level: "info"}
+	}
+	opts.Log.Output = os.DevNull // never retain raw logs; user gets the classified callback
 	inst, err := box.New(box.Options{
 		Context:           runCtx,
 		Options:           opts,
@@ -100,6 +143,10 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 
 	if e.instance != nil {
 		_ = e.instance.Close()
+		if e.cacheDir != "" {
+			_ = os.RemoveAll(e.cacheDir)
+			e.cacheDir = ""
+		}
 		if e.cancel != nil {
 			e.cancel()
 		}
@@ -118,6 +165,8 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 	}
 
 	e.instance = inst
+	e.cacheDir = cacheDir
+	cleanupCache = false
 	e.cancel = cancel
 	e.running = true
 	e.configJSON = append([]byte(nil), rawJSON...)
@@ -159,6 +208,10 @@ func (e *Engine) Stop() error {
 		return nil
 	}
 	err := e.instance.Close()
+	if e.cacheDir != "" {
+		_ = os.RemoveAll(e.cacheDir)
+		e.cacheDir = ""
+	}
 	if e.cancel != nil {
 		e.cancel()
 	}
