@@ -113,13 +113,14 @@ func TestRoutingSettingsAndIPLists(t *testing.T) {
 		t.Fatalf("LoadSettings mismatch: %+v, err=%v", s, err)
 	}
 	s.MixedPort = 7890
+	s.TextScalePercent = 140
 	s.ThemeMode = "light"
 	s.ExpertMode = true
 	if err := repo.SaveSettings(ctx, s); err != nil {
 		t.Fatalf("SaveSettings failed: %v", err)
 	}
 	reloaded, err := repo.LoadSettings(ctx)
-	if err != nil || reloaded.MixedPort != 7890 || reloaded.ThemeMode != "light" || !reloaded.ExpertMode {
+	if err != nil || reloaded.TextScalePercent != 140 || reloaded.MixedPort != 7890 || reloaded.ThemeMode != "light" || !reloaded.ExpertMode {
 		t.Fatalf("reloaded settings mismatch: %+v, err=%v", reloaded, err)
 	}
 

@@ -96,11 +96,10 @@ func newHarness(t *testing.T) *testHarness {
 		Theme: &wb.Theme,
 	})
 	cfg := desktop.Configure(page, vivaapp.Config{
-		Title:          "Veyra Headless Test",
-		Width:          1220,
-		Height:         780,
-		WindowMode:     vivaapp.WindowCustomTitlebar,
-		TitlebarHeight: 38,
+		Title:      "Veyra Headless Test",
+		Width:      1220,
+		Height:     780,
+		WindowMode: vivaapp.WindowTitled,
 		OnMinimize: func(minimized bool) {
 			st.SetVisible(!minimized)
 		},
@@ -179,7 +178,7 @@ func (h *testHarness) hasText(substr string) bool {
 	return false
 }
 
-func TestFramelessStartupThemeAndAccentSwitch(t *testing.T) {
+func TestNativeStartupThemeAndAccentSwitch(t *testing.T) {
 	h := newHarness(t)
 
 	if !h.hasText("Veyra") || !h.hasText("节点列表") {
@@ -195,7 +194,7 @@ func TestFramelessStartupThemeAndAccentSwitch(t *testing.T) {
 		t.Fatalf("expected persisted AccentColor=emerald, got %q", got)
 	}
 
-	// Switch Dark -> Light via custom titlebar theme button
+	// Switch Dark -> Light via top action bar theme button
 	h.clickLabel(t, "切换浅色模式")
 	if h.wb.Tokens.IsDark {
 		t.Fatalf("expected theme tokens to switch to light")
@@ -242,7 +241,7 @@ func TestImportShareLinksAndInspectorDrawer(t *testing.T) {
 	}
 }
 
-func TestSevenPagesNavigationAndCommandPalette(t *testing.T) {
+func TestNavigationAndTopBar(t *testing.T) {
 	h := newHarness(t)
 
 	pages := []struct {
@@ -280,29 +279,109 @@ func TestSevenPagesNavigationAndCommandPalette(t *testing.T) {
 		t.Fatalf("expected SidebarCollapsed=false")
 	}
 
-	// Verify top header status toggle pills work end-to-end
-	h.clickLabel(t, "TUN 模式")
-	if h.store.Snapshot().Status.TUNEnabled {
-		t.Fatalf("unsupported TUN must not be shown as enabled")
+	// Unsupported controls are not actionable and there is no global search.
+	for _, label := range []string{"TUN 模式", "断网保护", "打开快捷指令面板"} {
+		if _, ok := h.findHit(t, label); ok {
+			t.Fatalf("unexpected top action %q", label)
+		}
 	}
-	h.clickLabel(t, "断网保护")
-	if h.store.Snapshot().Status.KillSwitch {
-		t.Fatalf("unsupported kill switch must not be shown as enabled")
+	// Both a custom navigation row and a regular native button expose a hand.
+	for _, label := range []string{"节点列表", "全局"} {
+		hit, ok := h.findHit(t, label)
+		if !ok || hit.Cursor != gfx.PointerCursorHand {
+			t.Fatalf("missing hand cursor on %q: %+v", label, hit)
+		}
+		if err := h.driver.Move(hit.Bounds.X+hit.Bounds.Width/2, hit.Bounds.Y+hit.Bounds.Height/2); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if h.driver.Snapshot().Cursor != vivaapp.CursorHand {
+			t.Fatalf("pointer did not change over %q", label)
+		}
+	}
+	h.clickLabel(t, "全局")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := h.driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if h.store.Snapshot().Status.RoutingName == "全局代理" && !h.wb.ModePending {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := h.store.Snapshot().Status.RoutingName; got != "全局代理" {
+		t.Fatalf("mode not applied: %q", got)
 	}
 
-	// Trigger cross-platform Ctrl+K / Cmd+K Command Palette via ShortcutChord
-	handled, err := h.driver.ShortcutChord(ui.Primary, 'k')
-	if err != nil {
-		t.Fatalf("ShortcutChord(Primary, 'k'): %v", err)
+}
+
+func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
+	h := newHarness(t)
+	h.clickLabel(t, "系统设置")
+	labelSize := func() float32 {
+		for _, label := range h.driver.Snapshot().Labels {
+			if label.Value == "界面字号" {
+				return label.FontSize
+			}
+		}
+		t.Fatal("font setting label not rendered")
+		return 0
 	}
-	if !handled {
-		t.Fatalf("expected Primary+K shortcut to be handled")
+	before := labelSize()
+	if before < 15 {
+		t.Fatalf("default font too small: %v", before)
+	}
+	h.clickLabel(t, "放大字号")
+	if err := h.driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	if got := labelSize(); got <= before {
+		t.Fatalf("rendered font did not grow: before=%v after=%v", before, got)
+	}
+	saved, err := h.client.GetSettings(context.Background())
+	if err != nil || saved.TextScalePercent != 130 {
+		t.Fatalf("font setting not persisted: %+v %v", saved, err)
+	}
+	h.clickLabel(t, "恢复默认")
+	if err := h.driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = h.client.GetSettings(context.Background())
+	if err != nil || saved.TextScalePercent != 120 {
+		t.Fatalf("default scale not restored: %+v %v", saved, err)
+	}
+}
+
+func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
+	h := newHarness(t)
+	// Minimum supported content window, at maximum user-adjustable text size.
+	next := h.store.Snapshot().Settings
+	next.TextScalePercent = 150
+	if err := h.store.UpdateSettings(context.Background(), next); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.driver.Resize(960, 640); err != nil {
+		t.Fatal(err)
 	}
 	if err := h.driver.Paint(); err != nil {
-		t.Fatalf("paint after Primary+K: %v", err)
+		t.Fatal(err)
 	}
-	if !h.wb.CommandOpen {
-		t.Fatalf("expected Chinese Command Palette modal to open on Primary+K")
+	if err := h.driver.Paint(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, label := range []string{"规则", "全局", "直连", "系统代理", "切换浅色模式", "切换主题色", "节点列表", "代理组 / 覆写", "连接监控", "系统设置", "收起侧栏"} {
+		hit, ok := h.findHit(t, label)
+		if !ok {
+			t.Fatalf("control %q not rendered at maximum UI text scale", label)
+		}
+		r := hit.Bounds
+		if r.Width <= 0 || r.Height <= 0 || r.X < -1 || r.Y < -1 || r.X+r.Width > 961 || r.Y+r.Height > 641 {
+			t.Fatalf("control %q outside the 960x640 viewport: %+v", label, r)
+		}
 	}
 }
 

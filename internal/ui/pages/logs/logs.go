@@ -48,14 +48,14 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				if state.Paused {
 					pauseLabel = "恢复实时"
 				}
-				if ui.Button(pauseLabel).Secondary().Small().Clicked() {
+				if vcomp.Button(pauseLabel).Secondary().Small().Clicked() {
 					state.Paused = !state.Paused
 					if state.Paused {
 						state.FrozenLogs = make([]api.LogEntry, len(snap.Logs))
 						copy(state.FrozenLogs, snap.Logs)
 					}
 				}
-				if ui.Button("清空日志").Ghost().Small().Clicked() {
+				if vcomp.Button("清空日志").Ghost().Small().Clicked() {
 					state.FrozenLogs = nil
 					if act.OnClear != nil {
 						act.OnClear()
@@ -79,7 +79,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				// Log output box
 				filtered := filterLogs(sourceLogs, state.LevelFilter, state.SearchQuery)
 				if len(filtered) == 0 {
-					ui.Text("当前筛选条件下暂无日志记录。").FontSize(12).Color(t.TextMuted).PadY(16)
+					ui.Text("当前筛选条件下暂无日志记录。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted).PadY(16)
 					return
 				}
 
@@ -103,10 +103,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							lvlColor = t.TextMuted
 						}
 						ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
-							ui.Text(ts).FontSize(11).Mono().Color(t.TextMuted).Width(64)
-							ui.Text(strings.ToUpper(entry.Level)).FontSize(10).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(44)
-							ui.Text("["+entry.Source+"]").FontSize(11).Mono().Color(t.AccentStrong).Width(84)
-							ui.Text(entry.Message).FontSize(11).Mono().Color(t.TextPrimary)
+							ui.Text(ts).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted).Width(64)
+							ui.Text(strings.ToUpper(entry.Level)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(44)
+							ui.Text("[" + entry.Source + "]").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.AccentStrong).Width(84)
+							ui.Text(entry.Message).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextPrimary)
 						})
 					}
 				})
@@ -129,7 +129,7 @@ func renderLevelChip(state *State, key, label string, t theme.Tokens) {
 	vcomp.Interactive(chip, "log-lvl-"+key, t, func() {
 		state.LevelFilter = key
 	}).Children(func() {
-		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(fg)
 	})
 }
 

@@ -757,6 +757,7 @@ func (s *Store) CheckServices(ctx context.Context) ([]api.ServiceCheckResult, er
 
 // UpdateSettings persists GlobalSettings via IPC and updates local store immediately.
 func (s *Store) UpdateSettings(ctx context.Context, next storage.GlobalSettings) error {
+	next.TextScalePercent = storage.NormalizeTextScale(next.TextScalePercent)
 	if err := s.backend.UpdateSettings(ctx, next); err != nil {
 		s.setError(err)
 		return err

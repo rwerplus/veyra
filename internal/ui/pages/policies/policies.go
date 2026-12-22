@@ -132,8 +132,8 @@ func field(label, value string, t theme.Tokens) {
 		value = "内核默认"
 	}
 	ui.Row().FillWidth().Gap(12).Items(ui.Center).Children(func() {
-		ui.Text(label).FontSize(11).Color(t.TextMuted)
-		ui.Text(value).FontSize(12).Color(t.TextPrimary)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
+		ui.Text(value).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
 	})
 }
 func groupDetails(g storage.PolicyGroup, p storage.PolicyDocument, nodes []storage.Profile, t theme.Tokens) {
@@ -164,31 +164,31 @@ func View(s *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	p := snap.Policy
 	vcomp.SectionCard("代理组", fmt.Sprintf("%d 个分组", len(p.Groups)), t, func() {
 		ui.Row().Gap(6).Children(func() {
-			if ui.Button("导入 JSON").Small().Secondary().Clicked() && !act.Pending {
+			if vcomp.Button("导入 JSON").Small().Secondary().Clicked() && !act.Pending {
 				s.openImport(p)
 			}
-			if ui.Button("导出代理组").Small().Secondary().Clicked() && !act.Pending {
+			if vcomp.Button("导出代理组").Small().Secondary().Clicked() && !act.Pending {
 				s.exportGroups(p, snap.Profiles)
 			}
-			if ui.Button("导出覆写").Small().Secondary().Clicked() && !act.Pending {
+			if vcomp.Button("导出覆写").Small().Secondary().Clicked() && !act.Pending {
 				s.exportPolicy(p)
 			}
-			if ui.Button("新建代理组").Small().Clicked() && !act.Pending {
+			if vcomp.Button("新建代理组").Small().Clicked() && !act.Pending {
 				s.openGroup(p, nil)
 			}
 		})
 	}, func() {
 		if s.FileStatus != "" {
-			ui.Text(s.FileStatus).FontSize(12).Color(t.TextSecondary)
+			ui.Text(s.FileStatus).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		}
 		if len(p.Groups) == 0 {
-			ui.Text("暂无代理组").FontSize(12).Color(t.TextMuted)
+			ui.Text("暂无代理组").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 		}
 		for _, g := range p.Groups {
 			ui.Column().FillWidth().Gap(8).Pad(12).Radius(8).Background(t.BgCardElevated).Border(1, t.Border).Children(func() {
 				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 					ui.Row().Gap(8).Items(ui.Center).Children(func() {
-						ui.Text(g.Name).FontSize(15).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+						ui.Text(g.Name).FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 						kind := "手动选择"
 						if g.Type == "urltest" {
 							kind = "自动测速"
@@ -200,17 +200,17 @@ func View(s *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					})
 					ui.Row().Gap(6).Children(func() {
 						ui.Key("policy-edit-" + g.ID)
-						if ui.Button("编辑").Small().Secondary().Clicked() && !act.Pending {
+						if vcomp.Button("编辑").Small().Secondary().Clicked() && !act.Pending {
 							s.openGroup(p, &g)
 						}
 						ui.Key("policy-default-" + g.ID)
-						if ui.Button("设为默认出口").Small().Ghost().Clicked() && !act.Pending && act.OnSave != nil {
+						if vcomp.Button("设为默认出口").Small().Ghost().Clicked() && !act.Pending && act.OnSave != nil {
 							next := p.Clone()
 							next.DefaultTarget = "group:" + g.ID
 							act.OnSave(next)
 						}
 						ui.Key("policy-delete-" + g.ID)
-						if ui.Button("删除").Small().Ghost().Clicked() && !act.Pending {
+						if vcomp.Button("删除").Small().Ghost().Clicked() && !act.Pending {
 							s.PendingDelete = g.ID
 							s.DeleteRevision = p.Revision
 							s.DeleteError = ""
@@ -225,13 +225,13 @@ func View(s *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				}
 				for i, ref := range refs {
 					ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Children(func() {
-						ui.Text(fmt.Sprintf("%d. %s", i+1, targetName(p, snap.Profiles, ref))).FontSize(12).Color(t.TextPrimary)
+						ui.Text(fmt.Sprintf("%d. %s", i+1, targetName(p, snap.Profiles, ref))).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
 						if g.Type == "selector" {
 							if def == ref {
 								vcomp.StatusPill("默认", t.Success, t.SuccessSoft, false)
 							} else {
 								ui.Key("policy-member-" + g.ID + "-" + ref)
-								if ui.Button("设为默认").Small().Secondary().Clicked() && !act.Pending && act.OnSave != nil {
+								if vcomp.Button("设为默认").Small().Secondary().Clicked() && !act.Pending && act.OnSave != nil {
 									next := p.Clone()
 									for j := range next.Groups {
 										if next.Groups[j].ID == g.ID {
@@ -250,16 +250,16 @@ func View(s *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		}
 	})
 	vcomp.SectionCard("自定义覆写", fmt.Sprintf("%d 条规则 · 版本 %d", len(p.Rules), p.Revision), t, func() {
-		if ui.Button("在线编辑").Small().Clicked() && !act.Pending {
+		if vcomp.Button("在线编辑").Small().Clicked() && !act.Pending {
 			s.openEditor(p)
 		}
 	}, func() {
 		if len(p.Rules) == 0 {
-			ui.Text("暂无自定义规则").FontSize(12).Color(t.TextMuted)
+			ui.Text("暂无自定义规则").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 		}
 		for _, r := range p.Rules {
 			ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(7).Children(func() {
-				ui.Text(r.Kind + " · " + r.Value).FontSize(12).Mono().Color(t.TextPrimary)
+				ui.Text(r.Kind + " · " + r.Value).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextPrimary)
 				vcomp.StatusPill(targetName(p, snap.Profiles, r.Target), t.AccentStrong, t.AccentSoft, false)
 			})
 		}
@@ -274,16 +274,16 @@ func (s *State) editorModal(p storage.PolicyDocument, nodes []storage.Profile, t
 	ui.Modal(&open, "自定义覆写", ui.ModalSpec{Width: 720}, func() {
 		ui.TextArea(&s.Draft, "覆写 JSON", "{}").FillWidth().Height(350)
 		if p.Revision != s.BaseRevision {
-			ui.Text("配置版本已变化，请重新打开；旧稿不会覆盖新配置。").FontSize(12).Color(t.Danger)
+			ui.Text("配置版本已变化，请重新打开；旧稿不会覆盖新配置。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 		if s.EditError != "" {
-			ui.Text(s.EditError).FontSize(12).Color(t.TextSecondary)
+			ui.Text(s.EditError).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		}
 	}, func() {
-		if ui.Button("取消").Ghost().Clicked() && !s.EditorSaving {
+		if vcomp.Button("取消").Ghost().Clicked() && !s.EditorSaving {
 			open = false
 		}
-		if ui.Button("校验").Secondary().Clicked() && !act.Pending {
+		if vcomp.Button("校验").Secondary().Clicked() && !act.Pending {
 			next, err := s.decode()
 			if err == nil {
 				_, err = builder.ValidatePolicy(next, nodes)
@@ -294,7 +294,7 @@ func (s *State) editorModal(p storage.PolicyDocument, nodes []storage.Profile, t
 				s.EditError = "校验通过"
 			}
 		}
-		if ui.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
+		if vcomp.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
 			next, err := s.decode()
 			if err == nil {
 				next, err = builder.ValidatePolicy(next, nodes)
@@ -313,18 +313,18 @@ func (s *State) editorModal(p storage.PolicyDocument, nodes []storage.Profile, t
 func (s *State) deleteModal(p storage.PolicyDocument, t theme.Tokens, act Actions) {
 	open := s.PendingDelete != ""
 	ui.Modal(&open, "删除代理组", ui.ModalSpec{Width: 440}, func() {
-		ui.Text("删除代理组不会删除订阅节点；被其他组或规则引用时无法删除。").FontSize(12).Color(t.TextSecondary)
+		ui.Text("删除代理组不会删除订阅节点；被其他组或规则引用时无法删除。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		if p.DefaultTarget == "group:"+s.PendingDelete {
-			ui.Text("该组为默认出口，删除后恢复系统默认出口。").FontSize(12).Color(t.TextSecondary)
+			ui.Text("该组为默认出口，删除后恢复系统默认出口。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		}
 		if s.DeleteError != "" {
-			ui.Text(s.DeleteError).FontSize(12).Color(t.Danger)
+			ui.Text(s.DeleteError).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 	}, func() {
-		if ui.Button("取消").Ghost().Clicked() && !s.DeleteSaving {
+		if vcomp.Button("取消").Ghost().Clicked() && !s.DeleteSaving {
 			open = false
 		}
-		if ui.Button("删除").Danger().Clicked() && !act.Pending && act.OnSave != nil {
+		if vcomp.Button("删除").Danger().Clicked() && !act.Pending && act.OnSave != nil {
 			if p.Revision != s.DeleteRevision {
 				s.DeleteError = "配置已变化，请重新打开"
 				return

@@ -28,10 +28,7 @@ type State struct {
 	Loaded        bool
 
 	AutoSysProxySwitch bool
-	AllowLANSwitch     bool
 	MinToTraySwitch    bool
-	DNSLeakSwitch      bool
-	StrictRouteSwitch  bool
 }
 
 // View renders the Chinese 系统设置 page with 6 theme accents, appearance mode,
@@ -46,7 +43,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 1. Theme Mode & 6 Accent Swatches
 	vcomp.SectionCard(
 		"外观与主题强调色",
-		"支持 6 款精选主题色与深色/浅色模式切换，设置将实时生效并持久化保存。",
+		"",
 		t,
 		nil,
 		func() {
@@ -65,31 +62,55 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				)
 
 				vcomp.HairlineH(t)
-
-				ui.Column().FillWidth().Gap(8).Children(func() {
-					ui.Text("主题强调色（6 款预设）").FontSize(13).Weight(gfx.WeightMedium).Color(t.TextPrimary)
-					ui.Row().FillWidth().Gap(10).Children(func() {
-						for _, preset := range theme.AccentPresets {
-							pCopy := preset
-							selected := strings.EqualFold(s.AccentColor, pCopy.ID)
-							border := t.Border
-							bg := t.BgCardElevated
-							if selected {
-								border = pCopy.Color
-								bg = pCopy.Color.WithAlpha(0.14)
-							}
-							btn := ui.Row().Grow(1).Items(ui.Center).Justify(ui.Center).Gap(7).PadY(9).PadX(10).Radius(9).
-								Background(bg).Border(1, border)
-							vcomp.Interactive(btn, "accent-"+pCopy.ID, t, func() {
-								if act.OnSetAccent != nil {
-									act.OnSetAccent(pCopy.ID)
-								}
-							}).Children(func() {
-								ui.Row().Size(12, 12).Radius(999).Background(pCopy.Color).Shrink(0)
-								ui.Text(pCopy.Name).FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-							})
+				vcomp.SettingsRow("界面字号", "全局文字大小，保存后立即生效", t, func() {
+					percent := storage.NormalizeTextScale(s.TextScalePercent)
+					ui.Row().Gap(6).Items(ui.Center).Children(func() {
+						if vcomp.Button("减小字号").Small().Secondary().Disabled(percent <= 100).Clicked() && act.OnSaveSettings != nil {
+							next := s
+							next.TextScalePercent = storage.NormalizeTextScale(percent - 10)
+							act.OnSaveSettings(next)
+						}
+						ui.Text(fmt.Sprintf("%d%%", percent)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+						if vcomp.Button("放大字号").Small().Secondary().Disabled(percent >= 150).Clicked() && act.OnSaveSettings != nil {
+							next := s
+							next.TextScalePercent = storage.NormalizeTextScale(percent + 10)
+							act.OnSaveSettings(next)
+						}
+						if vcomp.Button("恢复默认").Small().Ghost().Disabled(percent == 120).Clicked() && act.OnSaveSettings != nil {
+							next := s
+							next.TextScalePercent = 120
+							act.OnSaveSettings(next)
 						}
 					})
+				})
+				vcomp.HairlineH(t)
+
+				ui.Column().FillWidth().Gap(8).Children(func() {
+					ui.Text("主题强调色（6 款预设）").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightMedium).Color(t.TextPrimary)
+					for start := 0; start < len(theme.AccentPresets); start += 3 {
+						ui.Row().FillWidth().Gap(10).Children(func() {
+							for _, preset := range theme.AccentPresets[start:min(start+3, len(theme.AccentPresets))] {
+								pCopy := preset
+								selected := strings.EqualFold(s.AccentColor, pCopy.ID)
+								border := t.Border
+								bg := t.BgCardElevated
+								if selected {
+									border = pCopy.Color
+									bg = pCopy.Color.WithAlpha(0.14)
+								}
+								btn := ui.Row().Grow(1).Items(ui.Center).Justify(ui.Center).Gap(7).PadY(9).PadX(10).Radius(9).
+									Background(bg).Border(1, border)
+								vcomp.Interactive(btn, "accent-"+pCopy.ID, t, func() {
+									if act.OnSetAccent != nil {
+										act.OnSetAccent(pCopy.ID)
+									}
+								}).Children(func() {
+									ui.Row().Size(12, 12).Radius(999).Background(pCopy.Color).Shrink(0)
+									ui.Text(pCopy.Name).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+								})
+							}
+						})
+					}
 				})
 			})
 		},
@@ -110,7 +131,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					func() {
 						ui.Row().Gap(8).Items(ui.Center).Children(func() {
 							ui.TextField(&state.MixedPortText, "混合端口", "2080").Width(110)
-							if ui.Button("保存端口").Secondary().Small().Clicked() && act.OnSaveSettings != nil {
+							if vcomp.Button("保存端口").Secondary().Small().Clicked() && act.OnSaveSettings != nil {
 								p, err := strconv.Atoi(strings.TrimSpace(state.MixedPortText))
 								if err == nil && p > 0 && p <= 65535 {
 									next := s
@@ -128,7 +149,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					t,
 					func() {
 						state.AutoSysProxySwitch = s.AutoSetSystemProxy
-						ui.Switch(&state.AutoSysProxySwitch, "自动设置系统代理")
+						vcomp.Switch(&state.AutoSysProxySwitch, "自动设置系统代理", t)
 						if state.AutoSysProxySwitch != s.AutoSetSystemProxy && act.OnSaveSettings != nil {
 							next := s
 							next.AutoSetSystemProxy = state.AutoSysProxySwitch
@@ -137,104 +158,37 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					},
 				)
 				vcomp.HairlineH(t)
-				vcomp.SettingsRow(
-					"允许局域网设备连接 (Allow LAN)",
-					"开启后监听 0.0.0.0，允许同一局域网下的手机或主机共享代理",
-					t,
-					func() {
-						state.AllowLANSwitch = s.AllowLAN
-						ui.Switch(&state.AllowLANSwitch, "允许局域网共享")
-						if state.AllowLANSwitch != s.AllowLAN && act.OnSaveSettings != nil {
-							next := s
-							next.AllowLAN = state.AllowLANSwitch
-							act.OnSaveSettings(next)
-						}
-					},
-				)
+				vcomp.SettingsRow("局域网共享", "暂不支持，避免暴露未经身份验证的代理端口", t, nil)
 			})
 		},
 	)
 
-	// 3. TUN Stack & DNS Leak Protection
-	vcomp.SectionCard(
-		"TUN 虚拟网卡与安全防护",
-		"为不支持系统代理的终端、游戏及原生应用提供三层透明接管能力。",
-		t,
-		nil,
-		func() {
-			ui.Column().FillWidth().Gap(6).Children(func() {
-				vcomp.SettingsRow(
-					"TUN 协议栈实现",
-					"Mixed 模式兼顾低内存占用与高吞吐稳定性（推荐）",
-					t,
-					func() {
-						ui.Row().Gap(8).Children(func() {
-							renderStackButton("Mixed (推荐)", "mixed", s, act.OnSaveSettings)
-							renderStackButton("gVisor", "gvisor", s, act.OnSaveSettings)
-							renderStackButton("System", "system", s, act.OnSaveSettings)
-						})
-					},
-				)
-				vcomp.HairlineH(t)
-				vcomp.SettingsRow(
-					"DNS 防泄漏保护",
-					"强制远程域名经由加密 DoH 隧道解析，避免本地运营商污染",
-					t,
-					func() {
-						state.DNSLeakSwitch = s.DNSLeakProtect
-						ui.Switch(&state.DNSLeakSwitch, "开启 DNS 防泄漏")
-						if state.DNSLeakSwitch != s.DNSLeakProtect && act.OnSaveSettings != nil {
-							next := s
-							next.DNSLeakProtect = state.DNSLeakSwitch
-							act.OnSaveSettings(next)
-						}
-					},
-				)
-				vcomp.HairlineH(t)
-				vcomp.SettingsRow(
-					"严格路由接管 (Strict Route)",
-					"防止部分应用绕过 TUN 网卡直连外网",
-					t,
-					func() {
-						state.StrictRouteSwitch = s.StrictRoute
-						ui.Switch(&state.StrictRouteSwitch, "严格路由")
-						if state.StrictRouteSwitch != s.StrictRoute && act.OnSaveSettings != nil {
-							next := s
-							next.StrictRoute = state.StrictRouteSwitch
-							act.OnSaveSettings(next)
-						}
-					},
-				)
-				vcomp.HairlineH(t)
-				vcomp.SettingsRow(
-					"关闭窗口时最小化至系统托盘",
-					"隐藏主窗口后自动暂停高频遥测流，保持 0% 闲置占用",
-					t,
-					func() {
-						state.MinToTraySwitch = s.MinimizeToTrayOnClose
-						ui.Switch(&state.MinToTraySwitch, "最小化到托盘")
-						if state.MinToTraySwitch != s.MinimizeToTrayOnClose && act.OnSaveSettings != nil {
-							next := s
-							next.MinimizeToTrayOnClose = state.MinToTraySwitch
-							act.OnSaveSettings(next)
-						}
-					},
-				)
-			})
-		},
-	)
+	// Unimplemented network controls must never suggest protection is active.
+	vcomp.SectionCard("网络防护", "", t, nil, func() {
+		vcomp.SettingsRow("TUN / 断网保护", "尚未实现", t, nil)
+		vcomp.SettingsRow("DNS 防泄漏 / 严格路由", "尚未验证", t, nil)
+		vcomp.HairlineH(t)
+		vcomp.SettingsRow("关闭窗口时最小化到托盘", "", t, func() {
+			state.MinToTraySwitch = s.MinimizeToTrayOnClose
+			if vcomp.Switch(&state.MinToTraySwitch, "最小化到托盘", t) && act.OnSaveSettings != nil {
+				next := s
+				next.MinimizeToTrayOnClose = state.MinToTraySwitch
+				act.OnSaveSettings(next)
+			}
+		})
+	})
 
 	// 4. Core Engine & Runtime Metadata
 	vcomp.SectionCard(
 		"核心引擎与跨平台架构信息",
-		"Veyra 采用纯 Go 静态单二进制架构：无 Electron/WebView，原生 GPU 渲染 + 独立隔离 sing-box 守护进程。",
+		"",
 		t,
 		nil,
 		func() {
 			ui.Row().FillWidth().Gap(12).Children(func() {
-				vcomp.StatCard("内嵌代理核心", "sing-box 1.12", "纯 Go 静态链接 · 零外部依赖", t.Accent, t)
-				vcomp.StatCard("图形界面引擎", "Viva 0.7 GPU", "无 WebView · 自定义无边框标题栏", t.Success, t)
-				vcomp.StatCard("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), "支持 Windows / macOS / Linux 三端统一", t.Violet, t)
+				vcomp.StatCard("内嵌代理核心", "sing-box 1.12.12", "锁定版本，尚未完成新版兼容性验证", t.Accent, t)
+				vcomp.StatCard("图形界面引擎", "Viva 0.7 GPU", "原生系统窗口", t.Success, t)
+				vcomp.StatCard("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), "原生客户端", t.Violet, t)
 			})
 		},
 	)
@@ -242,22 +196,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 
 func renderModeButton(label, mode, active string, onSet func(string)) {
 	if strings.EqualFold(active, mode) {
-		ui.Button(label).Small()
-	} else if ui.Button(label).Secondary().Small().Clicked() && onSet != nil {
+		vcomp.Button(label).Small()
+	} else if vcomp.Button(label).Secondary().Small().Clicked() && onSet != nil {
 		onSet(mode)
-	}
-}
-
-func renderStackButton(label, stack string, s storage.GlobalSettings, onSave func(storage.GlobalSettings)) {
-	cur := s.TUNStack
-	if cur == "" {
-		cur = "mixed"
-	}
-	if strings.EqualFold(cur, stack) {
-		ui.Button(label).Small()
-	} else if ui.Button(label).Secondary().Small().Clicked() && onSave != nil {
-		next := s
-		next.TUNStack = stack
-		onSave(next)
 	}
 }

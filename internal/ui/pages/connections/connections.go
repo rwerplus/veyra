@@ -99,10 +99,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				if state.FlatView {
 					label = "全部连接"
 				}
-				if ui.Button(label).Secondary().Small().Clicked() {
+				if vcomp.Button(label).Secondary().Small().Clicked() {
 					state.FlatView = !state.FlatView
 				}
-				if ui.Button("刷新列表").Secondary().Small().Clicked() && act.OnRefresh != nil {
+				if vcomp.Button("刷新列表").Secondary().Small().Clicked() && act.OnRefresh != nil {
 					act.OnRefresh()
 				}
 			})
@@ -110,7 +110,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		func() {
 			q := strings.ToLower(strings.TrimSpace(state.SearchQuery))
 			if len(snap.Connections) == 0 {
-				ui.Text("暂无活跃连接").FontSize(12).Color(t.TextMuted)
+				ui.Text("暂无活跃连接").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 				return
 			}
 			ui.Column().FillWidth().Gap(6).Children(func() {
@@ -143,14 +143,14 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							}
 							ui.Key("app-group-" + app)
 							ui.Row().FillWidth().Items(ui.Center).Gap(8).Children(func() {
-								if ui.Button(fmt.Sprintf("%s %s · %d", arrow, label, counts[app])).Secondary().Small().Clicked() {
+								if vcomp.Button(fmt.Sprintf("%s %s · %d", arrow, label, counts[app])).Secondary().Small().Clicked() {
 									state.CollapsedApps[app] = !state.CollapsedApps[app]
 								}
-								if cCopy.ProcessPath != "" && ui.Button("应用分流").Ghost().Small().Clicked() && !act.PolicyPending {
+								if cCopy.ProcessPath != "" && vcomp.Button("应用分流").Ghost().Small().Clicked() && !act.PolicyPending {
 									beginAssignment(state, snap, cCopy, "", "process_path")
 								}
 								if cCopy.ProcessPath != "" {
-									ui.Text(cCopy.ProcessPath).FontSize(10).Color(t.TextMuted)
+									ui.Text(cCopy.ProcessPath).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Color(t.TextMuted)
 								}
 							})
 							previousApp = app
@@ -166,23 +166,23 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						ui.Row().Gap(8).Items(ui.Center).Grow(1).Children(func() {
 							vcomp.StatusPill(cCopy.Network, t.AccentStrong, t.AccentSoft, false)
 							ui.Column().Grow(1).Gap(2).Children(func() {
-								ui.Text(cCopy.Host).FontSize(12).Mono().Color(t.TextPrimary)
+								ui.Text(cCopy.Host).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextPrimary)
 								if state.FlatView {
-									ui.Text(applicationName(cCopy)).FontSize(10).Color(t.TextMuted)
+									ui.Text(applicationName(cCopy)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Color(t.TextMuted)
 								}
 							})
 						})
 						ui.Column().Width(155).Gap(3).Children(func() {
-							ui.Text(policyOutboundName(cCopy.Outbound, snap)).FontSize(11).Weight(gfx.WeightSemibold).Color(t.Success)
-							ui.Text(cCopy.Rule).FontSize(10).Color(t.TextMuted)
+							ui.Text(policyOutboundName(cCopy.Outbound, snap)).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.Success)
+							ui.Text(cCopy.Rule).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Color(t.TextMuted)
 						})
-						ui.Text(fmt.Sprintf("↓%s ↑%s", theme.FormatBytes(cCopy.DownloadBytes), theme.FormatBytes(cCopy.UploadBytes))).FontSize(11).Mono().Color(t.TextSecondary).Width(150)
+						ui.Text(fmt.Sprintf("↓%s ↑%s", theme.FormatBytes(cCopy.DownloadBytes), theme.FormatBytes(cCopy.UploadBytes))).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextSecondary).Width(150)
 						ui.Key("route-conn-" + cCopy.ID)
-						if ui.Button("分流").Secondary().Small().Clicked() && !act.PolicyPending {
+						if vcomp.Button("分流").Secondary().Small().Clicked() && !act.PolicyPending {
 							beginAssignment(state, snap, cCopy, "", "")
 						}
 						ui.Key("close-conn-" + cCopy.ID)
-						if ui.Button("断开").Danger().Small().Clicked() && act.OnCloseConn != nil {
+						if vcomp.Button("断开").Danger().Small().Clicked() && act.OnCloseConn != nil {
 							act.OnCloseConn(cCopy.ID)
 						}
 					})
@@ -220,14 +220,14 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		"",
 		t,
 		func() {
-			if ui.Button("查看完整日志").Ghost().Small().Clicked() && act.OnOpenLogsTab != nil {
+			if vcomp.Button("查看完整日志").Ghost().Small().Clicked() && act.OnOpenLogsTab != nil {
 				act.OnOpenLogsTab()
 			}
 		},
 		func() {
 			n := len(snap.Logs)
 			if n == 0 {
-				ui.Text("暂无运行日志。").FontSize(12).Color(t.TextMuted)
+				ui.Text("暂无运行日志。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 				return
 			}
 			start := n - 6
@@ -245,9 +245,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						lvlColor = t.Danger
 					}
 					ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
-						ui.Text(ts).FontSize(11).Mono().Color(t.TextMuted).Width(62)
-						ui.Text(strings.ToUpper(entry.Level)).FontSize(10).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(42)
-						ui.Text(entry.Message).FontSize(11).Mono().Color(t.TextSecondary)
+						ui.Text(ts).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted).Width(62)
+						ui.Text(strings.ToUpper(entry.Level)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(42)
+						ui.Text(entry.Message).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextSecondary)
 					})
 				}
 			})
@@ -333,7 +333,7 @@ func renderAssignment(state *State, snap store.Snapshot, t theme.Tokens, act Act
 	open := state.AssignmentOpen
 	ui.Modal(&open, "编辑分流", ui.ModalSpec{Width: 560, Description: "规则模式生效，保存时可能重载核心。"}, func() {
 		if state.AssignmentError != "" {
-			ui.Text(state.AssignmentError).FontSize(12).Color(t.Danger)
+			ui.Text(state.AssignmentError).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 			return
 		}
 		ui.Row().Gap(6).Children(func() {
@@ -344,7 +344,7 @@ func renderAssignment(state *State, snap store.Snapshot, t theme.Tokens, act Act
 					label += " ✓"
 				}
 				ui.Key("scope-" + rule.Kind)
-				if ui.Button(label).Secondary().Small().Clicked() {
+				if vcomp.Button(label).Secondary().Small().Clicked() {
 					rule.Target = state.AssignmentQuickTarget
 					if rule.Target == "" {
 						rule.Target = existingTarget(rule, snap)
@@ -353,9 +353,9 @@ func renderAssignment(state *State, snap store.Snapshot, t theme.Tokens, act Act
 				}
 			}
 		})
-		ui.Text(state.Assignment.Value).FontSize(13).Mono().Color(t.TextPrimary)
+		ui.Text(state.Assignment.Value).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Mono().Color(t.TextPrimary)
 		if snap.Policy.Revision != state.AssignmentRevision {
-			ui.Text("配置已有更新，请关闭并重试").FontSize(12).Color(t.Danger)
+			ui.Text("配置已有更新，请关闭并重试").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 		ui.TextField(&state.TargetQuery, "选择出口", "搜索代理组或节点").FillWidth()
 		ui.Scroll().FillWidth().Height(230).Children(func() {
@@ -368,7 +368,7 @@ func renderAssignment(state *State, snap store.Snapshot, t theme.Tokens, act Act
 					label += " ✓"
 				}
 				ui.Key("assignment-" + target)
-				if ui.Button(label).Secondary().Small().Clicked() {
+				if vcomp.Button(label).Secondary().Small().Clicked() {
 					state.Assignment.Target = target
 					state.AssignmentQuickTarget = target
 				}
@@ -383,15 +383,15 @@ func renderAssignment(state *State, snap store.Snapshot, t theme.Tokens, act Act
 				choice("节点 · "+profile.Name, fmt.Sprintf("profile:%d", profile.ID))
 			}
 		})
-		if len(snap.Policy.Groups) == 0 && ui.Button("创建代理组").Ghost().Clicked() && act.OnOpenPolicies != nil {
+		if len(snap.Policy.Groups) == 0 && vcomp.Button("创建代理组").Ghost().Clicked() && act.OnOpenPolicies != nil {
 			open = false
 			act.OnOpenPolicies()
 		}
 	}, func() {
-		if ui.Button("取消").Ghost().Clicked() {
+		if vcomp.Button("取消").Ghost().Clicked() {
 			open = false
 		}
-		if ui.Button("保存并应用").Clicked() && !act.PolicyPending && state.AssignmentError == "" && snap.Policy.Revision == state.AssignmentRevision && act.OnSavePolicy != nil {
+		if vcomp.Button("保存并应用").Clicked() && !act.PolicyPending && state.AssignmentError == "" && snap.Policy.Revision == state.AssignmentRevision && act.OnSavePolicy != nil {
 			next := snap.Policy.Clone()
 			rules := next.Rules[:0]
 			rules = append(rules, state.Assignment)
@@ -441,12 +441,12 @@ func renderDetail(s *State, snap store.Snapshot, t theme.Tokens) {
 		} {
 			f := field
 			ui.Column().FillWidth().Gap(3).PadY(4).Children(func() {
-				ui.Text(f[0]).FontSize(11).Color(t.TextMuted)
-				ui.Text(f[1]).FontSize(12).Mono().Color(t.TextPrimary)
+				ui.Text(f[0]).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
+				ui.Text(f[1]).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextPrimary)
 			})
 		}
 	}, func() {
-		if ui.Button("关闭").Ghost().Clicked() {
+		if vcomp.Button("关闭").Ghost().Clicked() {
 			open = false
 		}
 	})

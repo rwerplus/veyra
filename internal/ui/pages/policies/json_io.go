@@ -91,19 +91,19 @@ func (s *State) importModal(p storage.PolicyDocument, nodes []storage.Profile, t
 		if len(s.ImportRows) > 0 {
 			s.readOnlyPreview(t)
 		} else if s.ImportCandidate == nil {
-			if ui.Button("选择 JSON 文件").Small().Secondary().Clicked() && !act.Pending {
+			if vcomp.Button("选择 JSON 文件").Small().Secondary().Clicked() && !act.Pending {
 				s.readImportFile()
 			}
 			ui.TextArea(&s.ImportJSON, "或粘贴 JSON", "{}").FillWidth().Height(270)
-			ui.Text("Veyra 完整覆写替换；sing-box 组按 tag 合并；其他合法 JSON 可只读查看。").FontSize(12).Color(t.TextSecondary)
+			ui.Text("Veyra 完整覆写替换；sing-box 组按 tag 合并；其他合法 JSON 可只读查看。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		} else {
 			candidate := *s.ImportCandidate
-			ui.Text(fmt.Sprintf("应用后：%d 个代理组 · %d 条规则", len(candidate.Groups), len(candidate.Rules))).FontSize(13).Color(t.TextPrimary)
+			ui.Text(fmt.Sprintf("应用后：%d 个代理组 · %d 条规则", len(candidate.Groups), len(candidate.Rules))).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Color(t.TextPrimary)
 			field("默认出口", targetName(candidate, nodes, candidate.DefaultTarget), t)
 			ui.Scroll().FillWidth().Height(390).Children(func() {
 				for _, g := range candidate.Groups {
 					ui.Column().FillWidth().Gap(6).Pad(9).Border(1, t.Border).Children(func() {
-						ui.Text(g.Name).FontSize(14).Color(t.TextPrimary)
+						ui.Text(g.Name).FontSize(ui.PageTheme().Metrics.ScaledText(14)).Color(t.TextPrimary)
 						groupDetails(g, candidate, nodes, t)
 						for i, ref := range g.EffectiveOutbounds() {
 							field(fmt.Sprintf("出站 %d", i+1), targetName(candidate, nodes, ref)+" · "+ref, t)
@@ -116,22 +116,22 @@ func (s *State) importModal(p storage.PolicyDocument, nodes []storage.Profile, t
 			})
 		}
 		if p.Revision != s.ImportRevision {
-			ui.Text("配置版本已变化，请重新打开；不会覆盖新配置。").FontSize(12).Color(t.Danger)
+			ui.Text("配置版本已变化，请重新打开；不会覆盖新配置。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 		if s.ImportError != "" {
-			ui.Text(s.ImportError).FontSize(12).Color(t.Danger)
+			ui.Text(s.ImportError).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 	}, func() {
-		if ui.Button("取消").Ghost().Clicked() && !s.ImportSaving {
+		if vcomp.Button("取消").Ghost().Clicked() && !s.ImportSaving {
 			open = false
 		}
 		if len(s.ImportRows) > 0 {
-			if ui.Button("返回 JSON").Secondary().Clicked() {
+			if vcomp.Button("返回 JSON").Secondary().Clicked() {
 				s.clearPreview()
 				s.ImportError = ""
 			}
 		} else if s.ImportCandidate == nil {
-			if ui.Button("校验并预览").Clicked() && !act.Pending {
+			if vcomp.Button("校验并预览").Clicked() && !act.Pending {
 				if p.Revision != s.ImportRevision {
 					s.ImportError = "配置已变化，请重新打开"
 					return
@@ -151,11 +151,11 @@ func (s *State) importModal(p storage.PolicyDocument, nodes []storage.Profile, t
 				s.ImportError = ""
 			}
 		} else {
-			if ui.Button("返回 JSON").Secondary().Clicked() && !act.Pending {
+			if vcomp.Button("返回 JSON").Secondary().Clicked() && !act.Pending {
 				s.ImportCandidate = nil
 				s.ImportError = ""
 			}
-			if ui.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
+			if vcomp.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
 				if p.Revision != s.ImportRevision {
 					s.ImportError = "配置已变化，请重新打开"
 					return

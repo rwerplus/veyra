@@ -59,7 +59,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		func() {
 			ui.Row().Gap(10).Items(ui.Center).Children(func() {
 				state.AdBlockSwitch = snap.Settings.AdBlockEnabled
-				ui.Switch(&state.AdBlockSwitch, "广告拦截")
+				vcomp.Switch(&state.AdBlockSwitch, "广告拦截", t)
 				if state.AdBlockSwitch != snap.Settings.AdBlockEnabled && act.OnToggleAdBlock != nil {
 					act.OnToggleAdBlock(state.AdBlockSwitch)
 				}
@@ -84,10 +84,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						}
 					}).Children(func() {
 						ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-							ui.Text(rpCopy.Name).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+							ui.Text(rpCopy.Name).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 							vcomp.ActionBadge(rpCopy.FinalOutbound, t)
 						})
-						ui.Text("默认兜底出口: " + rpCopy.FinalOutbound).FontSize(11).Color(t.TextSecondary)
+						ui.Text("默认兜底出口: " + rpCopy.FinalOutbound).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextSecondary)
 					})
 				}
 			})
@@ -104,7 +104,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			ui.Column().FillWidth().Gap(10).Children(func() {
 				ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
 					ui.TextField(&state.TestTarget, "测试目标", "输入域名或 IP，例如 chatgpt.com 或 192.168.1.1").Grow(1)
-					if ui.Button("测试匹配").Clicked() && act.OnTestRule != nil {
+					if vcomp.Button("测试匹配").Clicked() && act.OnTestRule != nil {
 						res, err := act.OnTestRule(state.TestTarget)
 						if err != nil {
 							state.TestError = err.Error()
@@ -124,8 +124,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(10).PadX(14).Radius(9).
 						Background(t.BgCardElevated).Border(1, t.Border).Children(func() {
 						ui.Column().Gap(3).Children(func() {
-							ui.Text("命中规则: " + state.TestResult.MatchedRule).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-							ui.Text(state.TestResult.Reason).FontSize(11).Color(t.TextSecondary)
+							ui.Text("命中规则: " + state.TestResult.MatchedRule).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+							ui.Text(state.TestResult.Reason).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextSecondary)
 						})
 						label := state.TestResult.Action
 						for _, g := range snap.Policy.Groups {
@@ -146,7 +146,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		fmt.Sprintf("%d 条规则", len(snap.RoutingRules)),
 		t,
 		func() {
-			if ui.Button("新增规则").Small().Clicked() {
+			if vcomp.Button("新增规则").Small().Clicked() {
 				state.NewRuleName = ""
 				state.NewRuleDomain = ""
 				state.NewRuleCIDR = ""
@@ -156,7 +156,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		},
 		func() {
 			if len(snap.RoutingRules) == 0 {
-				ui.Text("当前路由方案暂无显式规则，所有流量将直接使用默认兜底出口。").FontSize(12).Color(t.TextMuted)
+				ui.Text("当前路由方案暂无显式规则，所有流量将直接使用默认兜底出口。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 				return
 			}
 			ui.Column().FillWidth().Gap(8).Children(func() {
@@ -166,13 +166,13 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						Background(t.BgCardElevated).Border(1, t.BorderSubtle).Children(func() {
 						ui.Column().Grow(1).Gap(3).Children(func() {
 							ui.Row().Gap(8).Items(ui.Center).Children(func() {
-								ui.Text(rCopy.Name).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+								ui.Text(rCopy.Name).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 								vcomp.ActionBadge(rCopy.Action, t)
 								if !rCopy.Enabled {
 									vcomp.StatusPill("已停用", t.TextMuted, t.BgSubtle, false)
 								}
 							})
-							ui.Text(summarizeRuleConditions(rCopy)).FontSize(11).Mono().Color(t.TextSecondary)
+							ui.Text(summarizeRuleConditions(rCopy)).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextSecondary)
 						})
 
 						ui.Row().Gap(6).Items(ui.Center).Children(func() {
@@ -181,11 +181,11 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							if !rCopy.Enabled {
 								toggleLabel = "启用"
 							}
-							if ui.Button(toggleLabel).Secondary().Small().Clicked() && act.OnSaveRule != nil {
+							if vcomp.Button(toggleLabel).Secondary().Small().Clicked() && act.OnSaveRule != nil {
 								rCopy.Enabled = !rCopy.Enabled
 								act.OnSaveRule(rCopy)
 							}
-							if ui.Button("删除").Ghost().Small().Clicked() && act.OnDeleteRule != nil {
+							if vcomp.Button("删除").Ghost().Small().Clicked() && act.OnDeleteRule != nil {
 								act.OnDeleteRule(rCopy.ID)
 							}
 						})
@@ -198,23 +198,23 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 4. Parallel DNS & Proxy Chain Info Row
 	ui.Row().FillWidth().Gap(14).Children(func() {
 		ui.Column().Grow(1).Gap(8).PadY(14).PadX(16).Radius(12).Background(t.BgCard).Border(1, t.Border).Children(func() {
-			ui.Text("Parallel DNS 并发解析").FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-			ui.Text("远程 DoH：https://1.1.1.1/dns-query · 直连 DNS：223.5.5.5").FontSize(12).Mono().Color(t.TextSecondary)
+			ui.Text("Parallel DNS 并发解析").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+			ui.Text("远程 DoH：https://1.1.1.1/dns-query · 直连 DNS：223.5.5.5").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextSecondary)
 			leakText := "DNS 防泄漏保护已开启（sing-box 独立路由分流解析）"
 			if !snap.Settings.DNSLeakProtect {
 				leakText = "DNS 防泄漏保护当前已关闭"
 			}
-			ui.Text(leakText).FontSize(11).Color(t.TextMuted)
+			ui.Text(leakText).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 		})
 
 		ui.Column().Grow(1).Gap(8).PadY(14).PadX(16).Radius(12).Background(t.BgCard).Border(1, t.Border).Children(func() {
-			ui.Text("代理链与出站拓扑").FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+			ui.Text("代理链与出站拓扑").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 			activeName := "待机节点"
 			if snap.Status.ActiveName != "" {
 				activeName = snap.Status.ActiveName
 			}
-			ui.Text(fmt.Sprintf("本地混合入站 (:%d)  →  规则路由引擎  →  %s", snap.Status.MixedPort, activeName)).FontSize(12).Mono().Color(t.AccentStrong)
-			ui.Text("支持在节点配置 JSON 中指定 detour 字段实现多跳链式代理。").FontSize(11).Color(t.TextMuted)
+			ui.Text(fmt.Sprintf("本地混合入站 (:%d)  →  规则路由引擎  →  %s", snap.Status.MixedPort, activeName)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.AccentStrong)
+			ui.Text("支持在节点配置 JSON 中指定 detour 字段实现多跳链式代理。").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 		})
 	})
 
@@ -229,16 +229,16 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		},
 		func() {
 			ui.Column().FillWidth().Gap(10).Children(func() {
-				ui.Text("规则名称").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text("规则名称").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 				ui.TextField(&state.NewRuleName, "规则名称", "例如：工作域名直连 / 流媒体代理").FillWidth()
 
-				ui.Text("域名后缀（逗号分隔）").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text("域名后缀（逗号分隔）").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 				ui.TextField(&state.NewRuleDomain, "域名后缀", "example.com, internal.corp").FillWidth()
 
-				ui.Text("IP 网段 CIDR（逗号分隔，可选）").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text("IP 网段 CIDR（逗号分隔，可选）").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 				ui.TextField(&state.NewRuleCIDR, "IP网段", "10.0.0.0/8, 192.168.0.0/16").FillWidth()
 
-				ui.Text("匹配动作").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text("匹配动作").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 				ui.Row().Gap(8).Children(func() {
 					renderActionChoice(state, "proxy", "走代理 (Proxy)")
 					renderActionChoice(state, "direct", "直连 (Direct)")
@@ -247,10 +247,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			})
 		},
 		func() {
-			if ui.Button("取消").Ghost().Clicked() {
+			if vcomp.Button("取消").Ghost().Clicked() {
 				open = false
 			}
-			if ui.Button("保存规则").Clicked() {
+			if vcomp.Button("保存规则").Clicked() {
 				name := strings.TrimSpace(state.NewRuleName)
 				if name != "" && act.OnSaveRule != nil {
 					cond := storage.RoutingConditions{
@@ -276,8 +276,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 
 func renderActionChoice(state *State, action, label string) {
 	if state.NewRuleAction == action {
-		ui.Button(label).Small()
-	} else if ui.Button(label).Secondary().Small().Clicked() {
+		vcomp.Button(label).Small()
+	} else if vcomp.Button(label).Secondary().Small().Clicked() {
 		state.NewRuleAction = action
 	}
 }

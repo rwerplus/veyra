@@ -71,10 +71,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			t,
 			func() {
 				ui.Row().Gap(10).Children(func() {
-					if ui.Button("从剪贴板导入").Clicked() && act.OnImportClipboard != nil {
+					if vcomp.Button("从剪贴板导入").Clicked() && act.OnImportClipboard != nil {
 						act.OnImportClipboard(defaultGroupID(state, snap))
 					}
-					if ui.Button("手动粘贴链接").Secondary().Clicked() {
+					if vcomp.Button("手动粘贴链接").Secondary().Clicked() {
 						state.ImportModalOpen = true
 					}
 				})
@@ -115,7 +115,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 					}
 				} else {
 					vcomp.StatusPill("待机中", t.TextSecondary, t.BgSubtle, true)
-					ui.Text(fmt.Sprintf("本地混合端口 :%d", st.MixedPort)).FontSize(11).Mono().Color(t.TextMuted)
+					ui.Text(fmt.Sprintf("本地混合端口 :%d", st.MixedPort)).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted)
 				}
 			})
 
@@ -125,21 +125,21 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 				nodeTitle = st.ActiveName
 				nodeSub = fmt.Sprintf("%s · 本地端口 :%d · 运行时长 %s · 活跃连接 %d", st.ActiveAddress, st.MixedPort, theme.FormatUptime(st.StartedAt), st.ActiveConns)
 			}
-			ui.Text(nodeTitle).FontSize(18).Weight(gfx.WeightBold).Color(t.TextPrimary)
-			ui.Text(nodeSub).FontSize(12).Color(t.TextSecondary)
+			ui.Text(nodeTitle).FontSize(ui.PageTheme().Metrics.ScaledText(18)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+			ui.Text(nodeSub).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 
 			ui.Row().Gap(10).PadY(2).Items(ui.Center).Children(func() {
 				if st.Running {
-					if ui.Button("断开连接").Danger().Clicked() && act.OnToggleConnect != nil {
+					if vcomp.Button("断开连接").Danger().Clicked() && act.OnToggleConnect != nil {
 						act.OnToggleConnect()
 					}
 				} else {
-					if ui.Button("一键连接").Clicked() && act.OnToggleConnect != nil {
+					if vcomp.Button("一键连接").Clicked() && act.OnToggleConnect != nil {
 						act.OnToggleConnect()
 					}
 				}
-				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
-				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
+				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
+				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
 			})
 		})
 
@@ -158,8 +158,8 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 		ui.Column().Width(310).Shrink(0).Gap(6).PadY(10).PadX(12).Radius(10).
 			Background(t.BgCard).Border(1, t.BorderSubtle).Children(func() {
 			ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-				ui.Text("实时吞吐速率 (KB/s)").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
-				ui.Text("总计 " + theme.FormatBytes(st.DownloadBytes+st.UploadBytes)).FontSize(10).Mono().Color(t.TextMuted)
+				ui.Text("实时吞吐速率 (KB/s)").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text("总计 " + theme.FormatBytes(st.DownloadBytes+st.UploadBytes)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.TextMuted)
 			})
 			chart.View("节点实时吞吐", &state.HeroChart).FillWidth().Height(78)
 		})
@@ -183,7 +183,7 @@ func renderToolbar(state *State, snap store.Snapshot, t theme.Tokens, act Action
 		})
 
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
-			if ui.Button("全部测速").Secondary().Clicked() && act.OnPingAll != nil {
+			if vcomp.Button("全部测速").Secondary().Clicked() && act.OnPingAll != nil {
 				filtered := filterProfiles(snap.Profiles, state.SelectedGroupID, state.SearchQuery)
 				ids := make([]int64, 0, len(filtered))
 				for _, p := range filtered {
@@ -191,10 +191,10 @@ func renderToolbar(state *State, snap store.Snapshot, t theme.Tokens, act Action
 				}
 				act.OnPingAll(ids)
 			}
-			if ui.Button("剪贴板导入").Secondary().Clicked() && act.OnImportClipboard != nil {
+			if vcomp.Button("剪贴板导入").Secondary().Clicked() && act.OnImportClipboard != nil {
 				act.OnImportClipboard(defaultGroupID(state, snap))
 			}
-			if ui.Button("导入节点").Clicked() {
+			if vcomp.Button("导入节点").Clicked() {
 				state.ImportModalOpen = true
 			}
 		})
@@ -232,7 +232,7 @@ func renderGroupChip(state *State, id int64, label string, t theme.Tokens) {
 	vcomp.Interactive(chip, "group-"+label, t, func() {
 		state.SelectedGroupID = id
 	}).Children(func() {
-		ui.Text(label).FontSize(12).Weight(gfx.WeightMedium).Color(fg)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightMedium).Color(fg)
 	})
 }
 
@@ -240,11 +240,11 @@ func renderTable(state *State, snap store.Snapshot, list []storage.Profile, t th
 	ui.Column().FillWidth().Radius(12).Background(t.BgCard).Border(1, t.Border).Children(func() {
 		// Table Header
 		ui.Row().FillWidth().PadY(10).PadX(16).Gap(10).Items(ui.Center).Background(t.BgCardElevated).Children(func() {
-			ui.Text("节点名称").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextMuted).Grow(1)
-			ui.Text("协议").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(78)
-			ui.Text("服务器地址").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(210)
-			ui.Text("TCP 延迟").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(84)
-			ui.Text("操作").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(216)
+			ui.Text("节点名称").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextMuted).Grow(1)
+			ui.Text("协议").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(78)
+			ui.Text("服务器地址").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(210)
+			ui.Text("TCP 延迟").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(84)
+			ui.Text("操作").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextMuted).Width(216)
 		})
 		vcomp.HairlineH(t)
 
@@ -264,7 +264,7 @@ func renderTable(state *State, snap store.Snapshot, list []storage.Profile, t th
 						dot = t.Success
 					}
 					ui.Row().Size(7, 7).Radius(999).Background(dot).Shrink(0)
-					ui.Text(pCopy.Name).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+					ui.Text(pCopy.Name).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 				})
 
 				// Protocol
@@ -273,7 +273,7 @@ func renderTable(state *State, snap store.Snapshot, list []storage.Profile, t th
 				})
 
 				// Server:Port
-				ui.Text(fmt.Sprintf("%s:%d", pCopy.Address, pCopy.Port)).FontSize(12).Mono().Color(t.TextSecondary).Width(210)
+				ui.Text(fmt.Sprintf("%s:%d", pCopy.Address, pCopy.Port)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextSecondary).Width(210)
 
 				// Latency
 				ui.Row().Width(84).Children(func() {
@@ -284,18 +284,18 @@ func renderTable(state *State, snap store.Snapshot, list []storage.Profile, t th
 				ui.Row().Width(216).Gap(6).Items(ui.Center).Children(func() {
 					ui.Key(fmt.Sprintf("act-%d", pCopy.ID))
 					if isActive {
-						if ui.Button("断开").Danger().Small().Clicked() && act.OnDisconnect != nil {
+						if vcomp.Button("断开").Danger().Small().Clicked() && act.OnDisconnect != nil {
 							act.OnDisconnect()
 						}
 					} else {
-						if ui.Button("连接").Small().Clicked() && act.OnConnect != nil {
+						if vcomp.Button("连接").Small().Clicked() && act.OnConnect != nil {
 							act.OnConnect(pCopy.ID)
 						}
 					}
-					if ui.Button("测速").Secondary().Small().Clicked() && act.OnPingAll != nil {
+					if vcomp.Button("测速").Secondary().Small().Clicked() && act.OnPingAll != nil {
 						act.OnPingAll([]int64{pCopy.ID})
 					}
-					if ui.Button("详情").Ghost().Small().Clicked() {
+					if vcomp.Button("详情").Ghost().Small().Clicked() {
 						openInspector(state, pCopy, act)
 					}
 				})
@@ -334,28 +334,28 @@ func renderProfileCard(state *State, snap store.Snapshot, p storage.Profile, t t
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 			ui.Row().Gap(8).Items(ui.Center).Children(func() {
 				vcomp.ProtocolBadge(p.Protocol, t)
-				ui.Text(p.Name).FontSize(14).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+				ui.Text(p.Name).FontSize(ui.PageTheme().Metrics.ScaledText(14)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 			})
 			vcomp.LatencyBadge(p.LatencyMs, t)
 		})
-		ui.Text(fmt.Sprintf("%s:%d", p.Address, p.Port)).FontSize(12).Mono().Color(t.TextSecondary)
+		ui.Text(fmt.Sprintf("%s:%d", p.Address, p.Port)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextSecondary)
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 			ui.Key(fmt.Sprintf("card-%d", p.ID))
 			ui.Row().Gap(6).Children(func() {
 				if isActive {
-					if ui.Button("断开连接").Danger().Small().Clicked() && act.OnDisconnect != nil {
+					if vcomp.Button("断开连接").Danger().Small().Clicked() && act.OnDisconnect != nil {
 						act.OnDisconnect()
 					}
 				} else {
-					if ui.Button("连接此节点").Small().Clicked() && act.OnConnect != nil {
+					if vcomp.Button("连接此节点").Small().Clicked() && act.OnConnect != nil {
 						act.OnConnect(p.ID)
 					}
 				}
-				if ui.Button("测速").Secondary().Small().Clicked() && act.OnPingAll != nil {
+				if vcomp.Button("测速").Secondary().Small().Clicked() && act.OnPingAll != nil {
 					act.OnPingAll([]int64{p.ID})
 				}
 			})
-			if ui.Button("编辑 / JSON").Ghost().Small().Clicked() {
+			if vcomp.Button("编辑 / JSON").Ghost().Small().Clicked() {
 				openInspector(state, p, act)
 			}
 		})
@@ -377,10 +377,10 @@ func renderImportModal(state *State, snap store.Snapshot, act Actions) {
 			})
 		},
 		func() {
-			if ui.Button("取消").Ghost().Clicked() {
+			if vcomp.Button("取消").Ghost().Clicked() {
 				open = false
 			}
-			if ui.Button("立即导入").Clicked() {
+			if vcomp.Button("立即导入").Clicked() {
 				if act.OnImport != nil && strings.TrimSpace(state.ImportText) != "" {
 					act.OnImport(defaultGroupID(state, snap), state.ImportText)
 					state.ImportText = ""
@@ -406,36 +406,36 @@ func renderInspectorDrawer(state *State, snap store.Snapshot, t theme.Tokens, ac
 				// Tab selector: 表单编辑 vs sing-box JSON
 				ui.Row().Gap(8).Children(func() {
 					if state.InspectorTab == 0 {
-						ui.Button("表单编辑").Small()
-						if ui.Button("sing-box JSON").Secondary().Small().Clicked() {
+						vcomp.Button("表单编辑").Small()
+						if vcomp.Button("sing-box JSON").Secondary().Small().Clicked() {
 							state.InspectorTab = 1
 							loadPreviewJSON(state, act)
 						}
 					} else {
-						if ui.Button("表单编辑").Secondary().Small().Clicked() {
+						if vcomp.Button("表单编辑").Secondary().Small().Clicked() {
 							state.InspectorTab = 0
 						}
-						ui.Button("sing-box JSON").Small()
+						vcomp.Button("sing-box JSON").Small()
 					}
 				})
 
 				if state.InspectorTab == 0 {
 					ui.Column().FillWidth().Gap(10).Children(func() {
-						ui.Text("节点名称").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+						ui.Text("节点名称").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 						ui.TextField(&state.EditName, "节点名称", "节点名称").FillWidth()
 
 						ui.Row().FillWidth().Gap(10).Children(func() {
 							ui.Column().Grow(1).Gap(6).Children(func() {
-								ui.Text("服务器地址").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+								ui.Text("服务器地址").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 								ui.TextField(&state.EditAddress, "服务器地址", "example.com").FillWidth()
 							})
 							ui.Column().Width(110).Gap(6).Children(func() {
-								ui.Text("端口").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+								ui.Text("端口").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 								ui.TextField(&state.EditPort, "端口", "443").FillWidth()
 							})
 						})
 
-						ui.Text("协议出站参数 (JSON)").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+						ui.Text("协议出站参数 (JSON)").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 						ui.TextArea(&state.EditConfigJSON, "协议参数", "{}").FillWidth().Height(190)
 					})
 				} else {
@@ -446,20 +446,20 @@ func renderInspectorDrawer(state *State, snap store.Snapshot, t theme.Tokens, ac
 						vcomp.StatusPill("编译错误: "+state.PreviewErr, t.Danger, t.DangerSoft, true)
 					} else {
 						ui.Scroll().FillWidth().Height(330).Radius(8).Background(t.BgInput).Border(1, t.Border).Pad(12).Children(func() {
-							ui.Text(state.PreviewJSON).FontSize(11).Mono().Color(t.TextPrimary)
+							ui.Text(state.PreviewJSON).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextPrimary)
 						})
 					}
 				}
 			})
 		},
 		func() {
-			if ui.Button("删除节点").Danger().Small().Clicked() {
+			if vcomp.Button("删除节点").Danger().Small().Clicked() {
 				if act.OnDelete != nil && state.EditingID > 0 {
 					act.OnDelete(state.EditingID)
 					open = false
 				}
 			}
-			if ui.Button("保存修改").Small().Clicked() {
+			if vcomp.Button("保存修改").Small().Clicked() {
 				if act.OnSave != nil && state.EditingID > 0 {
 					port, _ := strconv.Atoi(strings.TrimSpace(state.EditPort))
 					if port <= 0 {

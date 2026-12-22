@@ -58,13 +58,13 @@ func (s *State) groupModal(p storage.PolicyDocument, nodes []storage.Profile, t 
 			ui.TextField(&g.Tag, "tag（留空自动生成）", "policy-"+g.ID).FillWidth()
 			ui.Row().Gap(8).Items(ui.Center).Children(func() {
 				if g.Type == "selector" {
-					ui.Button("手动选择 selector").Small()
-				} else if ui.Button("手动选择 selector").Small().Secondary().Clicked() {
+					vcomp.Button("手动选择 selector").Small()
+				} else if vcomp.Button("手动选择 selector").Small().Secondary().Clicked() {
 					s.changeType("selector")
 				}
 				if g.Type == "urltest" {
-					ui.Button("自动测速 urltest").Small()
-				} else if ui.Button("自动测速 urltest").Small().Secondary().Clicked() {
+					vcomp.Button("自动测速 urltest").Small()
+				} else if vcomp.Button("自动测速 urltest").Small().Secondary().Clicked() {
 					s.changeType("urltest")
 				}
 			})
@@ -76,10 +76,10 @@ func (s *State) groupModal(p storage.PolicyDocument, nodes []storage.Profile, t 
 					ui.TextField(&g.IdleTimeout, "idle_timeout", "30m").FillWidth()
 				})
 			}
-			ui.Switch(&g.InterruptExistingConnections, "切换时中断现有连接 (interrupt_exist_connections)")
+			vcomp.Switch(&g.InterruptExistingConnections, "切换时中断现有连接 (interrupt_exist_connections)", t)
 			ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-				ui.Text(fmt.Sprintf("出站成员 outbounds (%d)", len(g.Outbounds))).FontSize(13).Color(t.TextPrimary)
-				if g.Type == "selector" && ui.Button("默认：首个成员").Small().Ghost().Clicked() {
+				ui.Text(fmt.Sprintf("出站成员 outbounds (%d)", len(g.Outbounds))).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Color(t.TextPrimary)
+				if g.Type == "selector" && vcomp.Button("默认：首个成员").Small().Ghost().Clicked() {
 					g.DefaultOutbound = ""
 				}
 			})
@@ -96,30 +96,30 @@ func (s *State) groupModal(p storage.PolicyDocument, nodes []storage.Profile, t 
 			changed := false
 			for i, ref := range refs {
 				ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Children(func() {
-					ui.Text(fmt.Sprintf("%d. %s", i+1, targetName(p, nodes, ref))).FontSize(12).Color(t.TextPrimary)
+					ui.Text(fmt.Sprintf("%d. %s", i+1, targetName(p, nodes, ref))).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
 					ui.Row().Gap(5).Children(func() {
 						if g.Type == "selector" {
 							ui.Key("group-default-" + ref)
-							if ui.Button("设为默认").Small().Ghost().Clicked() && !changed {
+							if vcomp.Button("设为默认").Small().Ghost().Clicked() && !changed {
 								g.DefaultOutbound = ref
 							}
 						}
 						if i > 0 {
 							ui.Key("group-up-" + ref)
-							if ui.Button("↑").Small().Secondary().Clicked() && !changed {
+							if vcomp.Button("↑").Small().Secondary().Clicked() && !changed {
 								g.Outbounds[i-1], g.Outbounds[i] = g.Outbounds[i], g.Outbounds[i-1]
 								changed = true
 							}
 						}
 						if i < len(refs)-1 {
 							ui.Key("group-down-" + ref)
-							if ui.Button("↓").Small().Secondary().Clicked() && !changed {
+							if vcomp.Button("↓").Small().Secondary().Clicked() && !changed {
 								g.Outbounds[i], g.Outbounds[i+1] = g.Outbounds[i+1], g.Outbounds[i]
 								changed = true
 							}
 						}
 						ui.Key("group-remove-" + ref)
-						if ui.Button("移除").Small().Ghost().Clicked() && !changed {
+						if vcomp.Button("移除").Small().Ghost().Clicked() && !changed {
 							g.Outbounds = append(g.Outbounds[:i], g.Outbounds[i+1:]...)
 							if g.DefaultOutbound == ref {
 								g.DefaultOutbound = ""
@@ -137,27 +137,27 @@ func (s *State) groupModal(p storage.PolicyDocument, nodes []storage.Profile, t 
 				}
 				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 					ui.Column().Gap(2).Children(func() {
-						ui.Text(opt.name).FontSize(12).Color(t.TextPrimary)
-						ui.Text(opt.search + " · " + opt.ref).FontSize(11).Color(t.TextMuted)
+						ui.Text(opt.name).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
+						ui.Text(opt.search + " · " + opt.ref).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 					})
 					ui.Key("group-add-" + opt.ref)
-					if ui.Button("添加").Small().Secondary().Clicked() {
+					if vcomp.Button("添加").Small().Secondary().Clicked() {
 						g.Outbounds = append(g.Outbounds, opt.ref)
 					}
 				})
 			}
 		})
 		if p.Revision != s.GroupRevision {
-			ui.Text("配置版本已变化，请重新打开。").FontSize(12).Color(t.Danger)
+			ui.Text("配置版本已变化，请重新打开。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 		if s.GroupError != "" {
-			ui.Text(s.GroupError).FontSize(12).Color(t.Danger)
+			ui.Text(s.GroupError).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.Danger)
 		}
 	}, func() {
-		if ui.Button("取消").Ghost().Clicked() && !s.GroupSaving {
+		if vcomp.Button("取消").Ghost().Clicked() && !s.GroupSaving {
 			open = false
 		}
-		if ui.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
+		if vcomp.Button("保存并应用").Clicked() && !act.Pending && act.OnSave != nil {
 			if p.Revision != s.GroupRevision {
 				s.GroupError = "配置已变化，请重新打开"
 				return

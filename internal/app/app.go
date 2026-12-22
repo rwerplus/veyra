@@ -8,7 +8,6 @@ import (
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 
@@ -17,7 +16,7 @@ import (
 	"veyra/internal/ui/layout"
 )
 
-// RunGUI launches the GPU-native frameless Viva desktop application connected to the
+// RunGUI launches the GPU-native Viva desktop application connected to the
 // isolated Core Daemon over authenticated local IPC.
 func RunGUI(ctx context.Context, client *api.Client) error {
 	inv := &vivaapp.Invalidator{}
@@ -139,32 +138,16 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		w, err := desktop.OpenWindow(
 			application,
 			vivaapp.Config{
-				Title:          "Veyra",
-				Width:          1220,
-				Height:         780,
-				MinWidth:       960,
-				MinHeight:      640,
-				WindowMode:     vivaapp.WindowCustomTitlebar,
-				TitlebarHeight: 38,
+				Title:     "Veyra",
+				Width:     1220,
+				Height:    780,
+				MinWidth:  960,
+				MinHeight: 640,
+				// Use native system chrome instead of the custom shadow/frame.
+				WindowMode: vivaapp.WindowTitled,
 				ClearColor: vivaapp.Color{
-					Red:   14.0 / 255.0,
-					Green: 16.0 / 255.0,
-					Blue:  21.0 / 255.0,
-					Alpha: 1.0,
-				},
-				WindowControls: func() vivaapp.WindowControlsStyle {
-					t := wb.Tokens
-					return vivaapp.WindowControlsStyle{
-						Foreground:      t.TextSecondary,
-						Hover:           t.Hover,
-						Pressed:         t.Pressed,
-						Close:           t.Danger,
-						CloseForeground: gfx.RGB(255, 255, 255),
-						Minimize:        "最小化",
-						Maximize:        "最大化",
-						Restore:         "还原",
-						CloseName:       "关闭",
-					}
+					Red: float64(wb.Tokens.BgCanvas.Red), Green: float64(wb.Tokens.BgCanvas.Green),
+					Blue: float64(wb.Tokens.BgCanvas.Blue), Alpha: 1,
 				},
 				Invalidator: inv,
 				OnMinimize: func(minimized bool) {

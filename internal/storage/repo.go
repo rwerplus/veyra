@@ -679,10 +679,12 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
+	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	return s, nil
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
+	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err

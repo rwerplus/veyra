@@ -44,7 +44,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		"并发执行 Cloudflare WARP 端点优选与 AI / 流媒体 / DNS 连通性探测，所有结果均来自真实网络握手。",
 		t,
 		func() {
-			if ui.Button("立即开始综合体检").Clicked() && act.OnRunAllChecks != nil {
+			if vcomp.Button("立即开始综合体检").Clicked() && act.OnRunAllChecks != nil {
 				act.OnRunAllChecks()
 			}
 		},
@@ -60,20 +60,20 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				"并发探测 Cloudflare WARP Anycast 节点延迟并按实测 RTT 排序。",
 				t,
 				func() {
-					if ui.Button("开始优选").Secondary().Small().Clicked() && act.OnScanWARP != nil {
+					if vcomp.Button("开始优选").Secondary().Small().Clicked() && act.OnScanWARP != nil {
 						act.OnScanWARP()
 					}
 				},
 				func() {
 					if len(snap.WARPResults) == 0 {
-						ui.Text("点击「开始优选」探测 8 个 Cloudflare 边缘端点延迟。").FontSize(12).Color(t.TextMuted)
+						ui.Text("点击「开始优选」探测 8 个 Cloudflare 边缘端点延迟。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 						return
 					}
 					ui.Column().FillWidth().Gap(6).Children(func() {
 						for _, item := range snap.WARPResults {
 							ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(7).PadX(10).Radius(8).
 								Background(t.BgCardElevated).Border(1, t.BorderSubtle).Children(func() {
-								ui.Text(item.Endpoint).FontSize(12).Mono().Color(t.TextPrimary)
+								ui.Text(item.Endpoint).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextPrimary)
 								if item.Reachable {
 									vcomp.LatencyBadge(item.LatencyMs, t)
 								} else {
@@ -93,13 +93,13 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				"实测 ChatGPT、Gemini、Claude、Netflix、YouTube、GitHub 与 DoH 节点可达状态。",
 				t,
 				func() {
-					if ui.Button("开始检测").Secondary().Small().Clicked() && act.OnCheckServices != nil {
+					if vcomp.Button("开始检测").Secondary().Small().Clicked() && act.OnCheckServices != nil {
 						act.OnCheckServices()
 					}
 				},
 				func() {
 					if len(snap.ServiceResults) == 0 {
-						ui.Text("点击「开始检测」发起真实 HTTPS 握手并检查各服务响应状态。").FontSize(12).Color(t.TextMuted)
+						ui.Text("点击「开始检测」发起真实 HTTPS 握手并检查各服务响应状态。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
 						return
 					}
 					ui.Column().FillWidth().Gap(6).Children(func() {
@@ -107,8 +107,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(7).PadX(10).Radius(8).
 								Background(t.BgCardElevated).Border(1, t.BorderSubtle).Children(func() {
 								ui.Column().Gap(2).Children(func() {
-									ui.Text(svc.Name).FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-									ui.Text(svc.Category+" · "+svc.Detail).FontSize(10).Color(t.TextMuted)
+									ui.Text(svc.Name).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+									ui.Text(svc.Category + " · " + svc.Detail).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Color(t.TextMuted)
 								})
 								switch svc.Status {
 								case "ok":
@@ -140,7 +140,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					t,
 					func() {
 						state.TLSFragSwitch = snap.Settings.TLSFragmentEnabled
-						ui.Switch(&state.TLSFragSwitch, "启用 TLS 分片")
+						vcomp.Switch(&state.TLSFragSwitch, "启用 TLS 分片", t)
 						if state.TLSFragSwitch != snap.Settings.TLSFragmentEnabled && act.OnSaveSettings != nil {
 							next := snap.Settings
 							next.TLSFragmentEnabled = state.TLSFragSwitch
@@ -156,7 +156,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					func() {
 						ui.Row().Gap(8).Items(ui.Center).Children(func() {
 							ui.TextField(&state.TLSFragRange, "分片字节范围", "10-30").Width(120)
-							if ui.Button("应用参数").Secondary().Small().Clicked() && act.OnSaveSettings != nil {
+							if vcomp.Button("应用参数").Secondary().Small().Clicked() && act.OnSaveSettings != nil {
 								next := snap.Settings
 								next.TLSFragmentRange = state.TLSFragRange
 								act.OnSaveSettings(next)

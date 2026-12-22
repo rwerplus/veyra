@@ -13,17 +13,29 @@ import (
 // Interactive decorates a clickable Viva box with a deterministic hit ID,
 // hover/pressed states, focus ring, smooth transitions, and immediate-mode click dispatch.
 func Interactive(b ui.Box, label string, t theme.Tokens, onClick func()) ui.Box {
+	return interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleButton}, onClick)
+}
+
+func interactive(b ui.Box, label string, t theme.Tokens, options gfx.HitOptions, onClick func()) ui.Box {
 	ui.Key(label)
-	box := b.
-		Hit(ui.ID(), label).
-		Transition().
-		Hover(ui.Look{}.Background(t.Hover)).
-		Pressed(ui.Look{}.Background(t.Pressed)).
-		Focus(ui.Look{}.Ring(2, t.Ring.WithAlpha(0.55)))
-	if box.Clicked() && onClick != nil {
-		onClick()
+	if !options.Disabled {
+		options.Cursor = gfx.PointerCursorHand
+	}
+	box := b.HitWith(ui.ID(), label, options).Transition()
+	if !options.Disabled {
+		box = box.Hover(ui.Look{}.Background(t.Hover)).Pressed(ui.Look{}.Background(t.Pressed)).
+			Focus(ui.Look{}.Ring(2, t.Ring.WithAlpha(0.55)))
+		if box.Clicked() && onClick != nil {
+			onClick()
+		}
 	}
 	return box
+}
+
+// Button preserves Viva's own control identity and adds the hand pointer.
+func Button(label string) ui.Box {
+	b := ui.Button(label)
+	return b.HitWith(b.N().ID, label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand})
 }
 
 // HairlineH draws a crisp 1px horizontal divider.
@@ -42,12 +54,16 @@ func StatusPill(label string, fg, bg gfx.Color, showDot bool) ui.Box {
 		if showDot {
 			ui.Row().Size(6, 6).Radius(999).Background(fg)
 		}
-		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(fg)
 	})
 }
 
 // TopTogglePill renders a prototype-style header toggle pill with track + sliding thumb.
 func TopTogglePill(label string, active bool, danger bool, t theme.Tokens, onToggle func()) ui.Box {
+	return TogglePill(label, active, danger, true, t, onToggle)
+}
+
+func TogglePill(label string, active, danger, enabled bool, t theme.Tokens, onToggle func()) ui.Box {
 	activeColor := t.Accent
 	activeBg := t.AccentSoft
 	if danger {
@@ -67,8 +83,11 @@ func TopTogglePill(label string, active bool, danger bool, t theme.Tokens, onTog
 
 	b := ui.Row().Items(ui.Center).Gap(7).PadY(5).PadX(10).Radius(8).
 		Background(bg).Border(1, border).Shrink(0)
-	return Interactive(b, label, t, onToggle).Children(func() {
-		ui.Text(label).FontSize(11).Weight(gfx.WeightMedium).Color(fg)
+	if !enabled {
+		fg = t.TextMuted
+	}
+	return interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleSwitch, Checked: active, Disabled: !enabled}, onToggle).Children(func() {
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightMedium).Color(fg)
 		track := ui.Row().Size(24, 14).Radius(999).Pad(2).Items(ui.Center).Background(trackBg).Shrink(0)
 		if active {
 			track = track.Justify(ui.End)
@@ -85,11 +104,19 @@ func TopTogglePill(label string, active bool, danger bool, t theme.Tokens, onTog
 	})
 }
 
+// Switch reports changes immediately rather than depending on an end-of-frame
+// bound value. It also exposes the same accessibility state and cursor as the top bar.
+func Switch(value *bool, label string, t theme.Tokens) bool {
+	changed := false
+	TogglePill(label, *value, false, true, t, func() { *value = !*value; changed = true })
+	return changed
+}
+
 // ProtocolBadge renders a high-contrast uppercase protocol tag (VLESS, HY2, TUIC, etc.).
 func ProtocolBadge(proto string, t theme.Tokens) ui.Box {
 	fg, bg := t.ProtocolStyle(proto)
 	return ui.Row().Items(ui.Center).PadY(3).PadX(8).Radius(6).Background(bg).Shrink(0).Children(func() {
-		ui.Text(strings.ToUpper(proto)).FontSize(10).Weight(gfx.WeightBold).Color(fg)
+		ui.Text(strings.ToUpper(proto)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Weight(gfx.WeightBold).Color(fg)
 	})
 }
 
@@ -97,7 +124,7 @@ func ProtocolBadge(proto string, t theme.Tokens) ui.Box {
 func LatencyBadge(ms int, t theme.Tokens) ui.Box {
 	label, fg, bg := t.LatencyColor(ms)
 	return ui.Row().Items(ui.Center).PadY(3).PadX(8).Radius(6).Background(bg).Shrink(0).Children(func() {
-		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(fg)
 	})
 }
 
@@ -105,7 +132,7 @@ func LatencyBadge(ms int, t theme.Tokens) ui.Box {
 func ActionBadge(action string, t theme.Tokens) ui.Box {
 	label, fg, bg := t.ActionStyle(action)
 	return ui.Row().Items(ui.Center).PadY(3).PadX(8).Radius(6).Background(bg).Shrink(0).Children(func() {
-		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(fg)
 	})
 }
 
@@ -114,11 +141,11 @@ func StatCard(title, value, subtitle string, accent gfx.Color, t theme.Tokens) u
 	return ui.Column().Grow(1).Gap(6).PadY(14).PadX(16).Radius(12).
 		Background(t.BgCard).Border(1, t.Border).Children(func() {
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-			ui.Text(title).FontSize(11).Weight(gfx.WeightMedium).Color(t.TextSecondary)
+			ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightMedium).Color(t.TextSecondary)
 			ui.Row().Size(8, 8).Radius(999).Background(accent)
 		})
-		ui.Text(value).FontSize(20).Weight(gfx.WeightBold).Color(t.TextPrimary)
-		ui.Text(subtitle).FontSize(11).Color(t.TextMuted)
+		ui.Text(value).FontSize(ui.PageTheme().Metrics.ScaledText(20)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		ui.Text(subtitle).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 	})
 }
 
@@ -128,9 +155,9 @@ func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), bod
 		Background(t.BgCard).Border(1, t.Border).Children(func() {
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
 			ui.Column().Gap(2).Grow(1).Children(func() {
-				ui.Text(title).FontSize(14).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+				ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(14)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 				if subtitle != "" {
-					ui.Text(subtitle).FontSize(12).Color(t.TextSecondary)
+					ui.Text(subtitle).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 				}
 			})
 			if headerRight != nil {
@@ -147,9 +174,9 @@ func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), bod
 func SettingsRow(title, description string, t theme.Tokens, control func()) ui.Box {
 	return ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(16).PadY(9).Children(func() {
 		ui.Column().Gap(2).Grow(1).Children(func() {
-			ui.Text(title).FontSize(13).Weight(gfx.WeightMedium).Color(t.TextPrimary)
+			ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightMedium).Color(t.TextPrimary)
 			if description != "" {
-				ui.Text(description).FontSize(12).Color(t.TextSecondary)
+				ui.Text(description).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 			}
 		})
 		if control != nil {
@@ -183,12 +210,12 @@ func NavButton(label string, icon gfx.Icon, active, collapsed bool, badgeCount i
 			}
 			ui.Icon(icon).Size(16, 16).Color(fg).Shrink(0)
 			if !collapsed {
-				ui.Text(label).FontSize(13).Weight(weight).Color(fg)
+				ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(weight).Color(fg)
 			}
 		})
 		if !collapsed && badgeCount > 0 {
 			ui.Row().PadY(2).PadX(7).Radius(999).Background(t.BgSubtle).Shrink(0).Children(func() {
-				ui.Text(fmt.Sprintf("%d", badgeCount)).FontSize(10).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+				ui.Text(fmt.Sprintf("%d", badgeCount)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 			})
 		}
 	})
@@ -201,7 +228,7 @@ func IconButton(label string, icon gfx.Icon, showLabel bool, t theme.Tokens, onC
 	return Interactive(b, label, t, onClick).Children(func() {
 		ui.Icon(icon).Size(14, 14).Color(t.TextSecondary).Shrink(0)
 		if showLabel {
-			ui.Text(label).FontSize(12).Weight(gfx.WeightMedium).Color(t.TextPrimary)
+			ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightMedium).Color(t.TextPrimary)
 		}
 	})
 }
@@ -214,8 +241,8 @@ func EmptyState(title, desc string, t theme.Tokens, action func()) ui.Box {
 			Background(t.AccentSoft).Children(func() {
 			ui.Icon(theme.IconProfiles).Size(20, 20).Color(t.AccentStrong)
 		})
-		ui.Text(title).FontSize(15).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-		ui.Text(desc).FontSize(12).Color(t.TextSecondary)
+		ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+		ui.Text(desc).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		if action != nil {
 			ui.Row().PadY(6).Children(action)
 		}

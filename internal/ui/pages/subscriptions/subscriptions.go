@@ -41,10 +41,10 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		t,
 		func() {
 			ui.Row().Gap(8).Items(ui.Center).Children(func() {
-				if ui.Button("全部更新订阅").Secondary().Clicked() && act.OnUpdateAll != nil {
+				if vcomp.Button("全部更新订阅").Secondary().Clicked() && act.OnUpdateAll != nil {
 					act.OnUpdateAll()
 				}
-				if ui.Button("添加订阅 / 分组").Clicked() {
+				if vcomp.Button("添加订阅 / 分组").Clicked() {
 					state.NewName = ""
 					state.NewURL = ""
 					state.NewInterval = "360"
@@ -73,24 +73,24 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		func() {
 			ui.Column().FillWidth().Gap(12).Children(func() {
 				ui.Column().FillWidth().Gap(5).Children(func() {
-					ui.Text("分组名称").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.Text("分组名称").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 					ui.TextField(&state.NewName, "分组名称", "例如：主力专线 / 自建节点").FillWidth()
 				})
 				ui.Column().FillWidth().Gap(5).Children(func() {
-					ui.Text("订阅链接 (可选)").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.Text("订阅链接 (可选)").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 					ui.TextField(&state.NewURL, "订阅链接", "https://example.com/api/v1/client/subscribe?token=...").FillWidth()
 				})
 				ui.Column().FillWidth().Gap(5).Children(func() {
-					ui.Text("自动更新间隔（分钟，0 为手动）").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.Text("自动更新间隔（分钟，0 为手动）").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 					ui.TextField(&state.NewInterval, "自动更新间隔", "360").Width(160)
 				})
 			})
 		},
 		func() {
-			if ui.Button("取消").Ghost().Clicked() {
+			if vcomp.Button("取消").Ghost().Clicked() {
 				open = false
 			}
-			if ui.Button("保存并创建").Clicked() {
+			if vcomp.Button("保存并创建").Clicked() {
 				name := strings.TrimSpace(state.NewName)
 				if name != "" && act.OnSaveGroup != nil {
 					interval, _ := strconv.Atoi(strings.TrimSpace(state.NewInterval))
@@ -131,7 +131,7 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
 			ui.Column().Gap(4).Grow(1).Children(func() {
 				ui.Row().Gap(8).Items(ui.Center).Children(func() {
-					ui.Text(g.Name).FontSize(14).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+					ui.Text(g.Name).FontSize(ui.PageTheme().Metrics.ScaledText(14)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 					if isSub {
 						vcomp.StatusPill("远程订阅", t.AccentStrong, t.AccentSoft, false)
 					} else {
@@ -140,21 +140,21 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 					vcomp.StatusPill(fmt.Sprintf("%d 个节点", nodeCount), t.Success, t.SuccessSoft, false)
 				})
 				if g.SubURL != "" {
-					ui.Text(g.SubURL).FontSize(11).Mono().Color(t.TextMuted)
+					ui.Text(g.SubURL).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted)
 				} else {
-					ui.Text("手动导入或自定义创建的本地节点分组").FontSize(11).Color(t.TextMuted)
+					ui.Text("手动导入或自定义创建的本地节点分组").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 				}
 			})
 
 			ui.Row().Gap(8).Items(ui.Center).Children(func() {
 				ui.Key(fmt.Sprintf("sub-act-%d", g.ID))
 				if isSub {
-					if ui.Button("立即更新").Secondary().Small().Clicked() && act.OnUpdateSub != nil {
+					if vcomp.Button("立即更新").Secondary().Small().Clicked() && act.OnUpdateSub != nil {
 						act.OnUpdateSub(g.ID)
 					}
 				}
 				if len(snap.Groups) > 1 {
-					if ui.Button("删除").Danger().Small().Clicked() && act.OnDeleteGroup != nil {
+					if vcomp.Button("删除").Danger().Small().Clicked() && act.OnDeleteGroup != nil {
 						act.OnDeleteGroup(g.ID)
 					}
 				}
@@ -169,9 +169,9 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 			}
 			ui.Column().FillWidth().Gap(6).Children(func() {
 				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-					ui.Text(fmt.Sprintf("已用流量 %s / %s", theme.FormatBytes(used), theme.FormatBytes(total))).FontSize(11).Mono().Color(t.TextSecondary)
+					ui.Text(fmt.Sprintf("已用流量 %s / %s", theme.FormatBytes(used), theme.FormatBytes(total))).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextSecondary)
 					if expire > 0 {
-						ui.Text("到期: "+time.Unix(expire, 0).Format("2006-01-02")).FontSize(11).Color(t.TextMuted)
+						ui.Text("到期: " + time.Unix(expire, 0).Format("2006-01-02")).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 					}
 				})
 				ui.Progress(ratio).FillWidth()
@@ -184,12 +184,12 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 			if g.SubLastUpdatedAt > 0 {
 				lastSync = "上次更新: " + time.Unix(g.SubLastUpdatedAt, 0).Format("2006-01-02 15:04")
 			}
-			ui.Text(lastSync).FontSize(11).Color(t.TextMuted)
+			ui.Text(lastSync).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 			autoTxt := "手动更新"
 			if g.SubAutoUpdateMin > 0 {
 				autoTxt = fmt.Sprintf("每 %d 分钟自动更新", g.SubAutoUpdateMin)
 			}
-			ui.Text(autoTxt).FontSize(11).Color(t.TextMuted)
+			ui.Text(autoTxt).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 		})
 	})
 }

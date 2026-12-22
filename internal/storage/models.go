@@ -102,6 +102,7 @@ type GlobalSettings struct {
 	AllowLAN              bool     `json:"allow_lan"`
 	ThemeMode             string   `json:"theme_mode"` // "system" | "light" | "dark"
 	AccentColor           string   `json:"accent_color"`
+	TextScalePercent      int      `json:"text_scale_percent"`
 	ExpertMode            bool     `json:"expert_mode"`
 	LogLevel              string   `json:"log_level"` // "debug" | "info" | "warn" | "error"
 	ActiveGroupID         int64    `json:"active_group_id"`
@@ -126,6 +127,7 @@ func DefaultSettings() GlobalSettings {
 		AllowLAN:              false,
 		ThemeMode:             "dark",
 		AccentColor:           "cyan",
+		TextScalePercent:      120,
 		ExpertMode:            false,
 		LogLevel:              "info",
 		ActiveGroupID:         1,
@@ -147,4 +149,18 @@ func DefaultSettings() GlobalSettings {
 			"<local>",
 		},
 	}
+}
+
+// NormalizeTextScale keeps persisted and older settings in a readable range.
+func NormalizeTextScale(percent int) int {
+	if percent == 0 {
+		return 120
+	}
+	if percent < 100 {
+		return 100
+	}
+	if percent > 150 {
+		return 150
+	}
+	return percent
 }

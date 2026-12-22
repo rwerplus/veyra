@@ -117,7 +117,7 @@ func abbreviated(str string) string {
 	return str
 }
 func (s *State) readOnlyPreview(t theme.Tokens) {
-	ui.Text("只读预览 · 格式不兼容，转换后才可应用").FontSize(14).Color(t.Danger)
+	ui.Text("只读预览 · 格式不兼容，转换后才可应用").FontSize(ui.PageTheme().Metrics.ScaledText(14)).Color(t.Danger)
 	rows := s.ImportRows
 	if s.ImportDetail >= 0 && s.ImportDetail < len(rows) {
 		row := rows[s.ImportDetail]
@@ -130,29 +130,31 @@ func (s *State) readOnlyPreview(t theme.Tokens) {
 		start := s.ImportDetailPage * chunk
 		end := min(start+chunk, len(all))
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-			if ui.Button("返回字段列表").Small().Ghost().Clicked() {
+			if vcomp.Button("返回字段列表").Small().Ghost().Clicked() {
 				s.ImportDetail = -1
 			}
-			ui.Text(fmt.Sprintf("%d / %d", s.ImportDetailPage+1, pages)).FontSize(12).Color(t.TextMuted)
-			if s.ImportDetailPage > 0 && ui.Button("上一段").Small().Secondary().Clicked() {
+			ui.Text(fmt.Sprintf("%d / %d", s.ImportDetailPage+1, pages)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
+			if s.ImportDetailPage > 0 && vcomp.Button("上一段").Small().Secondary().Clicked() {
 				s.ImportDetailPage--
 			}
-			if s.ImportDetailPage+1 < pages && ui.Button("下一段").Small().Secondary().Clicked() {
+			if s.ImportDetailPage+1 < pages && vcomp.Button("下一段").Small().Secondary().Clicked() {
 				s.ImportDetailPage++
 			}
 		})
-		ui.Scroll().FillWidth().Height(300).Children(func() { ui.Wrap(string(all[start:end])).FillWidth().FontSize(12).Color(t.TextPrimary) })
+		ui.Scroll().FillWidth().Height(300).Children(func() {
+			ui.Wrap(string(all[start:end])).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
+		})
 		return
 	}
 	pages := (len(rows) + previewPageSize - 1) / previewPageSize
 	start := s.ImportPage * previewPageSize
 	end := min(start+previewPageSize, len(rows))
 	ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Children(func() {
-		ui.Text(fmt.Sprintf("%d 个字段与容器 · %d / %d 页", len(rows), s.ImportPage+1, pages)).FontSize(12).Color(t.TextMuted)
-		if s.ImportPage > 0 && ui.Button("上一页").Small().Secondary().Clicked() {
+		ui.Text(fmt.Sprintf("%d 个字段与容器 · %d / %d 页", len(rows), s.ImportPage+1, pages)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextMuted)
+		if s.ImportPage > 0 && vcomp.Button("上一页").Small().Secondary().Clicked() {
 			s.ImportPage--
 		}
-		if s.ImportPage+1 < pages && ui.Button("下一页").Small().Secondary().Clicked() {
+		if s.ImportPage+1 < pages && vcomp.Button("下一页").Small().Secondary().Clicked() {
 			s.ImportPage++
 		}
 	})
@@ -161,11 +163,11 @@ func (s *State) readOnlyPreview(t theme.Tokens) {
 			row := rows[i]
 			path := row.path.String()
 			ui.Column().FillWidth().Gap(4).Pad(6).Border(1, t.Border).Children(func() {
-				ui.Wrap(abbreviated(path)).FillWidth().FontSize(11).Color(t.TextMuted)
-				ui.Wrap(abbreviated(row.value)).FillWidth().FontSize(12).Color(t.TextPrimary)
+				ui.Wrap(abbreviated(path)).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
+				ui.Wrap(abbreviated(row.value)).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextPrimary)
 				if len([]rune(path)) > 160 || len([]rune(row.value)) > 160 {
 					ui.Key(fmt.Sprintf("json-preview-detail-%d", i))
-					if ui.Button("查看完整").Small().Ghost().Clicked() {
+					if vcomp.Button("查看完整").Small().Ghost().Clicked() {
 						s.ImportDetail = i
 						s.ImportDetailPage = 0
 					}

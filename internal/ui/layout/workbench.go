@@ -3,13 +3,11 @@ package layout
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/command"
 
 	"veyra/internal/api"
 	"veyra/internal/storage"
@@ -40,13 +38,6 @@ const (
 	PageSettings      PageID = "settings"
 )
 
-type cmdEntry struct {
-	group    string
-	label    string
-	shortcut string
-	run      func()
-}
-
 // Workbench is the root Veyra desktop UI controller and renderer.
 type Workbench struct {
 	Store         *store.Store
@@ -55,9 +46,6 @@ type Workbench struct {
 
 	ActivePage       PageID
 	SidebarCollapsed bool
-	CommandOpen      bool
-	CommandState     command.State
-	cmdEntries       []cmdEntry
 
 	Theme   ui.Theme
 	Tokens  theme.Tokens
@@ -78,7 +66,7 @@ type Workbench struct {
 	RequestRedraw      func()
 }
 
-// NewWorkbench initializes the frameless Chinese Veyra workbench bound to the Store.
+// NewWorkbench initializes the Chinese Veyra workbench bound to the Store.
 func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDarkFn func() bool) *Workbench {
 	if systemDarkFn == nil {
 		systemDarkFn = func() bool { return true }
@@ -92,96 +80,27 @@ func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDar
 		modeResult:    make(chan error, 1),
 	}
 	initSettings := st.Snapshot().Settings
-	wb.syncTheme(initSettings.ThemeMode, initSettings.AccentColor)
+	wb.syncTheme(initSettings)
 
-	wb.CommandState.Options.Placeholder = "搜索节点、切换页面或执行快捷指令..."
-	wb.CommandState.Filter = func(q string) {
-		wb.rebuildCommandResults(q)
-	}
-	wb.CommandState.Choose = func(idx int) {
-		if idx >= 0 && idx < len(wb.cmdEntries) {
-			fn := wb.cmdEntries[idx].run
-			wb.CommandOpen = false
-			if fn != nil {
-				fn()
-			}
-		}
-	}
 	return wb
 }
 
-func (wb *Workbench) syncTheme(mode, accent string) {
+func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 	sysDark := true
 	if wb.SystemDark != nil {
 		sysDark = wb.SystemDark()
 	}
-	wb.Theme, wb.Tokens = theme.Resolve(mode, accent, sysDark)
+	wb.Theme, wb.Tokens = theme.Resolve(settings.ThemeMode, settings.AccentColor, sysDark)
+	percent := storage.NormalizeTextScale(settings.TextScalePercent)
+	wb.Theme = wb.Theme.WithTextScale(float32(percent) / 100)
+	wb.Theme.Metrics.ControlHeight = wb.Theme.Metrics.ScaledText(32)
 }
 
 func (wb *Workbench) actionCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 15*time.Second)
 }
 
-// OpenCommandPalette opens the global Ctrl+K / Cmd+K Chinese Command Palette.
-func (wb *Workbench) OpenCommandPalette() {
-	wb.CommandState.Query = ""
-	wb.rebuildCommandResults("")
-	wb.CommandOpen = true
-}
-
-func (wb *Workbench) rebuildCommandResults(query string) {
-	snap := wb.Store.Snapshot()
-	q := strings.ToLower(strings.TrimSpace(query))
-
-	all := []cmdEntry{
-		{group: "页面导航", label: "前往 节点列表", shortcut: "1", run: func() { wb.ActivePage = PageProfiles }},
-		{group: "页面导航", label: "前往 代理组与覆写", run: func() { wb.ActivePage = PagePolicies }},
-		{group: "页面导航", label: "前往 订阅管理", shortcut: "2", run: func() { wb.ActivePage = PageSubscriptions }},
-		{group: "页面导航", label: "前往 路由规则", shortcut: "3", run: func() { wb.ActivePage = PageRouting }},
-		{group: "页面导航", label: "前往 连接监控", shortcut: "4", run: func() { wb.ActivePage = PageConnections; wb.refreshConnections() }},
-		{group: "页面导航", label: "前往 运行日志", shortcut: "5", run: func() { wb.ActivePage = PageLogs }},
-		{group: "页面导航", label: "前往 实用工具", shortcut: "6", run: func() { wb.ActivePage = PageTools }},
-		{group: "页面导航", label: "前往 系统设置", shortcut: "7", run: func() { wb.ActivePage = PageSettings }},
-		{group: "核心控制", label: "切换代理连接状态 (连接 / 断开)", shortcut: "Enter", run: wb.toggleConnection},
-		{group: "核心控制", label: "切换 系统代理", run: func() { wb.toggleSystemProxy(!snap.Status.SystemProxy) }},
-		{group: "核心控制", label: "切换 TUN 模式", run: func() { wb.toggleTUN(!snap.Status.TUNEnabled) }},
-		{group: "核心控制", label: "切换 断网保护", run: func() { wb.toggleKillSwitch(!snap.Status.KillSwitch) }},
-		{group: "核心控制", label: "切换 局域网共享", run: func() { wb.toggleAllowLAN(!snap.Status.AllowLAN) }},
-		{group: "核心控制", label: "全部节点 TCP 测速", run: func() { wb.pingProfiles(nil) }},
-		{group: "外观主题", label: "切换深色 / 浅色外观", run: wb.toggleThemeQuick},
-		{group: "外观主题", label: "切换下一款主题强调色", run: wb.cycleAccentQuick},
-	}
-
-	for _, p := range snap.Profiles {
-		pCopy := p
-		all = append(all, cmdEntry{
-			group: "快捷连接节点",
-			label: fmt.Sprintf("连接：%s (%s)", pCopy.Name, strings.ToUpper(pCopy.Protocol)),
-			run:   func() { wb.connectProfile(pCopy.ID) },
-		})
-	}
-
-	wb.CommandState.Clear()
-	wb.cmdEntries = wb.cmdEntries[:0]
-
-	lastGroup := ""
-	for _, entry := range all {
-		if q != "" && !strings.Contains(strings.ToLower(entry.label+" "+entry.group), q) {
-			continue
-		}
-		if entry.group != lastGroup {
-			wb.CommandState.Group(entry.group)
-			lastGroup = entry.group
-		}
-		wb.CommandState.Item(entry.label, entry.shortcut)
-		wb.cmdEntries = append(wb.cmdEntries, entry)
-	}
-	if len(wb.cmdEntries) == 0 {
-		wb.CommandState.Empty("未找到匹配的指令或节点")
-	}
-}
-
-// View renders the entire frameless Veyra desktop window on every Viva frame.
+// View renders the Veyra desktop window on every Viva frame.
 func (wb *Workbench) View() {
 	select {
 	case err := <-wb.policyResult:
@@ -206,23 +125,10 @@ func (wb *Workbench) View() {
 	default:
 	}
 	snap := wb.Store.Snapshot()
-	wb.syncTheme(snap.Settings.ThemeMode, snap.Settings.AccentColor)
+	wb.syncTheme(snap.Settings)
 	t := wb.Tokens
 
-	// Global Ctrl+K / Cmd+K shortcut for Command Palette
-	if ui.Shortcut(ui.Primary, "k") {
-		if wb.CommandOpen {
-			wb.CommandOpen = false
-		} else {
-			wb.OpenCommandPalette()
-		}
-	}
-
 	ui.Column().Fill().Background(t.BgCanvas).Children(func() {
-		// 1. Custom Frameless 38px Draggable Titlebar (zero native OS titlebar)
-		wb.renderCustomTitlebar(snap, t)
-		vcomp.HairlineH(t)
-
 		// 2. Main 2-Pane Split (Height(0).Grow(1) constrains flex viewport cleanly)
 		ui.Row().FillWidth().Height(0).Grow(1).Children(func() {
 			wb.renderSidebar(snap, t)
@@ -243,69 +149,12 @@ func (wb *Workbench) View() {
 		})
 	})
 
-	// 3. Chinese Command Palette Modal (Ctrl+K / Cmd+K)
-	cmdOpen := wb.CommandOpen
-	ui.Modal(
-		&cmdOpen,
-		"快捷指令面板",
-		ui.ModalSpec{
-			Description: "快速跳转页面、切换代理节点、开关系统代理或更换主题强调色",
-			Width:       540,
-		},
-		func() {
-			command.View("快捷指令面板", &wb.CommandState).FillWidth().Height(320)
-		},
-		func() {
-			if ui.Button("关闭").Ghost().Clicked() {
-				cmdOpen = false
-			}
-		},
-	)
-	wb.CommandOpen = cmdOpen
-
 	// 4. Toast Notifications
 	ui.Toasts(&wb.Toaster)
 }
 
-func (wb *Workbench) renderCustomTitlebar(snap store.Snapshot, t theme.Tokens) {
-	leading, trailing := ui.TitlebarInsets()
-	st := snap.Status
-
-	ui.Row().FillWidth().Height(38).Shrink(0).Background(t.BgTitlebar).
-		Items(ui.Center).Justify(ui.Between).MovesWindow().Children(func() {
-		// Left: macOS traffic light inset + compact Veyra brand badge
-		ui.Row().Items(ui.Center).Gap(8).PadSides(0, 0, 0, leading+12).Children(func() {
-			ui.Row().Size(20, 20).Radius(6).Center().Background(t.Accent).Children(func() {
-				ui.Icon(theme.IconLogo).Size(12, 12).Color(t.TextOnAccent)
-			})
-			ui.Text("Veyra").FontSize(12).Weight(gfx.WeightBold).Color(t.TextPrimary)
-
-		})
-
-		// Center: Live mini status pill
-		ui.Row().Items(ui.Center).Gap(8).Children(func() {
-			if st.Running {
-				vcomp.StatusPill("运行中 · "+st.ActiveName, t.Success, t.SuccessSoft, true)
-			} else {
-				vcomp.StatusPill("sing-box 核心待机", t.TextSecondary, t.BgSubtle, true)
-			}
-		})
-
-		// Right: Quick theme mode toggle + reserved inset for Windows/Linux min/max/close buttons
-		ui.Row().Items(ui.Center).Gap(6).PadSides(0, trailing+10, 0, 0).Children(func() {
-			themeIcon := theme.IconSun
-			themeLabel := "切换浅色模式"
-			if !t.IsDark {
-				themeIcon = theme.IconMoon
-				themeLabel = "切换深色模式"
-			}
-			vcomp.IconButton(themeLabel, themeIcon, false, t, wb.toggleThemeQuick)
-		})
-	})
-}
-
 func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
-	width := float32(174)
+	width := max(float32(190), ui.PageTheme().Metrics.ScaledText(174))
 	if wb.SidebarCollapsed {
 		width = 66
 	}
@@ -318,9 +167,8 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 			if !wb.SidebarCollapsed {
 				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(6).PadX(10).Children(func() {
 					ui.Row().Gap(8).Items(ui.Center).Children(func() {
-						ui.Text("工作台").FontSize(10).Weight(gfx.WeightSemibold).Color(t.TextMuted)
+						ui.Text("Veyra").FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightBold).Color(t.TextPrimary)
 					})
-					ui.Text("v1.0.0").FontSize(10).Mono().Color(t.TextMuted)
 				})
 			}
 
@@ -364,13 +212,13 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 					Background(t.BgCard).Border(1, t.Border).Children(func() {
 					ui.Row().Gap(6).Items(ui.Center).Children(func() {
 						ui.Row().Size(7, 7).Radius(999).Background(dotColor).Shrink(0)
-						ui.Text(coreLabel).FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+						ui.Text(coreLabel).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 					})
 					ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-						ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(10).Mono().Color(t.ChartDownload)
-						ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(10).Mono().Color(t.ChartUpload)
+						ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
+						ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
 					})
-					ui.Text(fmt.Sprintf("混合端口 :%d · 活跃 %d", st.MixedPort, st.ActiveConns)).FontSize(10).Mono().Color(t.TextMuted)
+					ui.Text(fmt.Sprintf("混合端口 :%d · 活跃 %d", st.MixedPort, st.ActiveConns)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.TextMuted)
 				})
 			}
 
@@ -387,7 +235,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 			}).Children(func() {
 				ui.Icon(theme.IconSidebar).Size(14, 14).Color(t.TextMuted).Shrink(0)
 				if !wb.SidebarCollapsed {
-					ui.Text(collapseLabel).FontSize(12).Color(t.TextSecondary)
+					ui.Text(collapseLabel).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 				}
 			})
 		})
@@ -396,79 +244,59 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 
 func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 	st := snap.Status
-	primaryKey := "Ctrl"
-	if runtime.GOOS == "darwin" {
-		primaryKey = "Cmd"
-	}
-
-	ui.Row().FillWidth().Height(62).Shrink(0).PadX(16).Justify(ui.Between).Items(ui.Center).Gap(9).
+	busy := wb.ModePending || wb.PolicyPending
+	ui.Row().FillWidth().Shrink(0).PadY(10).PadX(14).Justify(ui.Between).Items(ui.Center).Gap(8).
 		Background(t.BgTopBar).Children(func() {
-		// Left: Search / Command Palette trigger
-		cmdTrigger := ui.Row().Items(ui.Center).Gap(10).PadY(7).PadX(12).Radius(8).
-			Background(t.BgInput).Border(1, t.Border)
-		vcomp.Interactive(cmdTrigger, "打开快捷指令面板", t, wb.OpenCommandPalette).Children(func() {
-			ui.Icon(theme.IconSearch).Size(14, 14).Color(t.TextMuted)
-			ui.Text("搜索").FontSize(12).Color(t.TextSecondary)
-			ui.Kbd(primaryKey, "K")
-		})
-
-		// Routing mode is global: render the actual stored presets on every page.
-		ui.Row().Items(ui.Center).Gap(6).Children(func() {
-			ui.Text("代理模式").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
-			ui.Row().Gap(3).Pad(3).Radius(8).Background(t.BgSubtle).Children(func() {
-				for _, preset := range snap.RoutingProfiles {
-					rp := preset
-					label := rp.Name
-					switch rp.Name {
-					case "绕过中国大陆":
-						label = "规则"
-					case "全局代理":
-						label = "全局"
-					case "直连模式":
-						label = "直连"
-					default:
+		ui.Row().Items(ui.Center).Gap(5).Children(func() {
+			for _, name := range []string{"绕过中国大陆", "全局代理", "直连模式"} {
+				for _, rp := range snap.RoutingProfiles {
+					if rp.Name != name {
 						continue
 					}
+					label := map[string]string{"绕过中国大陆": "规则", "全局代理": "全局", "直连模式": "直连"}[name]
 					active := snap.Settings.ActiveRoutingID == rp.ID
-					bg, fg := t.BgSubtle, t.TextSecondary
-					if active {
-						bg, fg = t.Accent, t.TextOnAccent
+					b := vcomp.Button(label).Small().Disabled(busy)
+					if !active {
+						b = b.Secondary()
 					}
-					b := ui.Row().Items(ui.Center).PadY(8).PadX(14).Radius(5).Background(bg)
-					vcomp.Interactive(b, fmt.Sprintf("mode-%d", rp.ID), t, func() {
-						if !active {
-							wb.selectRouting(rp.ID)
-						}
-					}).Children(func() {
-						ui.Text(label).FontSize(13).Weight(gfx.WeightSemibold).Color(fg)
-					})
+					if b.Clicked() && !active {
+						wb.selectRouting(rp.ID)
+					}
+					break
+				}
+			}
+			if busy {
+				ui.Text("应用中").Color(t.TextMuted)
+			}
+		})
+		ui.Row().Gap(6).Items(ui.Center).Children(func() {
+			if st.Running {
+				vcomp.StatusPill("已连接", t.Success, t.SuccessSoft, true)
+			} else {
+				vcomp.StatusPill("未连接", t.TextSecondary, t.BgSubtle, true)
+			}
+			vcomp.TogglePill("系统代理", st.SystemProxy, false, !busy && (st.Running || st.SystemProxy), t, func() {
+				if !busy {
+					wb.toggleSystemProxy(!st.SystemProxy)
 				}
 			})
-		})
-
-		// Quick system controls. Routing mode stays prominent on the same bar.
-		ui.Row().Gap(8).Items(ui.Center).Children(func() {
-			vcomp.TopTogglePill("系统代理", st.SystemProxy, false, t, func() {
-				wb.toggleSystemProxy(!st.SystemProxy)
-			})
-			vcomp.TopTogglePill("TUN 模式", st.TUNEnabled, false, t, func() {
-				wb.toggleTUN(!st.TUNEnabled)
-			})
-
-			vcomp.TopTogglePill("断网保护", st.KillSwitch, true, t, func() {
-				wb.toggleKillSwitch(!st.KillSwitch)
-			})
-			vcomp.TopTogglePill("局域网共享", st.AllowLAN, false, t, func() {
-				wb.toggleAllowLAN(!st.AllowLAN)
-			})
-
-			preset := theme.FindAccent(snap.Settings.AccentColor)
-			accentBtn := ui.Row().Items(ui.Center).Gap(6).PadY(6).PadX(9).Radius(8).
-				Background(t.BgSubtle).Border(1, t.Border).Shrink(0)
-			vcomp.Interactive(accentBtn, "切换主题色", t, wb.cycleAccentQuick).Children(func() {
-				ui.Row().Size(10, 10).Radius(999).Background(preset.Color).Shrink(0)
-				ui.Icon(theme.IconPalette).Size(13, 13).Color(t.TextSecondary).Shrink(0)
-			})
+			label := "连接"
+			if st.Running {
+				label = "断开"
+			}
+			b := vcomp.Button(label).Small().Disabled(busy || (!st.Running && len(snap.Profiles) == 0))
+			if st.Running {
+				b = b.Danger()
+			}
+			if b.Clicked() {
+				wb.toggleConnection()
+			}
+			themeIcon, themeLabel := theme.IconSun, "切换浅色模式"
+			if !t.IsDark {
+				themeIcon, themeLabel = theme.IconMoon, "切换深色模式"
+			}
+			vcomp.IconButton(themeLabel, themeIcon, false, t, wb.toggleThemeQuick)
+			vcomp.IconButton("切换主题色", theme.IconPalette, false, t, wb.cycleAccentQuick)
 		})
 	})
 }
@@ -492,7 +320,7 @@ func (wb *Workbench) renderPageHeader(snap store.Snapshot, t theme.Tokens) {
 		title = "设置"
 	}
 	ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-		ui.Text(title).FontSize(21).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(21)).Weight(gfx.WeightBold).Color(t.TextPrimary)
 		if wb.PolicyPending {
 			vcomp.StatusPill("正在校验并应用覆写", t.AccentStrong, t.AccentSoft, true)
 		} else if wb.ModePending {
@@ -909,7 +737,7 @@ func (wb *Workbench) saveSettings(next storage.GlobalSettings) {
 		wb.Toaster.Show("保存设置失败", err.Error(), ui.ToastError)
 		return
 	}
-	wb.syncTheme(next.ThemeMode, next.AccentColor)
+	wb.syncTheme(next)
 	wb.Toaster.Show("设置已保存", "配置已同步至核心守护进程", ui.ToastSuccess)
 }
 
