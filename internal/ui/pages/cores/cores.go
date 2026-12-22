@@ -210,15 +210,6 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		if !busy && vcomp.Button("重新读取已保存配置").Small().Secondary().Clicked() {
 			s.load(b, redraw)
 		}
-		placeholder := "{...}"
-		if s.Kind == "mihomo" {
-			placeholder = "proxies: [...]\nproxy-groups: [...]\nrules: [...]"
-		}
-		if busy {
-			ui.Text("操作进行中，配置编辑暂锁定").Color(t.TextMuted)
-		} else {
-			ui.TextArea(&s.Draft, "原生配置", placeholder).FillWidth().Height(270)
-		}
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			ready := s.Version != "" && strings.TrimSpace(s.Draft) != ""
 			if vcomp.Button("校验并保存").Disabled(busy || !ready || s.Draft == s.Saved).Clicked() {
@@ -235,6 +226,15 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		})
 		if s.Draft != s.Saved {
 			ui.Text("有未保存的配置更改").Color(t.Warning)
+		}
+		placeholder := "{...}"
+		if s.Kind == "mihomo" {
+			placeholder = "proxies: [...]\nproxy-groups: [...]\nrules: [...]"
+		}
+		if busy {
+			ui.Text("操作进行中，配置编辑暂锁定").Color(t.TextMuted)
+		} else {
+			ui.TextArea(&s.Draft, "原生配置", placeholder).FillWidth().Height(270)
 		}
 		if st.Running && !st.CoreExternal {
 			ui.Text("请先断开内嵌核心，再启动独立内核。").Color(t.Warning)

@@ -122,6 +122,7 @@ jobs:
           fi
 
       - name: Verify official independent cores against real loopback traffic
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           GOOS: ${{ matrix.os }}

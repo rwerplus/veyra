@@ -110,4 +110,5 @@ capture_page() {
 capture_page policy-window 123
 capture_page connections-window 257
 capture_page settings-window 390
+capture_page cores-window 435
 printf 'Native X11 window, sidebar navigation and daemon handshake passed; screenshots require human visual review.\n' > "$report/result.txt"

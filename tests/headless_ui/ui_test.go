@@ -465,7 +465,7 @@ func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
 		}
 	}
 	if hit, ok := h.findHit(t, "启动 / 切换版本"); !ok || !hit.Disabled {
-		t.Fatal("uninstalled core must not be startable")
+		t.Fatalf("uninstalled core must expose a disabled start action: found=%v disabled=%v bounds=%+v", ok, hit.Disabled, hit.Bounds)
 	}
 	if h.store.Snapshot().Status.CoreVersion == "" {
 		t.Fatal("embedded version metadata missing")
