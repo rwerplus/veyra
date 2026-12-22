@@ -236,10 +236,45 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  tun-linux-qa:
+    name: TUN isolated TCP, DNS and route recovery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.CI_GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: Install dedicated namespace fixture tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iproute2 tcpdump jq openssl
+      - name: Real isolated TUN and DNS acceptance
+        shell: bash
+        env:
+          TUN_QA_REPORT_DIR: ${{ runner.temp }}/tun-report
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          bash scripts/test-tun-isolated-linux.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-isolated-tun-linux
+          path: ${{ runner.temp }}/tun-report/
+          if-no-files-found: warn
+          retention-days: 30
+
+
   release:
     name: Publish complete prerelease (explicitly approved)
     if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease
-    needs: build
+    needs: [build, tun-linux-qa]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

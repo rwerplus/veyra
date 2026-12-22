@@ -681,6 +681,7 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	NormalizeClientTestSettings(&s)
 	if s.UIFontMode != "system" {
 		s.UIFontMode = "cjk"
 	}
@@ -696,6 +697,7 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	NormalizeClientTestSettings(&s)
 	if s.UIFontMode != "system" {
 		s.UIFontMode = "cjk"
 	}

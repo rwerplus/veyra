@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -56,14 +55,19 @@ type Daemon struct {
 	activeProfile *storage.Profile
 	activeRouting *storage.RoutingProfile
 	tunEnabled    bool
+	tunState      string
+	tunSession    *managedTUNSession // policyMu owned
 	killSwitch    bool
 	lastUpBytes   int64
 	lastDownBytes int64
 	upRateBps     int64
 	downRateBps   int64
 
-	logMu   sync.RWMutex
-	logRing []api.LogEntry
+	logMu        sync.RWMutex
+	logRing      []api.LogEntry
+	subRefreshMu sync.Mutex
+	subInFlight  map[int64]bool
+	subAttempt   map[int64]time.Time
 
 	subMu       sync.RWMutex
 	subscribers map[*subscriber]struct{}
@@ -117,6 +121,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		repo:        repo,
 		sysproxy:    opts.SysProxy,
 		logRing:     make([]api.LogEntry, 0, 256),
+		tunState:    "off",
 		subscribers: make(map[*subscriber]struct{}),
 	}
 	d.engine = singbox.NewEngine(func(level, msg string) {
@@ -186,7 +191,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
-	d.wg.Add(2)
+	d.wg.Add(4)
 	go func() {
 		defer d.wg.Done()
 		_ = d.srv.Serve(ln)
@@ -195,6 +200,8 @@ func (d *Daemon) Start(ctx context.Context) error {
 		defer d.wg.Done()
 		d.trafficLoop(runCtx)
 	}()
+	go func() { defer d.wg.Done(); d.watchTUN(runCtx) }()
+	go func() { defer d.wg.Done(); d.subscriptionLoop(runCtx) }()
 	return nil
 }
 
@@ -203,7 +210,9 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		d.cancel()
 	}
 	proxyErr := d.sysproxy.Restore()
-	engineErr := errors.Join(d.engine.Stop(), d.external.Stop())
+	d.policyMu.Lock()
+	engineErr := errors.Join(d.stopEmbeddedAndRestoreTUN(), d.external.Stop())
+	d.policyMu.Unlock()
 	var serverErr error
 	if d.srv != nil {
 		serverErr = d.srv.Shutdown(ctx)
@@ -356,7 +365,8 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	st := api.RuntimeStatus{
 		Running:     d.engine.Running(),
 		SystemProxy: proxyCfg.Enabled,
-		TUNEnabled:  d.tunEnabled,
+		TUNEnabled:  d.tunEnabled && d.engine.Running(),
+		TUNState:    d.tunState,
 		KillSwitch:  d.killSwitch,
 		AllowLAN:    settings.AllowLAN,
 		MixedPort:   settings.MixedPort,
@@ -492,7 +502,20 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	previousRaw := d.engine.CurrentConfig()
-	if err := d.engine.Start(context.Background(), rawJSON); err != nil {
+	var tunRollback func() error
+	hadTUN := d.tunSession != nil
+	if hadTUN {
+		tunRollback, err = d.applyEmbeddedTUN(ctx, rawJSON, directRouting(rp))
+	} else {
+		err = d.engine.Start(context.Background(), rawJSON)
+	}
+	if err != nil {
+		if hadTUN {
+			d.appendLog("error", "tun", err.Error())
+			d.emitStatus(ctx)
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
 		if len(previousRaw) > 0 && !d.engine.Running() {
 			if restoreErr := d.engine.Reload(context.Background(), previousRaw); restoreErr != nil {
 				d.emitStatus(ctx)
@@ -514,7 +537,9 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := d.repo.SaveSettings(ctx, settings); err != nil {
 		var restoreErr error
-		if len(previousRaw) > 0 {
+		if tunRollback != nil {
+			restoreErr = tunRollback()
+		} else if len(previousRaw) > 0 {
 			restoreErr = d.engine.Reload(context.Background(), previousRaw)
 		} else {
 			restoreErr = d.engine.Stop()
@@ -569,7 +594,7 @@ func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "恢复系统代理失败，核心未停止: "+err.Error())
 		return
 	}
-	if err := errors.Join(d.engine.Stop(), d.external.Stop()); err != nil {
+	if err := errors.Join(d.stopEmbeddedAndRestoreTUN(), d.external.Stop()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -590,10 +615,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	// The current engine has only a mixed inbound. Reject unsupported
-	// protection instead of acknowledging a boolean that does not enforce it.
-	if req.TUNEnabled != nil && *req.TUNEnabled {
-		writeError(w, http.StatusNotImplemented, "当前核心尚未接入 TUN 虚拟网卡")
+	// TUN needs its own recoverable transition, not a partially applied
+	// multi-feature request.
+	if req.TUNEnabled != nil && (req.SystemProxy != nil || req.KillSwitch != nil || req.AllowLAN != nil) {
+		writeError(w, http.StatusBadRequest, "请独立切换 TUN 模式")
 		return
 	}
 	if req.AllowLAN != nil && *req.AllowLAN {
@@ -611,6 +636,17 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.TUNEnabled != nil {
+		if err := d.setManagedTUN(ctx, *req.TUNEnabled, settings); err != nil {
+			d.appendLog("error", "tun", err.Error())
+			d.emitStatus(ctx)
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		d.emitStatus(ctx)
+		writeJSON(w, http.StatusOK, d.currentStatus(ctx))
+		return
+	}
 	if req.SystemProxy != nil {
 		if *req.SystemProxy {
 			if !d.engine.Running() && !d.external.State().Running {
@@ -647,10 +683,6 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.mu.Lock()
-	if req.TUNEnabled != nil {
-		d.tunEnabled = *req.TUNEnabled
-		d.appendLog("info", "tun", fmt.Sprintf("TUN 模式状态变更为 %v (协议栈 %s)", *req.TUNEnabled, settings.TUNStack))
-	}
 	if req.KillSwitch != nil {
 		d.killSwitch = *req.KillSwitch
 		d.appendLog("info", "guard", fmt.Sprintf("断网保护状态变更为 %v", *req.KillSwitch))
@@ -694,6 +726,20 @@ func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
 		if g.Name == "" {
 			writeError(w, http.StatusBadRequest, "分组名称不能为空")
 			return
+		}
+		if g.SubURL != "" {
+			u, e := url.Parse(strings.TrimSpace(g.SubURL))
+			if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+				writeError(w, 400, "订阅地址必须是 HTTPS，且不能包含 URL 用户名密码")
+				return
+			}
+			if g.SubAutoUpdateMin < 0 || g.SubAutoUpdateMin > 10080 {
+				writeError(w, 400, "订阅间隔为 0 或 1–10080 分钟")
+				return
+			}
+		} else {
+			g.SubAutoUpdateMin = 0
+			g.SubUseProxy = false
 		}
 		if g.SubURL != "" && g.Type == "" {
 			g.Type = "subscription"
@@ -754,124 +800,6 @@ func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 	}
-}
-
-func (d *Daemon) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-		return
-	}
-	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
-	if id <= 0 {
-		writeError(w, http.StatusBadRequest, "missing group id")
-		return
-	}
-	ctx := r.Context()
-	g, err := d.repo.GetGroup(ctx, id)
-	if err != nil {
-		writeError(w, http.StatusNotFound, "分组不存在")
-		return
-	}
-	subURL := strings.TrimSpace(g.SubURL)
-	if subURL == "" {
-		writeError(w, http.StatusBadRequest, "该分组未配置订阅链接")
-		return
-	}
-	u, err := url.Parse(subURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		writeError(w, http.StatusBadRequest, "订阅 URL 必须使用 HTTPS")
-		return
-	}
-
-	httpClient := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if req.URL.Scheme != "https" || len(via) >= 10 {
-			return fmt.Errorf("不安全或过多的订阅重定向")
-		}
-		return nil
-	}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "无效的订阅地址")
-		return
-	}
-	req.Header.Set("User-Agent", "Veyra/1.0 sing-box")
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		d.appendLog("warn", "sub", "订阅拉取失败（URL 已隐藏）")
-		writeError(w, http.StatusBadGateway, "订阅拉取失败，请检查网络和订阅地址")
-		return
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("订阅服务器返回 HTTP %d", resp.StatusCode))
-		return
-	}
-
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
-	if err != nil {
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("读取订阅内容失败: %v", err))
-		return
-	}
-
-	if len(bodyBytes) > 4*1024*1024 {
-		writeError(w, http.StatusUnprocessableEntity, "订阅内容过大，旧配置未变更")
-		return
-	}
-	parsed, parseErrs := parser.ParseBatch(string(bodyBytes))
-	parsed, parseErrs = validateImportedProfiles(parsed, parseErrs)
-	if len(parsed) == 0 {
-		msg := "订阅内容中未解析到可用节点"
-		if len(parseErrs) > 0 {
-			msg += "：" + parseErrs[0].Error()
-		}
-		d.appendLog("error", "sub", msg)
-		writeError(w, http.StatusUnprocessableEntity, msg)
-		return
-	}
-
-	// Reconcile atomically instead of deleting IDs referenced by policy groups.
-	if len(parseErrs) > 0 {
-		msg := fmt.Sprintf("订阅包含 %d 条错误，旧配置未变更：%s", len(parseErrs), parseErrs[0].Error())
-		d.appendLog("warn", "sub", msg)
-		writeError(w, http.StatusUnprocessableEntity, msg)
-		return
-	}
-	d.policyMu.Lock()
-	defer d.policyMu.Unlock()
-	currentGroup, err := d.repo.GetGroup(ctx, g.ID)
-	if err != nil || strings.TrimSpace(currentGroup.SubURL) != subURL {
-		writeError(w, http.StatusConflict, "订阅地址已变化，请重新更新")
-		return
-	}
-	g = currentGroup
-	if info := strings.TrimSpace(resp.Header.Get("subscription-userinfo")); info != "" {
-		g.SubUserinfoRaw = info
-	}
-	protected, err := d.protectedProfileIDs(ctx)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	imported, err := d.repo.RefreshSubscription(ctx, *g, parsed, protected)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
-	}
-	g, err = d.repo.GetGroup(ctx, g.ID)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	var errStrings []string
-
-	d.appendLog("info", "sub", fmt.Sprintf("订阅 %q 更新完成，共同步 %d 个节点", g.Name, imported))
-	writeJSON(w, http.StatusOK, api.UpdateSubResp{
-		Group:    *g,
-		Imported: imported,
-		Errors:   errStrings,
-	})
 }
 
 func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
@@ -938,6 +866,54 @@ func (d *Daemon) handleSaveProfile(w http.ResponseWriter, r *http.Request) {
 		if len(groups) > 0 {
 			p.GroupID = groups[0].ID
 		}
+	}
+	if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Address) == "" || p.Port < 1 || p.Port > 65535 {
+		writeError(w, 400, "节点名称、服务器地址或端口无效")
+		return
+	}
+	if p.ID > 0 {
+		previous, e := d.repo.GetProfile(ctx, p.ID)
+		if e != nil {
+			writeError(w, 404, "节点不存在")
+			return
+		}
+		changed := p.Protocol != previous.Protocol || p.Address != previous.Address || p.Port != previous.Port || p.ConfigJSON != previous.ConfigJSON
+		d.mu.RLock()
+		active := d.activeProfile
+		d.mu.RUnlock()
+		if d.engine.Running() && active != nil && active.ID == p.ID && changed {
+			writeError(w, 409, "请先停止当前节点再修改连接参数，避免实际运行配置不一致")
+			return
+		}
+		if changed {
+			var raw map[string]json.RawMessage
+			if e = json.Unmarshal([]byte(p.ConfigJSON), &raw); e != nil || raw == nil {
+				writeError(w, 400, "节点参数 JSON 必须为对象")
+				return
+			}
+			delete(raw, "raw_uri")
+			updated, e := json.Marshal(raw)
+			if e != nil {
+				writeError(w, 400, "节点参数无效")
+				return
+			}
+			p.ConfigJSON = string(updated)
+		}
+	}
+	settings, e := d.repo.LoadSettings(ctx)
+	if e != nil {
+		writeError(w, 500, "无法读取节点校验设置")
+		return
+	}
+	raw, e := builder.Build(builder.BuildInput{Profile: &p, Settings: settings})
+	if e == nil {
+		_, e = builder.ParseAndValidate(ctx, raw)
+	}
+	if e != nil {
+		msg := singbox.DiagnosticReason(e.Error())
+		d.appendLog("error", "profiles", "节点参数校验失败："+msg)
+		writeError(w, 400, msg)
+		return
 	}
 	if p.ID > 0 {
 		if err := d.repo.UpdateProfile(ctx, &p); err != nil {
@@ -1054,10 +1030,19 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 		targets = list
 	}
 
+	settings, e := d.repo.LoadSettings(ctx)
+	if e != nil {
+		writeError(w, 500, "无法读取测速设置")
+		return
+	}
+	if len(targets) > 1000 {
+		writeError(w, 400, "单次最多测试 1000 个节点，请分组测试")
+		return
+	}
 	results := make([]api.PingResult, len(targets))
-	sem := make(chan struct{}, 16)
+	sem := make(chan struct{}, settings.TestConcurrency)
 	var wg sync.WaitGroup
-	dialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
+	dialer := &net.Dialer{Timeout: time.Duration(settings.TestTimeoutSec) * time.Second}
 
 	for i, p := range targets {
 		wg.Add(1)
@@ -1066,13 +1051,17 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
-			switch strings.ToLower(prof.Protocol) {
-			case "hy2", "hysteria2", "tuic":
-				ms, e := singbox.ProbeQUIC(ctx, &prof)
+			if settings.TestMode == "url" {
+				ms, e := singbox.ProbeProfile(ctx, &prof, settings.TestURL, time.Duration(settings.TestTimeoutSec)*time.Second)
 				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
 				if e != nil {
 					results[idx].Error = singbox.DiagnosticReason(e.Error())
 				}
+				return
+			}
+			switch strings.ToLower(prof.Protocol) {
+			case "hy2", "hysteria2", "tuic":
+				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: 0, Error: "QUIC 节点不适用 TCP 握手，请选择 URL 测试"}
 				return
 			}
 
@@ -1113,7 +1102,7 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			d.appendLog("warn", "ping", fmt.Sprintf("节点 #%d 测速失败：%s", r.ProfileID, r.Error))
 		}
 	}
-	d.appendLog("info", "ping", fmt.Sprintf("按协议测速完成：%d/%d 个节点响应（HY2/TUIC 为代理 HTTPS 请求；其他为 TCP 握手）", okCount, len(results)))
+	d.appendLog("info", "ping", fmt.Sprintf("%s 测速完成：%d/%d 个节点响应", settings.TestMode, okCount, len(results)))
 	writeJSON(w, http.StatusOK, results)
 }
 
@@ -1646,9 +1635,19 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, s)
 	case http.MethodPost:
+		d.policyMu.Lock()
+		defer d.policyMu.Unlock()
 		var s storage.GlobalSettings
 		if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid settings payload")
+			return
+		}
+		if s.TestURL != "" && !storage.ValidTestURL(s.TestURL) {
+			writeError(w, 400, "URL 测试地址必须为 HTTPS 且不包含凭据")
+			return
+		}
+		if s.SubscriptionUserAgent != "" && !storage.ValidSubscriptionAgent(s.SubscriptionUserAgent) {
+			writeError(w, 400, "订阅 User-Agent 必须是 1–256 字符且不含控制字符")
 			return
 		}
 		if _, err := builder.SafeListenAddr(s); err != nil {
@@ -1658,6 +1657,17 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		if s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled {
 			writeError(w, http.StatusNotImplemented, "当前核心未实现 DNS 防泄漏、严格路由或 TLS 分片，不能启用对应保护")
 			return
+		}
+		if d.engine.Running() {
+			old, e := d.repo.LoadSettings(ctx)
+			if e != nil {
+				writeError(w, http.StatusInternalServerError, "读取当前设置失败")
+				return
+			}
+			if old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack {
+				writeError(w, 409, "请先停止核心再修改监听端口或 TUN 协议栈")
+				return
+			}
 		}
 		if native := d.external.State(); native.Kind != "" && native.Port != s.MixedPort {
 			writeError(w, 409, "请先停止独立内核再修改代理端口")

@@ -228,8 +228,8 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
 	ctx := r.Context()
-	if d.engine.Running() {
-		writeError(w, 409, "请先断开内嵌 sing-box，再启动独立内核")
+	if d.engine.Running() || d.tunSession != nil {
+		writeError(w, 409, "请先断开内嵌 sing-box 并核实 TUN 路由恢复，再启动独立内核")
 		return
 	}
 	v, err := d.cores.Resolve(req.Kind, req.Version)

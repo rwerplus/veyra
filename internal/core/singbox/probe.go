@@ -30,8 +30,22 @@ func ProbeQUIC(ctx context.Context, profile *storage.Profile) (int, error) {
 	return probeConfig(ctx, raw, QUICProbeURL)
 }
 
+func ProbeProfile(ctx context.Context, profile *storage.Profile, endpoint string, timeout time.Duration) (int, error) {
+	if !storage.ValidTestURL(endpoint) {
+		return 0, errors.New("测试目标必须是有效 HTTPS URL")
+	}
+	settings := storage.DefaultSettings()
+	raw, err := builder.Build(builder.BuildInput{Profile: profile, Settings: settings})
+	if err != nil {
+		return 0, err
+	}
+	return probeConfigTimeout(ctx, raw, endpoint, timeout)
+}
 func probeConfig(ctx context.Context, raw []byte, endpoint string) (int, error) {
-	ctx, cancel := context.WithTimeout(include.Context(ctx), 7*time.Second)
+	return probeConfigTimeout(ctx, raw, endpoint, 7*time.Second)
+}
+func probeConfigTimeout(ctx context.Context, raw []byte, endpoint string, timeout time.Duration) (int, error) {
+	ctx, cancel := context.WithTimeout(include.Context(ctx), timeout)
 	defer cancel()
 	opts, err := builder.ParseAndValidate(ctx, raw)
 	if err != nil {
@@ -54,7 +68,7 @@ func probeConfig(ctx context.Context, raw []byte, endpoint string) (int, error) 
 		return outbound.DialContext(ctx, network, M.ParseSocksaddr(addr))
 	}}
 	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 7 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: tr, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

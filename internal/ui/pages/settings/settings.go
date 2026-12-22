@@ -21,13 +21,16 @@ type Actions struct {
 	OnSetTheme     func(mode string)
 	OnSetAccent    func(accentID string)
 	OnUpdatePage   func()
+	OnToggleTUN    func(bool)
+	TUNPending     bool
 }
 
 // State holds persistent form & switch bindings for 系统设置.
 type State struct {
-	MixedPortText string
-	Loaded        bool
-	Tab           string
+	MixedPortText                                               string
+	Loaded                                                      bool
+	Tab                                                         string
+	TestURL, TestConcurrency, TestTimeout, SubAgent, SubTimeout string
 
 	AutoSysProxySwitch bool
 	MinToTraySwitch    bool
@@ -39,6 +42,11 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	s := snap.Settings
 	if !state.Loaded {
 		state.MixedPortText = strconv.Itoa(s.MixedPort)
+		state.TestURL = s.TestURL
+		state.TestConcurrency = strconv.Itoa(s.TestConcurrency)
+		state.TestTimeout = strconv.Itoa(s.TestTimeoutSec)
+		state.SubAgent = s.SubscriptionUserAgent
+		state.SubTimeout = strconv.Itoa(s.SubscriptionTimeoutSec)
 		state.Loaded = true
 	}
 
@@ -46,7 +54,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		state.Tab = "appearance"
 	}
 	ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
-		for _, tab := range []struct{ id, label string }{{"appearance", "外观"}, {"general", "常规"}, {"connection", "连接"}, {"update", "更新"}, {"logs", "日志"}, {"diagnostics", "诊断"}} {
+		for _, tab := range []struct{ id, label string }{{"appearance", "外观"}, {"general", "常规"}, {"connection", "连接"}, {"test", "测试"}, {"subscription", "订阅"}, {"update", "更新"}, {"logs", "日志"}, {"diagnostics", "诊断"}} {
 			vcomp.ModeChoice(tab.label, state.Tab == tab.id, false, t, func() { state.Tab = tab.id })
 		}
 	})
@@ -62,11 +70,17 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	case "logs":
 		renderLogSettings(s, t, act)
 		return
+	case "test":
+		renderTestSettings(state, s, t, act)
+		return
+	case "subscription":
+		renderSubscriptionSettings(state, s, t, act)
+		return
 	case "diagnostics":
 		renderDiagnostics(snap, t)
 		return
 	case "connection":
-		renderConnection(state, s, t, act)
+		renderConnection(state, s, snap, t, act)
 		return
 	}
 	// 1. Theme Mode & 6 Accent Swatches
@@ -170,7 +184,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 
 }
 
-func renderConnection(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
+func renderConnection(state *State, s storage.GlobalSettings, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 2. Inbound & Network Preferences
 	vcomp.SectionCard(
 		"入站端口与系统代理",
@@ -181,7 +195,7 @@ func renderConnection(state *State, s storage.GlobalSettings, t theme.Tokens, ac
 			ui.Column().FillWidth().Gap(6).Children(func() {
 				vcomp.SettingsRow(
 					"本地混合代理端口 (Mixed Port)",
-					"同时承载 HTTP 与 SOCKS5 入站流量，修改后点击保存立即应用",
+					"HTTP 与 SOCKS5 本机入站；停止核心后修改",
 					t,
 					func() {
 						ui.Row().Gap(8).Items(ui.Center).Children(func() {
@@ -219,12 +233,62 @@ func renderConnection(state *State, s storage.GlobalSettings, t theme.Tokens, ac
 	)
 
 	vcomp.SectionCard("网络接管", "", t, nil, func() {
-		vcomp.SettingsRow("TUN 模式", "尚未完成路由、DNS 与权限验收", t, func() { vcomp.TogglePill("TUN（未开放）", false, false, false, t, func() {}) })
+		st := snap.Status
+		vcomp.SettingsRow("TUN 模式", "实验性；启动内嵌核心后有权限才可启用", t, func() {
+			if st.TUNState == "restore_failed" {
+				if vcomp.Button("重试路由恢复").Small().Danger().Disabled(act.TUNPending).Clicked() && act.OnToggleTUN != nil {
+					act.OnToggleTUN(false)
+				}
+			} else {
+				vcomp.TogglePill("TUN", st.TUNEnabled, false, !act.TUNPending && st.Running && !st.CoreExternal, t, func() {
+					if act.OnToggleTUN != nil {
+						act.OnToggleTUN(!st.TUNEnabled)
+					}
+				})
+			}
+		})
+		vcomp.SettingsRow("TUN 协议栈", "停止核心后切换", t, func() {
+			ui.Row().Gap(6).Children(func() {
+				for _, stack := range []string{"mixed", "system", "gvisor"} {
+					vcomp.ModeChoice(stack, s.TUNStack == stack, st.Running || act.TUNPending, t, func() {
+						if act.OnSaveSettings != nil {
+							next := s
+							next.TUNStack = stack
+							act.OnSaveSettings(next)
+						}
+					})
+				}
+			})
+		})
 	})
 }
 
 func renderGeneral(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
 	vcomp.SectionCard("窗口与托盘", "", t, nil, func() {
+		vcomp.SettingsRow("启动时隐藏主窗口", "下次启动且托盘可用时生效", t, func() {
+			v := s.StartHidden
+			if vcomp.Switch(&v, "启动隐藏", t) && act.OnSaveSettings != nil {
+				next := s
+				next.StartHidden = v
+				act.OnSaveSettings(next)
+			}
+		})
+		vcomp.SettingsRow("禁用系统托盘", "下次启动生效；关闭窗口退出程序", t, func() {
+			v := s.DisableTray
+			if vcomp.Switch(&v, "禁用托盘", t) && act.OnSaveSettings != nil {
+				next := s
+				next.DisableTray = v
+				act.OnSaveSettings(next)
+			}
+		})
+		vcomp.SettingsRow("删除配置前确认", "建议保留确认以避免误删", t, func() {
+			v := !s.SkipDeleteConfirm
+			if vcomp.Switch(&v, "删除前确认", t) && act.OnSaveSettings != nil {
+				next := s
+				next.SkipDeleteConfirm = !v
+				act.OnSaveSettings(next)
+			}
+		})
 		vcomp.SettingsRow("关闭窗口时最小化到托盘", "", t, func() {
 			state.MinToTraySwitch = s.MinimizeToTrayOnClose
 			if vcomp.Switch(&state.MinToTraySwitch, "最小化到托盘", t) && act.OnSaveSettings != nil {
@@ -233,6 +297,60 @@ func renderGeneral(state *State, s storage.GlobalSettings, t theme.Tokens, act A
 				act.OnSaveSettings(next)
 			}
 		})
+	})
+}
+func renderTestSettings(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
+	vcomp.SectionCard("节点测试", "", t, nil, func() {
+		vcomp.SettingsRow("测试类型", "URL 验证真实代理；TCP 仅端口握手，不适用于 QUIC", t, func() {
+			ui.Row().Gap(6).Children(func() {
+				for _, x := range []struct{ id, label string }{{"url", "URL 测试"}, {"tcp", "TCP 握手"}} {
+					vcomp.ModeChoice(x.label, s.TestMode == x.id, false, t, func() {
+						if act.OnSaveSettings != nil {
+							next := s
+							next.TestMode = x.id
+							act.OnSaveSettings(next)
+						}
+					})
+				}
+			})
+		})
+		ui.TextField(&state.TestURL, "HTTPS 测试地址", "https://www.gstatic.com/generate_204").FillWidth()
+		ui.Row().Gap(8).Items(ui.Center).Children(func() {
+			ui.TextField(&state.TestConcurrency, "并发数量 (1–16)", "8").Grow(1)
+			ui.TextField(&state.TestTimeout, "超时秒数 (3–20)", "7").Grow(1)
+		})
+		validURL := storage.ValidTestURL(strings.TrimSpace(state.TestURL))
+		n, e := strconv.Atoi(state.TestConcurrency)
+		timeout, e2 := strconv.Atoi(state.TestTimeout)
+		valid := validURL && e == nil && e2 == nil && n >= 1 && n <= 16 && timeout >= 3 && timeout <= 20
+		if !valid {
+			ui.Text("请输入有效 HTTPS 地址、并发和超时范围").Color(t.Danger)
+		}
+		if vcomp.Button("保存测试设置").Disabled(!valid).Clicked() && act.OnSaveSettings != nil {
+			next := s
+			next.TestURL = strings.TrimSpace(state.TestURL)
+			next.TestConcurrency = n
+			next.TestTimeoutSec = timeout
+			act.OnSaveSettings(next)
+		}
+	})
+}
+func renderSubscriptionSettings(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
+	vcomp.SectionCard("订阅请求", "", t, nil, func() {
+		ui.TextField(&state.SubAgent, "User-Agent", "Veyra/1.0 sing-box").FillWidth()
+		ui.TextField(&state.SubTimeout, "HTTP 超时秒数 (5–60)", "12").Width(200)
+		timeout, e := strconv.Atoi(state.SubTimeout)
+		valid := storage.ValidSubscriptionAgent(strings.TrimSpace(state.SubAgent)) && e == nil && timeout >= 5 && timeout <= 60
+		if !valid {
+			ui.Text("请输入有效 User-Agent 及超时").Color(t.Danger)
+		}
+		if vcomp.Button("保存订阅设置").Disabled(!valid).Clicked() && act.OnSaveSettings != nil {
+			next := s
+			next.SubscriptionUserAgent = strings.TrimSpace(state.SubAgent)
+			next.SubscriptionTimeoutSec = timeout
+			act.OnSaveSettings(next)
+		}
+		ui.Text("每个分组可单独选择定时更新与是否通过当前代理。").Color(t.TextSecondary)
 	})
 }
 func renderLogSettings(s storage.GlobalSettings, t theme.Tokens, act Actions) {
@@ -257,6 +375,7 @@ func renderDiagnostics(snap store.Snapshot, t theme.Tokens) {
 		vcomp.SettingsRow("系统代理", fmt.Sprintf("%v", snap.Status.SystemProxy), t, nil)
 		vcomp.SettingsRow("混合代理端口", fmt.Sprintf("%d", snap.Status.MixedPort), t, nil)
 		vcomp.SettingsRow("实际核心运行", fmt.Sprintf("%v", snap.Status.Running), t, nil)
+		vcomp.SettingsRow("TUN 路由状态", snap.Status.TUNState, t, nil)
 	})
 }
 

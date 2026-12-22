@@ -120,7 +120,7 @@ func exchangeViaProxy(t *testing.T, proxyPort int, target string, socks bool) {
 	}
 	resp, e := http.ReadResponse(b, &http.Request{Method: "GET"})
 	if e != nil {
-		t.Fatal(e)
+		t.Fatalf("proxy target HTTP response failed after tunnel setup (SOCKS=%v): %v", socks, e)
 	}
 	defer resp.Body.Close()
 	body, e := io.ReadAll(io.LimitReader(resp.Body, 100))
@@ -179,7 +179,12 @@ func TestOfficialCoreRuntime(t *testing.T) {
 			if e = s.Start(ctx, v, []byte(row.raw), port); e != nil {
 				t.Fatal(e)
 			}
-			defer s.Stop()
+			defer func() {
+				if t.Failed() {
+					s.dumpSyntheticDiagnostic()
+				}
+				_ = s.Stop()
+			}()
 			state := s.State()
 			if !state.Running || state.Kind != row.kind || state.Version != row.version {
 				t.Fatalf("state %+v", state)

@@ -71,7 +71,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	}
 
 	client := c.httpClient
-	if path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" || path == "/v1/cores/rules" {
+	if req.URL.Path == "/v1/groups/update" || path == "/v1/profiles/ping" || path == "/v1/proxy/mode" || path == "/v1/core/stop" || path == "/v1/core/start" || path == "/v1/policy" || path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" || path == "/v1/cores/rules" {
 		// Only these explicit, cancellable user operations may wait for a
 		// package download or candidate validation/rollback.
 		copyClient := *client

@@ -18,7 +18,7 @@ import (
 
 // Actions defines callbacks for the 订阅管理 page.
 type Actions struct {
-	OnSaveGroup   func(g storage.Group)
+	OnSaveGroup   func(g storage.Group) bool
 	OnDeleteGroup func(id int64)
 	OnUpdateSub   func(groupID int64)
 	OnUpdateAll   func()
@@ -26,10 +26,13 @@ type Actions struct {
 
 // State holds persistent modal & form state for 订阅管理.
 type State struct {
-	AddModalOpen bool
-	NewName      string
-	NewURL       string
-	NewInterval  string
+	AddModalOpen  bool
+	NewName       string
+	NewURL        string
+	NewInterval   string
+	NewUseProxy   bool
+	Editing       storage.Group
+	DeletePending int64
 }
 
 // View renders the Chinese 订阅管理 page with subscription cards, traffic quota bars,
@@ -46,6 +49,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					act.OnUpdateAll()
 				}
 				if vcomp.Button("添加订阅 / 分组").Clicked() {
+					state.Editing = storage.Group{}
+					state.NewUseProxy = false
 					state.NewName = ""
 					state.NewURL = ""
 					state.NewInterval = "360"
@@ -56,7 +61,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		func() {
 			ui.Column().FillWidth().Gap(12).Children(func() {
 				for _, g := range snap.Groups {
-					renderGroupCard(g, snap, t, act)
+					renderGroupCard(state, g, snap, t, act)
 				}
 			})
 		},
@@ -66,7 +71,12 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	open := state.AddModalOpen
 	ui.Modal(
 		&open,
-		"添加订阅或节点分组",
+		func() string {
+			if state.Editing.ID > 0 {
+				return "编辑订阅或分组"
+			}
+			return "添加订阅或节点分组"
+		}(),
 		ui.ModalSpec{
 			Description: "订阅地址仅支持 HTTPS，留空创建本地分组。",
 			Width:       520,
@@ -85,39 +95,57 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					ui.Text("自动更新间隔（分钟，0 为手动）").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
 					ui.TextField(&state.NewInterval, "自动更新间隔", "360").Width(160)
 				})
+				vcomp.Switch(&state.NewUseProxy, "通过当前代理更新订阅", t)
+				if snap.LastError != "" {
+					ui.Wrap(snap.LastError).FillWidth().Color(t.Danger)
+				}
 			})
 		},
 		func() {
 			if vcomp.Button("取消").Ghost().Clicked() {
 				open = false
 			}
-			if vcomp.Button("保存并创建").Clicked() {
+			if vcomp.Button("保存分组").Clicked() {
 				name := strings.TrimSpace(state.NewName)
-				if name != "" && act.OnSaveGroup != nil {
-					interval, _ := strconv.Atoi(strings.TrimSpace(state.NewInterval))
-					if interval < 0 {
-						interval = 0
+				interval, e := strconv.Atoi(strings.TrimSpace(state.NewInterval))
+				if name != "" && e == nil && interval >= 0 && interval <= 10080 && act.OnSaveGroup != nil {
+					g := state.Editing
+					g.Name = name
+					g.SubURL = strings.TrimSpace(state.NewURL)
+					g.Type = "normal"
+					g.SubAutoUpdateMin = 0
+					g.SubUseProxy = false
+					if g.SubURL != "" {
+						g.Type = "subscription"
+						g.SubAutoUpdateMin = interval
+						g.SubUseProxy = state.NewUseProxy
 					}
-					gType := "normal"
-					subURL := strings.TrimSpace(state.NewURL)
-					if subURL != "" {
-						gType = "subscription"
+					if act.OnSaveGroup(g) {
+						open = false
 					}
-					act.OnSaveGroup(storage.Group{
-						Name:             name,
-						Type:             gType,
-						SubURL:           subURL,
-						SubAutoUpdateMin: interval,
-					})
-					open = false
 				}
 			}
 		},
 	)
 	state.AddModalOpen = open
+	if state.DeletePending > 0 {
+		show := true
+		ui.Modal(&show, "确认删除分组", ui.ModalSpec{Width: 400, Description: "将删除该分组及其节点。运行中或被引用的节点会被保护。"}, func() {}, func() {
+			if vcomp.Button("取消删除").Clicked() {
+				show = false
+			}
+			if vcomp.Button("确认删除").Danger().Clicked() && act.OnDeleteGroup != nil {
+				act.OnDeleteGroup(state.DeletePending)
+				show = false
+			}
+		})
+		if !show {
+			state.DeletePending = 0
+		}
+	}
 }
 
-func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act Actions) {
+func renderGroupCard(state *State, g storage.Group, snap store.Snapshot, t theme.Tokens, act Actions) {
 	nodeCount := 0
 	for _, p := range snap.Profiles {
 		if p.GroupID == g.ID {
@@ -153,6 +181,14 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 
 			ui.Row().Gap(8).Items(ui.Center).Children(func() {
 				ui.Key(fmt.Sprintf("sub-act-%d", g.ID))
+				if vcomp.Button("编辑").Small().Secondary().Clicked() {
+					state.Editing = g
+					state.NewName = g.Name
+					state.NewURL = g.SubURL
+					state.NewInterval = strconv.Itoa(g.SubAutoUpdateMin)
+					state.NewUseProxy = g.SubUseProxy
+					state.AddModalOpen = true
+				}
 				if isSub {
 					if vcomp.Button("立即更新").Secondary().Small().Clicked() && act.OnUpdateSub != nil {
 						act.OnUpdateSub(g.ID)
@@ -160,7 +196,11 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 				}
 				if len(snap.Groups) > 1 {
 					if vcomp.Button("删除").Danger().Small().Clicked() && act.OnDeleteGroup != nil {
-						act.OnDeleteGroup(g.ID)
+						if snap.Settings.SkipDeleteConfirm {
+							act.OnDeleteGroup(g.ID)
+						} else {
+							state.DeletePending = g.ID
+						}
 					}
 				}
 			})

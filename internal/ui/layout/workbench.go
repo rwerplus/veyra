@@ -75,6 +75,10 @@ type Workbench struct {
 	RequestRedraw      func()
 	ApplyInterfaceFont func(mode string)
 	fontModeApplied    string
+	TUNConfirmOpen     bool
+	TUNPending         bool
+	tunResult          chan error
+	DeleteNodeConfirm  int64
 }
 
 // NewWorkbench initializes the Chinese Veyra workbench bound to the Store.
@@ -117,11 +121,25 @@ func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 }
 
 func (wb *Workbench) actionCtx() (context.Context, context.CancelFunc) {
+	if wb.Store.Snapshot().Status.TUNEnabled {
+		return context.WithTimeout(context.Background(), 45*time.Second)
+	}
 	return context.WithTimeout(context.Background(), 15*time.Second)
 }
 
 // View renders the Veyra desktop window on every Viva frame.
 func (wb *Workbench) View() {
+	select {
+	case err := <-wb.tunResult:
+		wb.TUNPending = false
+		if err != nil {
+			wb.Toaster.Show("TUN 切换失败", err.Error(), ui.ToastError)
+		} else {
+			wb.Toaster.Show("TUN 状态已核实", "网卡地址与探测路由读回通过", ui.ToastSuccess)
+		}
+	default:
+	}
+
 	select {
 	case err := <-wb.nativeRuleResult:
 		wb.NativeRulePending = false
@@ -184,6 +202,36 @@ func (wb *Workbench) View() {
 		})
 	})
 
+	if wb.TUNConfirmOpen {
+		open := true
+		ui.Modal(&open, "启用 TUN 网络接管", ui.ModalSpec{Width: 480}, func() {
+			ui.Wrap("实验性 TUN 会修改本机路由及 DNS，需已有系统权限。仅支持内嵌核心，尚不提供系统断网保护。请勿在生产网络使用未经实体端验收的测试构建。").FillWidth().Color(t.TextPrimary)
+		}, func() {
+			if vcomp.Button("取消").Secondary().Clicked() {
+				open = false
+			}
+			if vcomp.Button("确认启用 TUN").Clicked() {
+				open = false
+				wb.toggleTUN(true)
+			}
+		})
+		wb.TUNConfirmOpen = open
+	}
+	if wb.DeleteNodeConfirm > 0 {
+		open := true
+		ui.Modal(&open, "确认删除节点", ui.ModalSpec{Width: 410, Description: "运行中或被代理组引用的节点不会被强制删除。"}, func() {}, func() {
+			if vcomp.Button("取消").Secondary().Clicked() {
+				open = false
+			}
+			if vcomp.Button("确认删除").Danger().Clicked() {
+				wb.deleteProfile(wb.DeleteNodeConfirm)
+				open = false
+			}
+		})
+		if !open {
+			wb.DeleteNodeConfirm = 0
+		}
+	}
 	// 4. Toast Notifications
 	ui.Toasts(&wb.Toaster)
 }
@@ -295,7 +343,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 
 func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 	st := snap.Status
-	busy := wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != "" || wb.NativeRulePending
+	busy := wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != "" || wb.NativeRulePending || wb.TUNPending
 	ui.Row().FillWidth().Shrink(0).PadY(10).PadX(14).Justify(ui.Between).Items(ui.Center).Gap(8).
 		Background(t.BgTopBar).Children(func() {
 		ui.Row().Items(ui.Center).Gap(5).Children(func() {
@@ -428,9 +476,11 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnImportClipboard: wb.importFromClipboard,
 			OnConnect:         wb.connectProfile,
 			OnDisconnect:      wb.disconnectCore,
+			OnToggleTUN:       wb.requestTUN,
+			TUNPending:        wb.TUNPending,
 			OnPingAll:         wb.pingProfiles,
 			OnSave:            wb.saveProfile,
-			OnDelete:          wb.deleteProfile,
+			OnDelete:          wb.requestDeleteProfile,
 			OnPreviewJSON:     wb.previewProfileJSON,
 		})
 	case PagePolicies:
@@ -477,6 +527,8 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnSetTheme:     wb.setThemeMode,
 			OnSetAccent:    wb.setAccentColor,
 			OnUpdatePage:   func() { update.View(&wb.AppUpdateState, wb.AppUpdateBackend, t, wb.RequestRedraw) },
+			OnToggleTUN:    wb.requestTUN,
+			TUNPending:     wb.TUNPending,
 		})
 	}
 }
@@ -484,7 +536,7 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 // --- Store Action Handlers ---
 
 func (wb *Workbench) toggleConnection() {
-	if wb.PolicyPending || wb.ModePending {
+	if wb.PolicyPending || wb.ModePending || wb.TUNPending {
 		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
 		return
 	}
@@ -503,7 +555,7 @@ func (wb *Workbench) toggleConnection() {
 }
 
 func (wb *Workbench) connectProfile(id int64) {
-	if wb.PolicyPending || wb.ModePending {
+	if wb.PolicyPending || wb.ModePending || wb.TUNPending {
 		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
 		return
 	}
@@ -518,7 +570,7 @@ func (wb *Workbench) connectProfile(id int64) {
 }
 
 func (wb *Workbench) disconnectCore() {
-	if wb.PolicyPending || wb.ModePending {
+	if wb.PolicyPending || wb.ModePending || wb.TUNPending {
 		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
 		return
 	}
@@ -545,18 +597,33 @@ func (wb *Workbench) toggleSystemProxy(on bool) {
 	}
 }
 
-func (wb *Workbench) toggleTUN(on bool) {
-	ctx, cancel := wb.actionCtx()
-	defer cancel()
-	if err := wb.Store.SetProxyMode(ctx, api.ProxyModeReq{TUNEnabled: &on}); err != nil {
-		wb.Toaster.Show("TUN 模式切换失败", err.Error(), ui.ToastError)
+func (wb *Workbench) requestTUN(on bool) {
+	if wb.TUNPending {
 		return
 	}
 	if on {
-		wb.Toaster.Show("TUN 模式已开启", "虚拟网卡接管状态已激活", ui.ToastSuccess)
-	} else {
-		wb.Toaster.Show("TUN 模式已关闭", "已切换回标准系统代理模式", ui.ToastSuccess)
+		wb.TUNConfirmOpen = true
+		return
 	}
+	wb.toggleTUN(false)
+}
+func (wb *Workbench) toggleTUN(on bool) {
+	if wb.TUNPending {
+		return
+	}
+	if wb.tunResult == nil {
+		wb.tunResult = make(chan error, 1)
+	}
+	wb.TUNPending = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		e := wb.Store.SetProxyMode(ctx, api.ProxyModeReq{TUNEnabled: &on})
+		wb.tunResult <- e
+		if wb.RequestRedraw != nil {
+			wb.RequestRedraw()
+		}
+	}()
 }
 
 func (wb *Workbench) toggleKillSwitch(on bool) {
@@ -630,9 +697,14 @@ func (wb *Workbench) importFromClipboard(groupID int64) {
 }
 
 func (wb *Workbench) pingProfiles(ids []int64) {
-	wb.Toaster.Show("正在测速", "HY2/TUIC：经实际代理验证；其他：TCP 握手", ui.ToastInfo)
+	mode := wb.Store.Snapshot().Settings.TestMode
+	label := "实际代理 URL 测试"
+	if mode == "tcp" {
+		label = "TCP 端口握手（不代表协议可用）"
+	}
+	wb.Toaster.Show("正在测速", label, ui.ToastInfo)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		res, err := wb.Store.PingProfiles(ctx, ids)
 		if err != nil {
@@ -653,16 +725,24 @@ func (wb *Workbench) pingProfiles(ids []int64) {
 	}()
 }
 
-func (wb *Workbench) saveProfile(p storage.Profile) {
+func (wb *Workbench) saveProfile(p storage.Profile) bool {
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	if _, err := wb.Store.SaveProfile(ctx, p); err != nil {
 		wb.Toaster.Show("保存节点失败", err.Error(), ui.ToastError)
-		return
+		return false
 	}
 	wb.Toaster.Show("节点已保存", p.Name, ui.ToastSuccess)
+	return true
 }
 
+func (wb *Workbench) requestDeleteProfile(id int64) {
+	if wb.Store.Snapshot().Settings.SkipDeleteConfirm {
+		wb.deleteProfile(id)
+		return
+	}
+	wb.DeleteNodeConfirm = id
+}
 func (wb *Workbench) deleteProfile(id int64) {
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
@@ -679,18 +759,19 @@ func (wb *Workbench) previewProfileJSON(id int64) (string, error) {
 	return wb.Store.PreviewRoutingJSON(ctx, id)
 }
 
-func (wb *Workbench) saveGroup(g storage.Group) {
+func (wb *Workbench) saveGroup(g storage.Group) bool {
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	saved, err := wb.Store.SaveGroup(ctx, g)
 	if err != nil {
 		wb.Toaster.Show("保存分组失败", err.Error(), ui.ToastError)
-		return
+		return false
 	}
 	wb.Toaster.Show("分组已保存", saved.Name, ui.ToastSuccess)
-	if saved.SubURL != "" {
+	if saved.SubURL != "" && g.ID == 0 {
 		wb.updateSubscription(saved.ID)
 	}
+	return true
 }
 
 func (wb *Workbench) deleteGroup(id int64) {
@@ -706,7 +787,7 @@ func (wb *Workbench) deleteGroup(id int64) {
 func (wb *Workbench) updateSubscription(groupID int64) {
 	wb.Toaster.Show("正在拉取订阅", "正在从远程服务器同步节点列表...", ui.ToastInfo)
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
 		defer cancel()
 		resp, err := wb.Store.UpdateSubscription(ctx, groupID)
 		if err != nil {
@@ -895,7 +976,7 @@ func (wb *Workbench) cycleAccentQuick() {
 // Apply policy off the render thread. Completion is handled on the UI frame,
 // rather than mutating the toaster from a worker goroutine.
 func (wb *Workbench) applyPolicy(next storage.PolicyDocument) bool {
-	if wb.PolicyPending || wb.ModePending {
+	if wb.PolicyPending || wb.ModePending || wb.TUNPending {
 		return false
 	}
 	wb.PolicyPending = true

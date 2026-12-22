@@ -1,0 +1,224 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"net/netip"
+	"time"
+
+	coretun "veyra/internal/core/tun"
+	platformtun "veyra/internal/platform/tun"
+	"veyra/internal/storage"
+)
+
+// The policyMu protects the session and every operation that changes the
+// core. tunEnabled/tunState are read by status streams under d.mu.
+type managedTUNSession struct {
+	Options  coretun.Options
+	Baseline platformtun.Snapshot
+	BaseRaw  []byte
+}
+
+func (d *Daemon) setTUNState(enabled bool, state string) {
+	d.mu.Lock()
+	d.tunEnabled = enabled
+	d.tunState = state
+	d.mu.Unlock()
+}
+func (d *Daemon) tunVerified() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.tunEnabled
+}
+func directRouting(rp *storage.RoutingProfile) bool { return rp != nil && rp.Name == "直连模式" }
+func tunReadbackContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 8*time.Second)
+}
+func (d *Daemon) reconcileTUNFailure(s *managedTUNSession, wasActive bool, err error) {
+	var transition *coretun.TransitionError
+	if errors.As(err, &transition) {
+		if transition.PreviousRestored {
+			if wasActive {
+				d.tunSession = s
+				d.setTUNState(true, "active")
+			} else {
+				d.tunSession = nil
+				d.setTUNState(false, "off")
+			}
+			return
+		}
+		if transition.StoppedAndRestored {
+			d.tunSession = nil
+			d.setTUNState(false, "off")
+			if e := d.sysproxy.Restore(); e != nil {
+				d.appendLog("error", "sysproxy", "核心已停止，但系统代理恢复失败")
+			}
+			return
+		}
+	}
+	// Preserve the baseline for a retry. Do not falsely report off or on.
+	d.tunSession = s
+	d.setTUNState(false, "restore_failed")
+}
+func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.GlobalSettings) error {
+	if on {
+		if d.tunSession != nil {
+			if d.tunVerified() {
+				return nil
+			}
+			return errors.New("上次 TUN 恢复未确认，请先停止核心并验证原路由")
+		}
+		if d.external.State().Kind != "" || !d.engine.Running() {
+			return errors.New("请先启动内嵌 sing-box；独立内核暂不支持此 TUN 管理")
+		}
+		raw := d.engine.CurrentConfig()
+		opts := coretun.DefaultOptions()
+		if settings.TUNStack != "" {
+			opts.Stack = settings.TUNStack
+		}
+		d.mu.RLock()
+		opts.DirectDNS = directRouting(d.activeRouting)
+		d.mu.RUnlock()
+		next, e := coretun.Build(ctx, raw, opts)
+		if e != nil {
+			return e
+		}
+		bootstrap, e := netip.ParseAddr(opts.Bootstrap.IP)
+		if e != nil {
+			return e
+		}
+		dns, e := netip.ParseAddr(opts.DNS.IP)
+		if e != nil {
+			return e
+		}
+		baseline, e := platformtun.Capture(ctx, opts.Spec, bootstrap, dns)
+		if e != nil {
+			return e
+		}
+		session := &managedTUNSession{Options: opts, Baseline: baseline, BaseRaw: append([]byte(nil), raw...)}
+		verify, cancel := tunReadbackContext()
+		defer cancel()
+		e = coretun.Replace(verify, d.engine, next, coretun.Checks{Next: baseline.WaitActive, Previous: baseline.WaitRestored, Stopped: baseline.WaitRestored})
+		if e != nil {
+			d.reconcileTUNFailure(session, false, e)
+			return e
+		}
+		d.tunSession = session
+		d.setTUNState(true, "active")
+		d.appendLog("info", "tun", "TUN 双栈网卡及探测路由已核实启用；不代表系统断网保护")
+		return nil
+	}
+	if d.tunSession == nil {
+		d.setTUNState(false, "off")
+		return nil
+	}
+	session := d.tunSession
+	if !d.tunVerified() {
+		return d.stopEmbeddedAndRestoreTUN()
+	}
+	verify, cancel := tunReadbackContext()
+	defer cancel()
+	e := coretun.Replace(verify, d.engine, session.BaseRaw, coretun.Checks{Next: session.Baseline.WaitRestored, Previous: session.Baseline.WaitActive, Stopped: session.Baseline.WaitRestored})
+	if e != nil {
+		d.reconcileTUNFailure(session, true, e)
+		return e
+	}
+	d.tunSession = nil
+	d.setTUNState(false, "off")
+	d.appendLog("info", "tun", "TUN 网卡地址与探测路由已核实恢复")
+	return nil
+}
+
+// applyEmbeddedTUN transforms a newly compiled mixed configuration when TUN
+// is active, preserving the same interface and baseline, and returns a
+// transaction rollback closure for callers that must persist settings/policy.
+func (d *Daemon) applyEmbeddedTUN(ctx context.Context, raw []byte, direct bool) (func() error, error) {
+	if d.tunSession == nil {
+		return nil, errors.New("TUN 会话不存在")
+	}
+	if !d.tunVerified() {
+		return nil, errors.New("上次 TUN 路由恢复未确认，请先停止核心")
+	}
+	old := d.tunSession
+	opts := old.Options
+	opts.DirectDNS = direct
+	next, e := coretun.Build(ctx, raw, opts)
+	if e != nil {
+		return nil, e
+	}
+	previous := d.engine.CurrentConfig()
+	verify, cancel := tunReadbackContext()
+	defer cancel()
+	checks := coretun.Checks{Next: old.Baseline.WaitActive, Previous: old.Baseline.WaitActive, Stopped: old.Baseline.WaitRestored}
+	if e = coretun.Replace(verify, d.engine, next, checks); e != nil {
+		d.reconcileTUNFailure(old, true, e)
+		return nil, e
+	}
+	current := &managedTUNSession{Options: opts, Baseline: old.Baseline, BaseRaw: append([]byte(nil), raw...)}
+	d.tunSession = current
+	return func() error {
+		check, cancel := tunReadbackContext()
+		defer cancel()
+		e := coretun.Replace(check, d.engine, previous, checks)
+		if e != nil {
+			d.reconcileTUNFailure(current, true, e)
+			return e
+		}
+		d.tunSession = old
+		return nil
+	}, nil
+}
+func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
+	// Calling stop from recovery may have an active owned system proxy; restore
+	// first to avoid leaving a dead local endpoint.
+	if d.tunSession != nil {
+		if e := d.sysproxy.Restore(); e != nil {
+			return errors.New("系统代理恢复失败，暂不停止核心")
+		}
+	}
+	stopErr := d.engine.Stop()
+	if d.tunSession == nil {
+		return stopErr
+	}
+	ctx, cancel := tunReadbackContext()
+	defer cancel()
+	if stopErr != nil || d.tunSession.Baseline.WaitRestored(ctx) != nil {
+		d.setTUNState(false, "restore_failed")
+		d.appendLog("error", "tun", "核心停止后 TUN 探测路由恢复未确认")
+		return errors.New("TUN 网卡地址或探测路由恢复未确认，请重试停止")
+	}
+	d.tunSession = nil
+	d.setTUNState(false, "off")
+	d.appendLog("info", "tun", "已停止核心并核实 TUN 网卡地址及探测路由恢复")
+	return nil
+}
+
+// Periodic route ownership check is independent of UI visibility. If verified
+// routes vanish, stop only our core after restoring our system proxy. This is
+// not a firewall kill switch and does not promise zero leak between checks.
+func (d *Daemon) watchTUN(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if !d.tunVerified() || !d.policyMu.TryLock() {
+				continue
+			}
+			if d.tunSession != nil && d.tunVerified() {
+				check, cancel := context.WithTimeout(ctx, 2*time.Second)
+				e := d.tunSession.Baseline.WaitActive(check)
+				cancel()
+				if e != nil && ctx.Err() == nil {
+					d.appendLog("error", "tun", "TUN 路由读回失败，正在尝试安全停止与恢复")
+					d.setTUNState(false, "restore_failed")
+					_ = d.stopEmbeddedAndRestoreTUN()
+					d.emitStatus(context.Background())
+				}
+			}
+			d.policyMu.Unlock()
+		}
+	}
+}

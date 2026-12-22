@@ -99,6 +99,7 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var previousRaw []byte
+		var tunRollback func() error
 		applyNow := running && active != nil && (activeRoute == nil || !activeRoute.IsPreset || activeRoute.Name != "直连模式")
 		if applyNow {
 			previousRaw = d.engine.CurrentConfig()
@@ -111,7 +112,15 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			if bytes.Equal(previousRaw, nextRaw) {
+			if d.tunSession != nil {
+				tunRollback, err = d.applyEmbeddedTUN(ctx, nextRaw, directRouting(activeRoute))
+				if err != nil {
+					d.emitStatus(ctx)
+					d.appendLog("error", "tun", err.Error())
+					writeError(w, http.StatusConflict, err.Error())
+					return
+				}
+			} else if bytes.Equal(previousRaw, nextRaw) {
 				applyNow = false
 			} else if err = d.engine.Reload(context.Background(), nextRaw); err != nil {
 				var restoreErr error
@@ -130,7 +139,12 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		next.Revision++
 		if err = d.repo.SavePolicy(ctx, next); err != nil {
 			if applyNow {
-				restoreErr := d.engine.Reload(context.Background(), previousRaw)
+				var restoreErr error
+				if tunRollback != nil {
+					restoreErr = tunRollback()
+				} else {
+					restoreErr = d.engine.Reload(context.Background(), previousRaw)
+				}
 				d.emitStatus(ctx)
 				if restoreErr != nil {
 					writeError(w, http.StatusInternalServerError, "保存失败且原配置恢复失败: "+restoreErr.Error())

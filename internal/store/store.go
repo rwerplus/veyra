@@ -337,6 +337,10 @@ func (s *Store) runSubscriptionLoop(ctx context.Context, req api.EventSubReq) {
 			}
 		}
 		for ev := range ch {
+			if ev.Type == "profiles_changed" {
+				s.refreshProfilesAndGroups(ctx)
+				continue
+			}
 			s.applyEvent(ev)
 		}
 		select {
@@ -345,6 +349,24 @@ func (s *Store) runSubscriptionLoop(ctx context.Context, req api.EventSubReq) {
 		case <-time.After(500 * time.Millisecond):
 		}
 	}
+}
+
+func (s *Store) refreshProfilesAndGroups(ctx context.Context) {
+	groups, e := s.backend.ListGroups(ctx)
+	if e != nil {
+		s.setError(e)
+		return
+	}
+	profiles, e := s.backend.ListProfiles(ctx, 0)
+	if e != nil {
+		s.setError(e)
+		return
+	}
+	s.mu.Lock()
+	s.groups = groups
+	s.profiles = profiles
+	s.mu.Unlock()
+	s.notify()
 }
 
 func (s *Store) applyEvent(ev api.DaemonEvent) {

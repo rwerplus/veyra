@@ -43,13 +43,15 @@ type controlled interface {
 	CurrentMode(context.Context) (string, error)
 }
 type session struct {
-	info    manager.Installed
-	state   State
-	raw     []byte
-	dir     string
-	cmd     *exec.Cmd
-	done    chan struct{}
-	control controlled
+	info       manager.Installed
+	state      State
+	raw        []byte
+	dir        string
+	cmd        *exec.Cmd
+	done       chan struct{}
+	control    controlled
+	diagnostic *limitedDiagnostic
+	secret     string
 }
 type Supervisor struct {
 	mu         sync.Mutex
@@ -409,6 +411,11 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	x.cmd.Dir = dir
 	x.cmd.Env = childEnv(dir, info)
 	x.cmd.Stdout, x.cmd.Stderr = io.Discard, io.Discard
+	if s.diagnostic != nil {
+		x.diagnostic = &limitedDiagnostic{}
+		x.secret = secret
+		x.cmd.Stdout, x.cmd.Stderr = x.diagnostic, x.diagnostic
+	}
 	ok = true
 	return x, nil
 }
@@ -452,6 +459,25 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 		}
 		if err := waitSOCKS(deadline, x.state.Port); err == nil {
 			if x.control == nil || x.control.Ready(deadline) == nil {
+				if x.info.Kind == "mihomo" {
+					mc, ok := x.control.(*mihomo.Client)
+					if !ok {
+						return errors.New("Mihomo 控制接口不可用")
+					}
+					if err := mc.CheckMihomoReadback(deadline, x.raw, x.state.Port); err != nil {
+						select {
+						case <-deadline.Done():
+						case <-time.After(150 * time.Millisecond):
+						}
+						continue
+					}
+					if err := mc.MihomoStartupBarrier(deadline); err != nil {
+						return fmt.Errorf("Mihomo 启动同步失败: %w", err)
+					}
+					if err := mc.CheckMihomoReadback(deadline, x.raw, x.state.Port); err != nil {
+						return fmt.Errorf("Mihomo 配置回读失败: %w", err)
+					}
+				}
 				select {
 				case <-x.done:
 					return errors.New("核心未持续运行")
@@ -639,16 +665,35 @@ func (s *Supervisor) CurrentConfig() (State, []byte) {
 
 // Only the synthetic CI fixture sets Supervisor.diagnostic. Production never
 // captures a native configuration error that might quote private node data.
-type limitedDiagnostic struct{ bytes.Buffer }
+type limitedDiagnostic struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *limitedDiagnostic) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.buf.String() }
+func (s *Supervisor) dumpSyntheticDiagnostic() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.diagnostic != nil && s.active != nil && s.active.diagnostic != nil {
+		x := s.active
+		payload := x.diagnostic.String()
+		if x.secret != "" {
+			payload = strings.ReplaceAll(payload, x.secret, "[redacted]")
+		}
+		fmt.Fprintf(s.diagnostic, "native %s runtime diagnostic (synthetic CI only): %s\n", x.info.Kind, payload)
+	}
+}
 
 func (l *limitedDiagnostic) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	n := len(p)
-	left := 16384 - l.Len()
+	left := 16384 - l.buf.Len()
 	if left > 0 {
 		if left < n {
 			p = p[:left]
 		}
-		_, _ = l.Buffer.Write(p)
+		_, _ = l.buf.Write(p)
 	}
 	return n, nil
 }

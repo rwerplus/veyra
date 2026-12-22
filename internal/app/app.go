@@ -81,73 +81,76 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		}
 
 		// Native System Tray (Windows / macOS / Linux) with Chinese menu
-		statusItem, _ := application.AddStatusItem(vivaapp.StatusItemConfig{
-			Tooltip: "Veyra — 跨平台代理工作台",
-			Icon:    brand.TrayIconFor(lastTray, lastDark, lastColorful),
-			OnClick: func(_ vivaapp.StatusClick) {
-				showWindow()
-			},
-			Menu: func() []vivaapp.MenuItem {
-				snap := st.Snapshot()
-				connTitle := "一键连接"
-				if snap.Status.Running {
-					connTitle = "断开连接 (" + snap.Status.ActiveName + ")"
-				}
-				return []vivaapp.MenuItem{
-					{
-						ID:       "header",
-						Title:    "Veyra 核心 — " + trayStatusLine(snap),
-						Disabled: true,
-					},
-					{Separator: true},
-					{
-						ID:       "show",
-						Title:    "显示主窗口",
-						OnSelect: showWindow,
-					},
-					{
-						ID:    "toggle_conn",
-						Title: connTitle,
-						OnSelect: func() {
-							go func() {
-								c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-								defer cancel()
-								_, _, _ = st.ToggleConnection(c)
-							}()
+		var statusItem *vivaapp.StatusItem
+		if !initial.Settings.DisableTray {
+			statusItem, _ = application.AddStatusItem(vivaapp.StatusItemConfig{
+				Tooltip: "Veyra — 跨平台代理工作台",
+				Icon:    brand.TrayIconFor(lastTray, lastDark, lastColorful),
+				OnClick: func(_ vivaapp.StatusClick) {
+					showWindow()
+				},
+				Menu: func() []vivaapp.MenuItem {
+					snap := st.Snapshot()
+					connTitle := "一键连接"
+					if snap.Status.Running {
+						connTitle = "断开连接 (" + snap.Status.ActiveName + ")"
+					}
+					return []vivaapp.MenuItem{
+						{
+							ID:       "header",
+							Title:    "Veyra 核心 — " + trayStatusLine(snap),
+							Disabled: true,
 						},
-					},
-					{
-						ID:      "sysproxy",
-						Title:   "系统代理",
-						Checked: snap.Status.SystemProxy,
-						OnSelect: func() {
-							next := !snap.Status.SystemProxy
-							go func() {
-								c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-								defer cancel()
-								_ = st.SetProxyMode(c, api.ProxyModeReq{SystemProxy: &next})
-							}()
+						{Separator: true},
+						{
+							ID:       "show",
+							Title:    "显示主窗口",
+							OnSelect: showWindow,
 						},
-					},
-					{Separator: true},
-					{
-						ID:    "quit",
-						Title: "退出 Veyra",
-						OnSelect: func() {
-							winMu.Lock()
-							quitting = true
-							w := mainWin
-							winMu.Unlock()
-							st.Close()
-							if w != nil {
-								w.Close()
-							}
-							application.Quit()
+						{
+							ID:    "toggle_conn",
+							Title: connTitle,
+							OnSelect: func() {
+								go func() {
+									c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+									defer cancel()
+									_, _, _ = st.ToggleConnection(c)
+								}()
+							},
 						},
-					},
-				}
-			},
-		})
+						{
+							ID:      "sysproxy",
+							Title:   "系统代理",
+							Checked: snap.Status.SystemProxy,
+							OnSelect: func() {
+								next := !snap.Status.SystemProxy
+								go func() {
+									c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+									defer cancel()
+									_ = st.SetProxyMode(c, api.ProxyModeReq{SystemProxy: &next})
+								}()
+							},
+						},
+						{Separator: true},
+						{
+							ID:    "quit",
+							Title: "退出 Veyra",
+							OnSelect: func() {
+								winMu.Lock()
+								quitting = true
+								w := mainWin
+								winMu.Unlock()
+								st.Close()
+								if w != nil {
+									w.Close()
+								}
+								application.Quit()
+							},
+						},
+					}
+				},
+			})
+		}
 
 		w, err := desktop.OpenWindow(
 			application,
@@ -229,13 +232,17 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		winMu.Lock()
 		mainWin = w
 		winMu.Unlock()
+		if initial.Settings.StartHidden && statusItem != nil {
+			st.SetVisible(false)
+			w.Hide()
+		}
 		return nil
 	})
 }
 
 func trayStatusLine(snap store.Snapshot) string {
 	if snap.Status.Running {
-		return fmt.Sprintf("已连接 (%s :%d)", snap.Status.ActiveName, snap.Status.MixedPort)
+		return fmt.Sprintf("核心运行 (%s :%d)", snap.Status.ActiveName, snap.Status.MixedPort)
 	}
 	return "待机中"
 }

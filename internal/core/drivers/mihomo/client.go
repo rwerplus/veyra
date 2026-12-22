@@ -34,6 +34,9 @@ func NewClient(port int, secret string) *Client {
 	}
 }
 func (c *Client) request(ctx context.Context, method, path string, body, output any) error {
+	return c.requestStatus(ctx, method, path, body, output, 0)
+}
+func (c *Client) requestStatus(ctx context.Context, method, path string, body, output any, expectedStatus int) error {
 	if c == nil || !c.valid {
 		return errors.New("Mihomo 控制接口参数无效")
 	}
@@ -60,6 +63,9 @@ func (c *Client) request(ctx context.Context, method, path string, body, output 
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("Mihomo 控制接口返回 HTTP %d", resp.StatusCode)
+	}
+	if expectedStatus != 0 && resp.StatusCode != expectedStatus {
+		return fmt.Errorf("Mihomo 控制接口未确认操作（HTTP %d）", resp.StatusCode)
 	}
 	if output == nil {
 		return nil
@@ -223,4 +229,168 @@ func (c *Client) Mode(ctx context.Context, mode string) error {
 		return errors.New("Mihomo 模式切换未生效")
 	}
 	return nil
+}
+
+// NativeRule is read-only metadata returned by Mihomo's authenticated /rules
+// endpoint. This API is NOT the external sing-box compatibility API.
+type NativeRule struct {
+	Index   *int   `json:"index"`
+	Type    string `json:"type"`
+	Payload string `json:"payload"`
+	Proxy   string `json:"proxy"`
+	Extra   *struct {
+		Disabled *bool  `json:"disabled"`
+		HitCount uint64 `json:"hitCount"`
+	} `json:"extra"`
+}
+
+func (c *Client) NativeRules(ctx context.Context) ([]NativeRule, error) {
+	var result struct {
+		Rules *[]NativeRule `json:"rules"`
+	}
+	if err := c.request(ctx, http.MethodGet, "/rules", nil, &result); err != nil {
+		return nil, err
+	}
+	if result.Rules == nil {
+		return nil, errors.New("Mihomo 未返回实际路由规则")
+	}
+	for i, r := range *result.Rules {
+		if r.Index == nil || *r.Index != i || r.Type == "" || r.Proxy == "" || r.Extra == nil || r.Extra.Disabled == nil {
+			return nil, errors.New("Mihomo 路由规则读回不完整")
+		}
+	}
+	return *result.Rules, nil
+}
+
+type nativeListenerReadback struct {
+	MixedPort   *int   `json:"mixed-port"`
+	Port        *int   `json:"port"`
+	SocksPort   *int   `json:"socks-port"`
+	RedirPort   *int   `json:"redir-port"`
+	TProxyPort  *int   `json:"tproxy-port"`
+	Mode        string `json:"mode"`
+	AllowLAN    *bool  `json:"allow-lan"`
+	BindAddress string `json:"bind-address"`
+	Tun         *struct {
+		Enable *bool `json:"enable"`
+	} `json:"tun"`
+}
+
+func normalizeRuleType(s string) string {
+	s = strings.ToUpper(strings.ReplaceAll(strings.ReplaceAll(s, "-", ""), "_", ""))
+	if s == "IPCIDR6" {
+		return "IPCIDR"
+	}
+	return s
+}
+func equalRulePayload(typ, a, b string) bool {
+	if normalizeRuleType(typ) == "IPCIDR" || normalizeRuleType(typ) == "SRCIPCIDR" {
+		ap, ae := netip.ParsePrefix(a)
+		bp, be := netip.ParsePrefix(b)
+		return ae == nil && be == nil && ap.Masked() == bp.Masked()
+	}
+	if normalizeRuleType(typ) == "DOMAIN" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// CheckMihomoReadback requires the actual managed listeners, mode, rule count
+// and active state. Exact connection-assignment rules and MATCH are compared
+// in order against native type/payload/target (including reassignments). Other
+// native rule grammars are left to the pinned native parser; we never
+// reinterpret or rewrite them. Call only for the trusted staged Mihomo
+// session, not for another core's Clash-compatibility endpoint.
+func (c *Client) CheckMihomoReadback(ctx context.Context, raw []byte, port int) error {
+	if port < 1 || port > 65535 {
+		return errors.New("Mihomo 本地监听端口无效")
+	}
+	_, root, err := ruleDocument(raw)
+	if err != nil {
+		return err
+	}
+	expectedMode := "rule"
+	if mode := field(root, "mode"); mode != nil {
+		expectedMode = mode.Value
+	}
+	var actual nativeListenerReadback
+	if err = c.request(ctx, http.MethodGet, "/configs", nil, &actual); err != nil {
+		return err
+	}
+	if actual.MixedPort == nil || *actual.MixedPort != port || actual.Port == nil || *actual.Port != 0 ||
+		actual.SocksPort == nil || *actual.SocksPort != 0 || actual.RedirPort == nil || *actual.RedirPort != 0 ||
+		actual.TProxyPort == nil || *actual.TProxyPort != 0 || actual.AllowLAN == nil || *actual.AllowLAN ||
+		actual.BindAddress != "127.0.0.1" || actual.Tun == nil || actual.Tun.Enable == nil || *actual.Tun.Enable ||
+		strings.ToLower(actual.Mode) != expectedMode {
+		return errors.New("Mihomo 尚未确认预期本地监听和模式")
+	}
+	rules, err := c.NativeRules(ctx)
+	if err != nil {
+		return err
+	}
+	expected := []string{}
+	if seq := field(root, "rules"); seq != nil {
+		for _, r := range seq.Content {
+			expected = append(expected, r.Value)
+		}
+	}
+	if len(rules) != len(expected) {
+		return errors.New("Mihomo 尚未确认预期规则数量")
+	}
+	for i, r := range rules {
+		if *r.Extra.Disabled {
+			return errors.New("Mihomo 存在未启用的当前配置规则")
+		}
+		parts := strings.Split(expected[i], ",")
+		for j := range parts {
+			parts[j] = strings.TrimSpace(parts[j])
+		}
+		kind := normalizeRuleType(parts[0])
+		if kind == "MATCH" && len(parts) == 2 {
+			if normalizeRuleType(r.Type) != kind || r.Payload != "" || r.Proxy != parts[1] {
+				return errors.New("Mihomo 尚未确认预期兜底规则")
+			}
+			continue
+		}
+		if (kind == "IPCIDR" || kind == "DOMAIN" || kind == "PROCESSPATH" || kind == "PROCESSNAME") && len(parts) >= 3 {
+			expectedType := kind
+			if kind == "IPCIDR" {
+				for _, parameter := range parts[3:] {
+					if strings.EqualFold(parameter, "src") {
+						expectedType = "SRCIPCIDR"
+						break
+					}
+				}
+			}
+			if normalizeRuleType(r.Type) != expectedType || !equalRulePayload(expectedType, r.Payload, parts[1]) || r.Proxy != parts[2] {
+				return errors.New("Mihomo 尚未确认预期精确分流规则")
+			}
+		}
+	}
+	return nil
+}
+
+// MihomoStartupBarrier serializes a single same-config reload through the
+// native executor. Call ONLY after CheckMihomoReadback has verified the
+// supervisor's private staged listener is bound, guaranteeing initial
+// ApplyConfig has entered the executor mutex. The native synchronous PUT
+// with force=false and an empty object reads only its own -f config file,
+// waits for initial ApplyConfig and completes OnRunning before returning 204.
+// It does not accept a path or payload from the caller, rebuild controllers,
+// rebind the managed listener, or send proxy traffic. Never retry this call
+// blindly after a response failure; the supervisor should stop/rollback.
+func (c *Client) MihomoStartupBarrier(ctx context.Context) error {
+	if c == nil || !c.valid {
+		return errors.New("Mihomo 控制接口参数无效")
+	}
+	bounded, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	// Ordinary statistical requests have a 4s timeout. Initial native GC and
+	// provider initialization can take longer; the supervisor deadline still
+	// bounds this single synchronization request.
+	h := *c.http
+	h.Timeout = 0
+	barrier := *c
+	barrier.http = &h
+	return barrier.requestStatus(bounded, http.MethodPut, "/configs?force=false", struct{}{}, nil, http.StatusNoContent)
 }

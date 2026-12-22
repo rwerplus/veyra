@@ -12,6 +12,7 @@ import (
 	"veyra/internal/api"
 	"veyra/internal/store"
 	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/pages/nativeform"
 	"veyra/internal/ui/theme"
 )
 
@@ -42,6 +43,8 @@ type State struct {
 	result                      chan result
 	GroupEditor                 nativeGroupEditor
 	JSEditor                    jsEditor
+	FormEditor                  nativeform.State
+	ShowRaw                     bool
 }
 
 func (s *State) Open(b Backend, redraw func()) {
@@ -225,6 +228,9 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		})
 	}, func() {
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
+			if vcomp.Button("表单编辑").Small().Disabled(busy).Clicked() {
+				_ = s.FormEditor.Begin(s.Kind, s.Draft)
+			}
 			if s.Kind == "mihomo" && vcomp.Button("可视化代理组").Secondary().Small().Disabled(busy).Clicked() {
 				s.GroupEditor.begin(s.Draft)
 			}
@@ -258,7 +264,16 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		if busy {
 			ui.Text("操作进行中，配置编辑暂锁定").Color(t.TextMuted)
 		} else {
-			ui.TextArea(&s.Draft, "原生配置", placeholder).FillWidth().Height(270)
+			rawLabel := "高级：YAML / JSON"
+			if s.ShowRaw {
+				rawLabel = "收起原始配置"
+			}
+			if vcomp.Button(rawLabel).Small().Secondary().Clicked() {
+				s.ShowRaw = !s.ShowRaw
+			}
+			if s.ShowRaw {
+				ui.TextArea(&s.Draft, "原生配置", placeholder).FillWidth().Height(270)
+			}
 		}
 		if st.Running && !st.CoreExternal {
 			ui.Text("请先断开内嵌核心，再启动独立内核。").Color(t.Warning)
@@ -267,6 +282,7 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 			ui.Text(fmt.Sprintf("本机端口 127.0.0.1:%d，系统代理由顶栏手动切换", st.MixedPort)).Color(t.TextSecondary)
 		}
 	})
+	s.FormEditor.Render(s.Kind, &s.Draft, t)
 	s.GroupEditor.render(s, t)
 	s.JSEditor.render(s, t, redraw)
 }

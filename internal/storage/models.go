@@ -97,53 +97,68 @@ type IPList struct {
 
 // GlobalSettings holds user-configurable application & inbound preferences.
 type GlobalSettings struct {
-	MixedListenAddr       string   `json:"mixed_listen_addr"`
-	MixedPort             int      `json:"mixed_port"`
-	AllowLAN              bool     `json:"allow_lan"`
-	ThemeMode             string   `json:"theme_mode"` // "system" | "light" | "dark"
-	AccentColor           string   `json:"accent_color"`
-	TextScalePercent      int      `json:"text_scale_percent"`
-	UIFontMode            string   `json:"ui_font_mode"` // cjk | system
-	ColorfulLogo          bool     `json:"colorful_logo"`
-	ExpertMode            bool     `json:"expert_mode"`
-	LogLevel              string   `json:"log_level"` // "debug" | "info" | "warn" | "error"
-	ActiveGroupID         int64    `json:"active_group_id"`
-	ActiveProfileID       int64    `json:"active_profile_id"`
-	ActiveRoutingID       int64    `json:"active_routing_id"`
-	SystemProxyBypass     []string `json:"system_proxy_bypass"`
-	AutoSetSystemProxy    bool     `json:"auto_set_system_proxy"`
-	MinimizeToTrayOnClose bool     `json:"minimize_to_tray_on_close"`
-	TUNStack              string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
-	DNSLeakProtect        bool     `json:"dns_leak_protect"`
-	StrictRoute           bool     `json:"strict_route"`
-	AdBlockEnabled        bool     `json:"ad_block_enabled"`
-	TLSFragmentEnabled    bool     `json:"tls_fragment_enabled"`
-	TLSFragmentRange      string   `json:"tls_fragment_range"`
+	MixedListenAddr        string   `json:"mixed_listen_addr"`
+	MixedPort              int      `json:"mixed_port"`
+	AllowLAN               bool     `json:"allow_lan"`
+	ThemeMode              string   `json:"theme_mode"` // "system" | "light" | "dark"
+	AccentColor            string   `json:"accent_color"`
+	TextScalePercent       int      `json:"text_scale_percent"`
+	UIFontMode             string   `json:"ui_font_mode"` // cjk | system
+	ColorfulLogo           bool     `json:"colorful_logo"`
+	ExpertMode             bool     `json:"expert_mode"`
+	SubscriptionUserAgent  string   `json:"subscription_user_agent"`
+	SubscriptionTimeoutSec int      `json:"subscription_timeout_sec"`
+	TestMode               string   `json:"test_mode"`
+	TestURL                string   `json:"test_url"`
+	TestConcurrency        int      `json:"test_concurrency"`
+	TestTimeoutSec         int      `json:"test_timeout_sec"`
+	LogLevel               string   `json:"log_level"` // "debug" | "info" | "warn" | "error"
+	ActiveGroupID          int64    `json:"active_group_id"`
+	ActiveProfileID        int64    `json:"active_profile_id"`
+	ActiveRoutingID        int64    `json:"active_routing_id"`
+	SystemProxyBypass      []string `json:"system_proxy_bypass"`
+	AutoSetSystemProxy     bool     `json:"auto_set_system_proxy"`
+	StartHidden            bool     `json:"start_hidden"`
+	DisableTray            bool     `json:"disable_tray"`
+	SkipDeleteConfirm      bool     `json:"skip_delete_confirm"`
+	MinimizeToTrayOnClose  bool     `json:"minimize_to_tray_on_close"`
+	TUNStack               string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
+	DNSLeakProtect         bool     `json:"dns_leak_protect"`
+	StrictRoute            bool     `json:"strict_route"`
+	AdBlockEnabled         bool     `json:"ad_block_enabled"`
+	TLSFragmentEnabled     bool     `json:"tls_fragment_enabled"`
+	TLSFragmentRange       string   `json:"tls_fragment_range"`
 }
 
 // DefaultSettings returns sensible out-of-the-box Veyra defaults.
 func DefaultSettings() GlobalSettings {
 	return GlobalSettings{
-		MixedListenAddr:       "127.0.0.1",
-		MixedPort:             2080,
-		AllowLAN:              false,
-		ThemeMode:             "dark",
-		AccentColor:           "cyan",
-		TextScalePercent:      120,
-		UIFontMode:            "cjk",
-		ColorfulLogo:          true,
-		ExpertMode:            false,
-		LogLevel:              "info",
-		ActiveGroupID:         1,
-		ActiveRoutingID:       1,
-		AutoSetSystemProxy:    false,
-		MinimizeToTrayOnClose: true,
-		TUNStack:              "mixed",
-		DNSLeakProtect:        false,
-		StrictRoute:           false,
-		AdBlockEnabled:        true,
-		TLSFragmentEnabled:    false,
-		TLSFragmentRange:      "10-30",
+		MixedListenAddr:        "127.0.0.1",
+		MixedPort:              2080,
+		AllowLAN:               false,
+		ThemeMode:              "dark",
+		AccentColor:            "cyan",
+		TextScalePercent:       120,
+		UIFontMode:             "cjk",
+		ColorfulLogo:           true,
+		ExpertMode:             false,
+		LogLevel:               "info",
+		SubscriptionUserAgent:  "Veyra/1.0 sing-box",
+		SubscriptionTimeoutSec: 12,
+		TestMode:               "url",
+		TestURL:                "https://www.gstatic.com/generate_204",
+		TestConcurrency:        8,
+		TestTimeoutSec:         7,
+		ActiveGroupID:          1,
+		ActiveRoutingID:        1,
+		AutoSetSystemProxy:     false,
+		MinimizeToTrayOnClose:  true,
+		TUNStack:               "mixed",
+		DNSLeakProtect:         false,
+		StrictRoute:            false,
+		AdBlockEnabled:         true,
+		TLSFragmentEnabled:     false,
+		TLSFragmentRange:       "10-30",
 		SystemProxyBypass: []string{
 			"localhost",
 			"127.*",
