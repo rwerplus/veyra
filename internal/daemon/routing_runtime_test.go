@@ -26,7 +26,12 @@ import (
 // actual outbound that delivered the payload, not merely the selected config.
 type markerListener struct {
 	net.Listener
-	accepted atomic.Int64
+	accepted          atomic.Int64
+	greeted           atomic.Int64
+	connected         atomic.Int64
+	payloadBytes      atomic.Int64
+	replies           atomic.Int64
+	payloadMismatches atomic.Int64
 }
 
 func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
@@ -58,6 +63,7 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 					if _, err := c.Write([]byte{5, 0}); err != nil {
 						return
 					}
+					fixture.greeted.Add(1)
 					head := make([]byte, 4)
 					if _, err := io.ReadFull(c, head); err != nil || head[0] != 5 || head[1] != 1 {
 						return
@@ -84,12 +90,24 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 						return
 					}
 				}
-				if _, err := io.CopyN(io.Discard, c, int64(len(markerPayload))); err != nil {
+				fixture.connected.Add(1)
+				payload := make([]byte, len(markerPayload))
+				for offset := 0; offset < len(payload); {
+					n, err := c.Read(payload[offset:])
+					fixture.payloadBytes.Add(int64(n))
+					offset += n
+					if err != nil && offset < len(payload) {
+						return
+					}
+				}
+				if string(payload) != markerPayload {
+					fixture.payloadMismatches.Add(1)
 					return
 				}
 				if _, err := c.Write([]byte{marker}); err != nil {
 					return
 				}
+				fixture.replies.Add(1)
 				// Hold the live stream for IPC listing and forced disconnect.
 				_, _ = io.Copy(io.Discard, c)
 			}()
@@ -101,9 +119,6 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 const markerPayload = "GET /fixture HTTP/1.1\r\nHost: runtime-test.invalid\r\n\r\n"
 
 func routedMarker(t *testing.T, mixedPort int, host string, port int, expected byte) net.Conn {
-	return routedMarkerHandshake(t, mixedPort, host, port, expected, true)
-}
-func routedMarkerHandshake(t *testing.T, mixedPort int, host string, port int, expected byte, earlyPayload bool) net.Conn {
 	t.Helper()
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", mixedPort), 5*time.Second)
 	if err != nil {
@@ -127,11 +142,9 @@ func routedMarkerHandshake(t *testing.T, mixedPort int, host string, port int, e
 		req = append(req, host...)
 	}
 	req = binary.BigEndian.AppendUint16(req, uint16(port))
-	// Pipelining is legal for this loopback fixture and avoids lazy-handshake
-	// deadlock: the embedded sniff action can read the actual first payload.
-	if earlyPayload {
-		req = append(req, markerPayload...)
-	}
+	// Standard SOCKS: send CONNECT alone, wait for its reply, then send data.
+	// sing v0.7.13 consumes CONNECT using a buffered reader but passes the
+	// raw connection to LazyConn. Premature payload may be read and discarded.
 	if _, err = c.Write(req); err != nil {
 		t.Fatal(err)
 	}
@@ -157,10 +170,8 @@ func routedMarkerHandshake(t *testing.T, mixedPort int, host string, port int, e
 	if _, err = io.CopyN(io.Discard, c, int64(n+2)); err != nil {
 		t.Fatal(err)
 	}
-	if !earlyPayload {
-		if _, err = c.Write([]byte(markerPayload)); err != nil {
-			t.Fatal(err)
-		}
+	if _, err = c.Write([]byte(markerPayload)); err != nil {
+		t.Fatal(err)
 	}
 	reply := make([]byte, 1)
 	if _, err = io.ReadFull(c, reply); err != nil {
@@ -203,9 +214,6 @@ func expectSocksRejected(t *testing.T, mixedPort int, host string, outbounds ...
 	}
 	req := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
 	req = binary.BigEndian.AppendUint16(req, 443)
-	// Real data with the SAME Host, rather than a contradictory sniffed domain.
-	// Enough bytes to elicit a marker from either fixture on an accidental route.
-	req = append(req, fmt.Sprintf("GET /blocked-fixture HTTP/1.1\r\nHost: %s\r\n\r\n", host)...)
 	if _, err = c.Write(req); err != nil {
 		t.Fatal(err)
 	}
@@ -249,6 +257,15 @@ func expectSocksRejected(t *testing.T, mixedPort int, host string, outbounds ...
 	}
 	if _, err = io.CopyN(io.Discard, c, int64(addressLen+2)); err != nil {
 		t.Fatal(err)
+	}
+	if head[1] == 0 {
+		// Actual request after standard CONNECT success, with the SAME Host.
+		// An already closed connection may reject this write immediately.
+		_, err = c.Write([]byte(fmt.Sprintf("GET /blocked-fixture HTTP/1.1\r\nHost: %s\r\n\r\n", host)))
+		if err != nil {
+			closed(err)
+			return
+		}
 	}
 	// Whether the SOCKS response indicated success or failure, application data
 	// is forbidden. A response byte proves forwarding; a timeout proves neither.
@@ -319,6 +336,24 @@ func TestRuntimeRoutingApplyModesAndRollback(t *testing.T) {
 	})
 	client := api.NewClient(d.Address(), d.Token())
 	defer client.Close()
+	t.Cleanup(func() {
+		if !t.Failed() {
+			return
+		}
+		for i, fixture := range []*markerListener{direct, a, b} {
+			t.Logf("fixture %c: accepted=%d greeted=%d connected=%d payloadBytes=%d replies=%d payloadMismatches=%d", []byte{'D', 'A', 'B'}[i], fixture.accepted.Load(), fixture.greeted.Load(), fixture.connected.Load(), fixture.payloadBytes.Load(), fixture.replies.Load(), fixture.payloadMismatches.Load())
+		}
+		// The isolated daemon contains only generated loopback fixture profiles.
+		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if logs, err := client.GetRecentLogs(logCtx); err == nil {
+			for _, entry := range logs {
+				t.Logf("fixture daemon [%s/%s] %s", entry.Level, entry.Source, entry.Message)
+			}
+		} else {
+			t.Logf("fixture daemon logs unavailable: %v", err)
+		}
+	})
 	settings, err := client.GetSettings(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -448,10 +483,10 @@ func TestRuntimeRoutingApplyModesAndRollback(t *testing.T) {
 	// Switching modes must change the actual transport, not just button state.
 	start("全局代理")
 	// Typical SOCKS clients wait for CONNECT success before sending payload.
-	c = routedMarkerHandshake(t, settings.MixedPort, "127.0.0.1", directPort, 'A', false)
+	c = routedMarker(t, settings.MixedPort, "127.0.0.1", directPort, 'A')
 	_ = c.Close()
 	start("直连模式")
-	c = routedMarkerHandshake(t, settings.MixedPort, "127.0.0.1", directPort, 'D', false)
+	c = routedMarker(t, settings.MixedPort, "127.0.0.1", directPort, 'D')
 	_ = c.Close()
 	start("绕过中国大陆")
 	c = routedMarker(t, settings.MixedPort, "127.0.0.1", directPort, 'B')
