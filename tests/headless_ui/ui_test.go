@@ -304,6 +304,12 @@ func TestNavigationAndTopBar(t *testing.T) {
 			t.Fatalf("pointer did not change over %q", label)
 		}
 	}
+	for _, label := range []string{"规则", "全局", "直连"} {
+		hit, ok := h.findHit(t, label)
+		if !ok || hit.Role != gfx.RoleRadio || hit.Checked != (label == "规则") {
+			t.Fatalf("incorrect initial routing mode semantics for %q: %+v", label, hit)
+		}
+	}
 	h.clickLabel(t, "全局")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -318,7 +324,12 @@ func TestNavigationAndTopBar(t *testing.T) {
 	if got := h.store.Snapshot().Status.RoutingName; got != "全局代理" {
 		t.Fatalf("mode not applied: %q", got)
 	}
-
+	for _, label := range []string{"规则", "全局", "直连"} {
+		hit, ok := h.findHit(t, label)
+		if !ok || hit.Checked != (label == "全局") {
+			t.Fatalf("incorrect confirmed routing mode for %q: %+v", label, hit)
+		}
+	}
 }
 
 func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
@@ -394,7 +405,7 @@ func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, label := range []string{"规则", "全局", "直连", "系统代理", "切换浅色模式", "切换主题色", "节点列表", "代理组 / 覆写", "连接监控", "系统设置", "收起侧栏"} {
+	for _, label := range []string{"规则", "全局", "直连", "系统代理", "切换浅色模式", "切换主题色", "节点列表", "代理组 / 覆写", "连接监控", "系统设置", "收起侧栏", "导入节点", "剪贴板导入"} {
 		hit, ok := h.findHit(t, label)
 		if !ok {
 			t.Fatalf("control %q not rendered at maximum UI text scale", label)
@@ -402,6 +413,32 @@ func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 		r := hit.Bounds
 		if r.Width <= 0 || r.Height <= 0 || r.X < -1 || r.Y < -1 || r.X+r.Width > 961 || r.Y+r.Height > 641 {
 			t.Fatalf("control %q outside the 960x640 viewport: %+v", label, r)
+		}
+	}
+	// A clean startup is not a fake usable connection. Hide duplicate
+	// actions and the unneeded filter/view controls until nodes are imported.
+	for _, label := range []string{"一键连接", "手动粘贴链接", "从剪贴板导入", "全部测速", "卡片视图", "筛选节点"} {
+		if _, ok := h.findHit(t, label); ok {
+			t.Fatalf("unexpected empty-list action %q", label)
+		}
+	}
+	if hit, ok := h.findHit(t, "连接"); !ok || !hit.Disabled {
+		t.Fatalf("connect must be disabled when no nodes exist: %+v", hit)
+	}
+	for _, wanted := range []string{"暂无代理节点", "导入节点或添加订阅"} {
+		found := false
+		for _, label := range h.driver.Snapshot().Labels {
+			if label.Value != wanted {
+				continue
+			}
+			found = true
+			if label.Bounds.X < 260 || label.Bounds.X+label.Bounds.Width > 960 ||
+				label.Bounds.Y < 0 || label.Bounds.Y+label.Bounds.Height > 640 {
+				t.Fatalf("empty-state text clipped at maximum scale: %q %+v", wanted, label.Bounds)
+			}
+		}
+		if !found {
+			t.Fatalf("empty-state label not rendered: %q", wanted)
 		}
 	}
 }

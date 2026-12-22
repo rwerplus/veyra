@@ -82,6 +82,32 @@ capture() {
 }
 capture default-window
 timeout 15 xdotool windowsize --sync "$window" 960 640
+sleep 1
 capture resized-window
 grep -Eq 'Geometry: 960x640' "$report/resized-window.geometry.txt"
-printf 'Native X11 window and daemon handshake passed; screenshots require human visual review.\n' > "$report/result.txt"
+
+# Exercise only the isolated app's harmless sidebar navigation. The coordinates
+# are within the native sidebar at the fresh profile's default 120% scale.
+# Compare the central content, excluding sidebar selection and pointer changes,
+# so merely hovering the tab cannot pass; screenshots also get visual review.
+previous=resized-window
+capture_page() {
+  local name="$1" y="$2" pixels rc=0
+  xdotool mousemove --window "$window" 80 "$y" click 1
+  xdotool mousemove --window "$window" 500 60
+  sleep 1
+  capture "$name"
+  convert "$report/$previous.png" -crop 700x510+230+75 +repage "$tmp/previous.png"
+  convert "$report/$name.png" -crop 700x510+230+75 +repage "$tmp/current.png"
+  pixels="$(compare -metric AE "$tmp/previous.png" "$tmp/current.png" null: 2>&1)" || rc=$?
+  [[ "$rc" == 0 || "$rc" == 1 ]] && [[ "$pixels" =~ ^[0-9]+$ ]] && (( pixels > 1000 )) || {
+    echo "::error::Navigation did not visibly change the main content of $name (pixels=$pixels)"
+    return 1
+  }
+  printf '%s changed_content_pixels=%s\n' "$name" "$pixels" >> "$report/capture-results.txt"
+  previous="$name"
+}
+capture_page policy-window 123
+capture_page connections-window 257
+capture_page settings-window 390
+printf 'Native X11 window, sidebar navigation and daemon handshake passed; screenshots require human visual review.\n' > "$report/result.txt"

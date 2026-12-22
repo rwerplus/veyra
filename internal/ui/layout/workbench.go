@@ -259,13 +259,11 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 					}
 					label := map[string]string{"绕过中国大陆": "规则", "全局代理": "全局", "直连模式": "直连"}[name]
 					active := snap.Settings.ActiveRoutingID == rp.ID
-					b := vcomp.Button(label).Small().Disabled(busy)
-					if !active {
-						b = b.Secondary()
-					}
-					if b.Clicked() && !active {
-						wb.selectRouting(rp.ID)
-					}
+					vcomp.ModeChoice(label, active, busy, t, func() {
+						if !active {
+							wb.selectRouting(rp.ID)
+						}
+					})
 					break
 				}
 			}
@@ -339,7 +337,6 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 	switch wb.ActivePage {
 	case PageProfiles:
 		profiles.View(&wb.ProfilesState, snap, t, profiles.Actions{
-			OnToggleConnect:   wb.toggleConnection,
 			OnImport:          wb.importContent,
 			OnImportClipboard: wb.importFromClipboard,
 			OnConnect:         wb.connectProfile,

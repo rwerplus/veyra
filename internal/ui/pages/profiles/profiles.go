@@ -17,7 +17,6 @@ import (
 
 // Actions defines callbacks invoked from the 节点列表 page.
 type Actions struct {
-	OnToggleConnect   func()
 	OnImport          func(groupID int64, raw string)
 	OnImportClipboard func(groupID int64)
 	OnConnect         func(id int64)
@@ -57,7 +56,7 @@ type State struct {
 // concurrent TCP ping, node table/cards, and right Inspector Drawer.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 1. Hero Connected Status Banner + Live Throughput Sparkline
-	renderHeroCard(state, snap, t, act)
+	renderHeroCard(state, snap, t)
 
 	// 2. Group Tabs + Search + Actions Toolbar
 	renderToolbar(state, snap, t, act)
@@ -65,21 +64,11 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 3. Filtered Profile List
 	filtered := filterProfiles(snap.Profiles, state.SelectedGroupID, state.SearchQuery)
 	if len(filtered) == 0 {
-		vcomp.EmptyState(
-			"暂无代理节点",
-			"点击「导入节点」粘贴 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC 链接，或在「订阅管理」中添加订阅。",
-			t,
-			func() {
-				ui.Row().Gap(10).Children(func() {
-					if vcomp.Button("从剪贴板导入").Clicked() && act.OnImportClipboard != nil {
-						act.OnImportClipboard(defaultGroupID(state, snap))
-					}
-					if vcomp.Button("手动粘贴链接").Secondary().Clicked() {
-						state.ImportModalOpen = true
-					}
-				})
-			},
-		)
+		title, desc := "暂无代理节点", "导入节点或添加订阅"
+		if len(snap.Profiles) > 0 {
+			title, desc = "暂无匹配节点", "调整分组或筛选条件"
+		}
+		vcomp.EmptyState(title, desc, t, nil)
 	} else if state.CardView {
 		renderCardGrid(state, snap, filtered, t, act)
 	} else {
@@ -93,7 +82,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	renderInspectorDrawer(state, snap, t, act)
 }
 
-func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
+func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens) {
 	st := snap.Status
 	heroBg := t.BgHeroStart
 	heroBorder := t.Border
@@ -126,18 +115,9 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 				nodeSub = fmt.Sprintf("%s · 本地端口 :%d · 运行时长 %s · 活跃连接 %d", st.ActiveAddress, st.MixedPort, theme.FormatUptime(st.StartedAt), st.ActiveConns)
 			}
 			ui.Text(nodeTitle).FontSize(ui.PageTheme().Metrics.ScaledText(18)).Weight(gfx.WeightBold).Color(t.TextPrimary)
-			ui.Text(nodeSub).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
+			ui.Wrap(nodeSub).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 
 			ui.Row().Gap(10).PadY(2).Items(ui.Center).Children(func() {
-				if st.Running {
-					if vcomp.Button("断开连接").Danger().Clicked() && act.OnToggleConnect != nil {
-						act.OnToggleConnect()
-					}
-				} else {
-					if vcomp.Button("一键连接").Clicked() && act.OnToggleConnect != nil {
-						act.OnToggleConnect()
-					}
-				}
 				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
 				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
 			})
@@ -183,13 +163,15 @@ func renderToolbar(state *State, snap store.Snapshot, t theme.Tokens, act Action
 		})
 
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
-			if vcomp.Button("全部测速").Secondary().Clicked() && act.OnPingAll != nil {
+			if len(snap.Profiles) > 0 {
 				filtered := filterProfiles(snap.Profiles, state.SelectedGroupID, state.SearchQuery)
-				ids := make([]int64, 0, len(filtered))
-				for _, p := range filtered {
-					ids = append(ids, p.ID)
+				if vcomp.Button("全部测速").Secondary().Disabled(len(filtered) == 0).Clicked() && act.OnPingAll != nil {
+					ids := make([]int64, 0, len(filtered))
+					for _, p := range filtered {
+						ids = append(ids, p.ID)
+					}
+					act.OnPingAll(ids)
 				}
-				act.OnPingAll(ids)
 			}
 			if vcomp.Button("剪贴板导入").Secondary().Clicked() && act.OnImportClipboard != nil {
 				act.OnImportClipboard(defaultGroupID(state, snap))
@@ -200,9 +182,14 @@ func renderToolbar(state *State, snap store.Snapshot, t theme.Tokens, act Action
 		})
 	})
 
-	// Search & View Toggle Row
+	// With no profiles, only the actual import actions are useful.
+	if len(snap.Profiles) == 0 {
+		state.SearchQuery = ""
+		return
+	}
+	// Node filter and view switch are local to the populated list.
 	ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(10).Children(func() {
-		ui.TextField(&state.SearchQuery, "筛选节点", "按节点名称、协议或服务器地址筛选...").Width(320)
+		ui.TextField(&state.SearchQuery, "筛选节点", "按名称、协议、地址筛选").Width(320)
 
 		ui.Row().Gap(6).Items(ui.Center).Children(func() {
 			viewLabel := "卡片视图"

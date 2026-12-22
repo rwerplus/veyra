@@ -38,6 +38,24 @@ func Button(label string) ui.Box {
 	return b.HitWith(b.N().ID, label, gfx.HitOptions{Role: gfx.RoleButton, Cursor: gfx.PointerCursorHand})
 }
 
+// ModeChoice shows the current routing mode unambiguously and exposes the
+// selection to native accessibility. The checked mode remains visible while
+// a new mode is being applied; a failed change never selects it optimistically.
+func ModeChoice(label string, selected, disabled bool, t theme.Tokens, onSelect func()) ui.Box {
+	bg, border, fg := t.BgSubtle, t.BorderSubtle, t.TextSecondary
+	if selected {
+		bg, border, fg = t.AccentSoft, t.Accent.WithAlpha(0.7), t.AccentStrong
+	}
+	if disabled && !selected {
+		fg = t.TextMuted
+	}
+	b := ui.Row().Items(ui.Center).PadY(6).PadX(12).Radius(8).Shrink(0).
+		Background(bg).Border(1, border)
+	return interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Disabled: disabled}, onSelect).Children(func() {
+		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(fg)
+	})
+}
+
 // HairlineH draws a crisp 1px horizontal divider.
 func HairlineH(t theme.Tokens) ui.Box {
 	return ui.Row().FillWidth().Height(1).Background(t.Border).Shrink(0)
