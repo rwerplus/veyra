@@ -121,8 +121,8 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 			ui.Wrap(nodeSub).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 
 			ui.Row().Gap(10).PadY(2).Items(ui.Center).Children(func() {
-				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
-				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
+				vcomp.AnimatedMetric("hero-download", st.DownloadRateBps, t, func(v int64) string { return "↓ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
+				vcomp.AnimatedMetric("hero-upload", st.UploadRateBps, t, func(v int64) string { return "↑ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
 			})
 			if st.TUNState == "restore_failed" {
 				if vcomp.Button("TUN 恢复未确认 · 重试").Danger().Small().Disabled(act.TUNPending).Clicked() && act.OnToggleTUN != nil {

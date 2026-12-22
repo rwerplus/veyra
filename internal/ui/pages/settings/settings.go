@@ -105,6 +105,32 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				)
 
 				vcomp.HairlineH(t)
+				ui.Column().FillWidth().Gap(8).Children(func() {
+					ui.Text("视觉风格").Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+					ui.Row().FillWidth().Gap(8).Children(func() {
+						for _, style := range []string{"classic", "modern", "glass"} {
+							choice := style
+							vcomp.ModeChoice(theme.StyleLabel(choice), string(theme.NormalizeStyle(s.VisualStyle)) == choice, false, t, func() {
+								if act.OnSaveSettings != nil {
+									next := s
+									next.VisualStyle = choice
+									act.OnSaveSettings(next)
+								}
+							})
+						}
+					})
+					ui.Text(theme.MaterialStatus(s.VisualStyle, t.MaterialActive)).Color(t.TextMuted)
+				})
+				vcomp.HairlineH(t)
+				vcomp.SettingsRow("减少动效", "", t, func() {
+					reduced := s.ReduceMotion
+					if vcomp.Switch(&reduced, "减少动效", t) && act.OnSaveSettings != nil {
+						next := s
+						next.ReduceMotion = reduced
+						act.OnSaveSettings(next)
+					}
+				})
+				vcomp.HairlineH(t)
 				vcomp.SettingsRow("界面字号", "全局文字大小，保存后立即生效", t, func() {
 					percent := storage.NormalizeTextScale(s.TextScalePercent)
 					ui.Row().Gap(6).Items(ui.Center).Children(func() {

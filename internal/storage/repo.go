@@ -682,6 +682,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
+	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
+		s.VisualStyle = "modern"
+	}
 	if s.UIFontMode != "system" {
 		s.UIFontMode = "cjk"
 	}
@@ -698,6 +701,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
+	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
+		s.VisualStyle = "modern"
+	}
 	if s.UIFontMode != "system" {
 		s.UIFontMode = "cjk"
 	}

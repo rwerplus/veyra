@@ -6,9 +6,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 
@@ -45,6 +47,8 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		},
 	)
 
+	var nativeMaterial atomic.Bool
+	wb.MaterialActive = nativeMaterial.Load
 	wb.RequestRedraw = func() { inv.Invalidate() }
 	wb.AppUpdateBackend = appupdate.New(filepath.Join(dataDir, "updates"), version)
 	wb.AppUpdateState.Init(version)
@@ -169,6 +173,15 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 					Blue: float64(wb.Tokens.BgCanvas.Blue), Alpha: 1,
 				},
 				Invalidator: inv,
+				WindowBackdrop: func() vivaapp.BackdropStyle {
+					settings := st.Snapshot().Settings
+					dark := settings.ThemeMode != "light"
+					if settings.ThemeMode == "system" {
+						dark = vivaapp.SystemAppearance() != vivaapp.AppearanceLight
+					}
+					return theme.BackdropForStyle(settings.VisualStyle, dark)
+				},
+				OnBackdropChange: func(active bool) { nativeMaterial.Store(active); inv.Invalidate() },
 				OnMinimize: func(minimized bool) {
 					// Zero-idle-CPU invariant: pause high-frequency traffic & log streams when minimized.
 					st.SetVisible(!minimized)
@@ -221,8 +234,9 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 				},
 			},
 			ui.PageConfig{
-				View:  wb.View,
-				Theme: &wb.Theme,
+				View:       wb.View,
+				Theme:      &wb.Theme,
+				Background: &gfx.Color{},
 			},
 		)
 		if err != nil {

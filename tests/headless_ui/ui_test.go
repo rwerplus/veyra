@@ -20,6 +20,7 @@ import (
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/store"
 	"veyra/internal/ui/layout"
+	"veyra/internal/ui/theme"
 )
 
 type testHarness struct {
@@ -204,6 +205,30 @@ func TestNativeStartupThemeAndAccentSwitch(t *testing.T) {
 	}
 	if got := h.store.Snapshot().Settings.ThemeMode; got != "light" {
 		t.Fatalf("expected persisted ThemeMode=light, got %q", got)
+	}
+}
+
+func TestViewStyleAndReduceMotionPersistence(t *testing.T) {
+	h := newHarness(t)
+	h.clickLabel(t, "系统设置")
+	for _, choice := range []struct{ label, id string }{{"经典清晰", "classic"}, {"柔和现代", "modern"}, {"通透玻璃", "glass"}} {
+		h.clickLabel(t, choice.label)
+		if h.store.Snapshot().Settings.VisualStyle != choice.id || h.wb.Tokens.Style != theme.Style(choice.id) || h.wb.Tokens.AccentID != "cyan" {
+			t.Fatalf("visual style did not persist independently of accent: %s", choice.id)
+		}
+		if h.wb.Tokens.MaterialActive {
+			t.Fatal("headless client must never claim native material")
+		}
+	}
+	h.clickLabel(t, "减少动效")
+	if !h.store.Snapshot().Settings.ReduceMotion || !h.wb.Tokens.ReduceMotion {
+		t.Fatal("reduce motion did not persist")
+	}
+	if err := h.store.RefreshAll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.store.Snapshot().Settings.VisualStyle != "glass" || !h.store.Snapshot().Settings.ReduceMotion {
+		t.Fatal("theme preferences lost after reload")
 	}
 }
 
@@ -513,6 +538,11 @@ func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
 	if h.store.Snapshot().Status.CoreVersion == "" {
 		t.Fatal("embedded version metadata missing")
 	}
+	h.clickLabel(t, "表单编辑")
+	if _, ok := h.findHit(t, "写回配置草稿"); !ok {
+		t.Fatal("native visual form is not accessible")
+	}
+	h.clickLabel(t, "取消")
 	h.clickLabel(t, "可视化代理组")
 	for _, name := range []string{"新建代理组", "导入 JSON", "导出 JSON", "写回原生配置草稿"} {
 		hit, ok := h.findHit(t, name)

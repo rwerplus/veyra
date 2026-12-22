@@ -2,6 +2,7 @@ package components
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
@@ -21,7 +22,10 @@ func interactive(b ui.Box, label string, t theme.Tokens, options gfx.HitOptions,
 	if !options.Disabled {
 		options.Cursor = gfx.PointerCursorHand
 	}
-	box := b.HitWith(ui.ID(), label, options).Transition()
+	box := b.HitWith(ui.ID(), label, options)
+	if !reducedMotion(t) {
+		box = box.TransitionWith(t.HoverMotion())
+	}
 	if !options.Disabled {
 		box = box.Hover(ui.Look{}.Background(t.Hover)).Pressed(ui.Look{}.Background(t.Pressed)).
 			Focus(ui.Look{}.Ring(2, t.Ring.WithAlpha(0.55)))
@@ -49,9 +53,29 @@ func ModeChoice(label string, selected, disabled bool, t theme.Tokens, onSelect 
 	if disabled && !selected {
 		fg = t.TextMuted
 	}
-	b := ui.Row().Items(ui.Center).PadY(6).PadX(12).Radius(8).Shrink(0).
+	if selected && t.Style != theme.StyleClassic {
+		bg, border, fg = t.NavSelected, t.NavSelectedBorder, t.NavSelectedText
+	}
+	b := ui.Row().Items(ui.Center).PadY(6).PadX(12).Radius(t.ControlRadius).Shrink(0).
 		Background(bg).Border(1, border)
-	return interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Disabled: disabled}, onSelect).Children(func() {
+	if selected {
+		b = b.Shadow(t.SelectedShadow)
+	}
+	b = interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleRadio, Checked: selected, Disabled: disabled}, onSelect)
+	if selected && !disabled && t.Style != theme.StyleClassic {
+		b = b.Hover(ui.Look{}.Background(t.NavSelectedHover)).Pressed(ui.Look{}.Background(t.NavSelectedPressed))
+	}
+	// The checked state is supplied by the daemon readback, never by an
+	// optimistic click. Its existing hit ID keeps the elastic transition.
+	if !reducedMotion(t) && t.Style != theme.StyleClassic {
+		pose := gfx.Pose{Scale: 1}
+		if selected {
+			pose.Scale = 1.02
+			pose.Offset.Y = -0.5
+		}
+		b = b.Pose(pose, t.SpringMotion())
+	}
+	return b.Children(func() {
 		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(fg)
 	})
 }
@@ -99,15 +123,18 @@ func TogglePill(label string, active, danger, enabled bool, t theme.Tokens, onTo
 		trackBg = activeColor
 	}
 
-	b := ui.Row().Items(ui.Center).Gap(7).PadY(5).PadX(10).Radius(8).
-		Background(bg).Border(1, border).Shrink(0)
+	b := ui.Row().Items(ui.Center).Gap(7).PadY(5).PadX(10).Radius(t.ControlRadius).
+		Background(bg).Border(1, border).Shadow(t.ControlShadow).Shrink(0)
 	if !enabled {
 		fg = t.TextMuted
 	}
 	return interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleSwitch, Checked: active, Disabled: !enabled}, onToggle).Children(func() {
 		ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightMedium).Color(fg)
 		track := ui.Row().Size(24, 14).Radius(999).Pad(2).Items(ui.Center).Background(trackBg).Shrink(0)
-		if active {
+		// Keep the thumb's layout identity fixed; animate only its rendered
+		// offset. In reduced-motion mode position it directly.
+		animated := !reducedMotion(t)
+		if active && !animated {
 			track = track.Justify(ui.End)
 		} else {
 			track = track.Justify(ui.Start)
@@ -117,7 +144,15 @@ func TogglePill(label string, active, danger, enabled bool, t theme.Tokens, onTo
 			if active {
 				thumbColor = gfx.RGB(255, 255, 255)
 			}
-			ui.Row().Size(10, 10).Radius(999).Background(thumbColor)
+			ui.Key("toggle-thumb")
+			thumb := ui.Row().Size(10, 10).Radius(999).Background(thumbColor)
+			if animated {
+				offset := float32(0)
+				if active {
+					offset = 10
+				}
+				thumb.Pose(gfx.Pose{Offset: gfx.Point{X: offset}}, t.SpringMotion())
+			}
 		})
 	})
 }
@@ -156,21 +191,25 @@ func ActionBadge(action string, t theme.Tokens) ui.Box {
 
 // StatCard renders a clean KPI telemetry card.
 func StatCard(title, value, subtitle string, accent gfx.Color, t theme.Tokens) ui.Box {
-	return ui.Column().Grow(1).Gap(6).PadY(14).PadX(16).Radius(12).
-		Background(t.BgCard).Border(1, t.Border).Children(func() {
+	return CardSurface(ui.Column().Grow(1).Gap(6).PadY(14).PadX(16), t).Children(func() {
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 			ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightMedium).Color(t.TextSecondary)
 			ui.Row().Size(8, 8).Radius(999).Background(accent)
 		})
-		ui.Text(value).FontSize(ui.PageTheme().Metrics.ScaledText(20)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		// Plain numeric counters can animate safely. Already formatted strings
+		// (bytes, durations, labels) keep their exact source representation.
+		if number, err := strconv.ParseInt(value, 10, 64); err == nil && number >= 0 && strconv.FormatInt(number, 10) == value {
+			AnimatedMetric("stat-"+title, number, t, nil).FontSize(ui.PageTheme().Metrics.ScaledText(20)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		} else {
+			ui.Text(value).FontSize(ui.PageTheme().Metrics.ScaledText(20)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		}
 		ui.Text(subtitle).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 	})
 }
 
 // SectionCard wraps a titled content block with consistent Veyra card framing.
 func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), body func()) ui.Box {
-	return ui.Column().FillWidth().Gap(14).PadY(16).PadX(18).Radius(12).
-		Background(t.BgCard).Border(1, t.Border).Children(func() {
+	return CardSurface(ui.Column().FillWidth().Gap(14).PadY(16).PadX(18), t).Children(func() {
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
 			ui.Column().Gap(2).Grow(1).Children(func() {
 				ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(14)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
@@ -206,27 +245,59 @@ func SettingsRow(title, description string, t theme.Tokens, control func()) ui.B
 // NavButton renders a sidebar navigation entry with active accent indicator and optional badge count.
 func NavButton(label string, icon gfx.Icon, active, collapsed bool, badgeCount int, t theme.Tokens, onClick func()) ui.Box {
 	bg := gfx.Color{}
+	border := gfx.Color{}
 	fg := t.TextSecondary
 	weight := gfx.WeightMedium
 	if active {
-		bg = t.AccentSoft
-		fg = t.AccentStrong
+		bg = t.NavSelected
+		border = t.NavSelectedBorder
+		fg = t.NavSelectedText
 		weight = gfx.WeightSemibold
 	}
 
-	b := ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Gap(8).Radius(9).Background(bg)
-	if collapsed {
-		b = b.Justify(ui.Center).PadY(10).PadX(8)
-	} else {
-		b = b.PadY(9).PadX(12)
+	b := ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Gap(8).Radius(t.NavRadius).Background(bg)
+	if t.Style != theme.StyleClassic {
+		b = b.Border(1, border)
+		if active {
+			b = b.Shadow(t.SelectedShadow)
+		}
 	}
-
-	return Interactive(b, label, t, onClick).Children(func() {
+	if collapsed {
+		b = b.Justify(ui.Center).PadY(t.NavPaddingY).PadX(8)
+	} else {
+		b = b.PadY(t.NavPaddingY).PadX(t.NavPaddingX)
+	}
+	b = interactive(b, label, t, gfx.HitOptions{Role: gfx.RoleButton, Selected: active}, onClick)
+	if active {
+		b = b.Hover(ui.Look{}.Background(t.NavSelectedHover)).Pressed(ui.Look{}.Background(t.NavSelectedPressed))
+	} else {
+		b = b.Hover(ui.Look{}.Background(t.NavHover)).Pressed(ui.Look{}.Background(t.NavPressed))
+	}
+	if collapsed {
+		b = b.Tooltip(label)
+	}
+	state := b.State()
+	return b.Children(func() {
 		ui.Row().Items(ui.Center).Gap(10).Children(func() {
-			if active && !collapsed {
-				ui.Row().Size(3, 16).Radius(999).Background(t.Accent).Shrink(0)
+			if t.NavIndicator && !collapsed {
+				indicator := gfx.Color{}
+				if active {
+					indicator = t.Accent
+				}
+				// Preserve icon/text alignment across selection changes.
+				ui.Row().Size(3, 16).Radius(999).Background(indicator).Shrink(0)
 			}
-			ui.Icon(icon).Size(16, 16).Color(fg).Shrink(0)
+			iconColor := fg
+			if active && t.Style != theme.StyleClassic {
+				iconColor = t.AccentStrong
+			}
+			ui.Key("nav-icon")
+			glyph := ui.Icon(icon).Size(t.NavIconSize, t.NavIconSize).Color(iconColor).Shrink(0)
+			// Move/scale only the decorative icon; the hit target and
+			// text layout stay stable when the pointer enters/leaves.
+			if !reducedMotion(t) {
+				glyph.Pose(navIconPose(state.Hovered, state.Pressed, active, collapsed, t.Style), t.SpringMotion())
+			}
 			if !collapsed {
 				ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(weight).Color(fg)
 			}
@@ -241,8 +312,8 @@ func NavButton(label string, icon gfx.Icon, active, collapsed bool, badgeCount i
 
 // IconButton renders a compact square/pill button with a vector icon and optional label.
 func IconButton(label string, icon gfx.Icon, showLabel bool, t theme.Tokens, onClick func()) ui.Box {
-	b := ui.Row().Items(ui.Center).Gap(6).PadY(6).PadX(9).Radius(8).
-		Background(t.BgSubtle).Border(1, t.Border).Shrink(0)
+	b := ui.Row().Items(ui.Center).Gap(6).PadY(6).PadX(9).Radius(t.ControlRadius).
+		Background(t.BgSubtle).Border(1, t.Border).Shadow(t.ControlShadow).Shrink(0)
 	return Interactive(b, label, t, onClick).Children(func() {
 		ui.Icon(icon).Size(14, 14).Color(t.TextSecondary).Shrink(0)
 		if showLabel {
@@ -253,8 +324,7 @@ func IconButton(label string, icon gfx.Icon, showLabel bool, t theme.Tokens, onC
 
 // EmptyState renders a centered placeholder card when no records exist yet.
 func EmptyState(title, desc string, t theme.Tokens, action func()) ui.Box {
-	return ui.Column().FillWidth().Items(ui.Center).Gap(10).PadY(32).PadX(24).Radius(12).
-		Background(t.BgCard).Border(1, t.Border).Children(func() {
+	return CardSurface(ui.Column().FillWidth().Items(ui.Center).Gap(8).PadY(15).PadX(24), t).Children(func() {
 		ui.Row().Size(42, 42).Radius(12).Center().
 			Background(t.AccentSoft).Children(func() {
 			ui.Icon(theme.IconProfiles).Size(20, 20).Color(t.AccentStrong)

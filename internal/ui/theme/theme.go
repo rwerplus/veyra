@@ -111,8 +111,38 @@ func NextAccentID(current string) string {
 
 // Tokens defines the unified Veyra design system across Windows, macOS, and Linux.
 type Tokens struct {
-	IsDark   bool
-	AccentID string
+	IsDark         bool
+	AccentID       string
+	Style          Style
+	MaterialActive bool
+	ReduceMotion   bool
+
+	// Window material is intentionally limited to the shell/navigation chrome.
+	// BgCanvas and data surfaces stay opaque for readability.
+	BgRoot             gfx.Color
+	ShellBorder        gfx.Color
+	EdgeHighlight      gfx.Color
+	NavSelected        gfx.Color
+	NavSelectedBorder  gfx.Color
+	NavSelectedText    gfx.Color
+	NavSelectedHover   gfx.Color
+	NavSelectedPressed gfx.Color
+	NavHover           gfx.Color
+	NavPressed         gfx.Color
+	CardRadius         float32
+	ControlRadius      float32
+	NavRadius          float32
+	SidebarRadius      float32
+	SidebarInset       float32
+	SidebarGap         float32
+	NavPaddingX        float32
+	NavPaddingY        float32
+	NavIconSize        float32
+	CardShadow         gfx.ShadowLevel
+	ControlShadow      gfx.ShadowLevel
+	SidebarShadow      gfx.ShadowLevel
+	SelectedShadow     gfx.ShadowLevel
+	NavIndicator       bool
 
 	// Surfaces
 	BgCanvas       gfx.Color // App window backdrop (#0E1015)
@@ -165,20 +195,28 @@ type Tokens struct {
 
 // Resolve builds both the Viva ui.Theme and extended Veyra design tokens.
 func Resolve(mode, accentID string, systemDark bool) (ui.Theme, Tokens) {
+	return ResolveStyled(mode, accentID, string(StyleClassic), systemDark, false, false)
+}
+
+// ResolveStyled changes depth, chrome, corners, interaction treatments and
+// motion independently of the selected dark/light mode and accent color.
+func ResolveStyled(mode, accentID, style string, systemDark, materialActive, reduceMotion bool) (ui.Theme, Tokens) {
 	isDark := true
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "light":
 		isDark = false
 	case "system":
 		isDark = systemDark
-	default:
-		isDark = true
 	}
 	preset := FindAccent(accentID)
+	var base ui.Theme
+	var tokens Tokens
 	if isDark {
-		return buildDark(preset)
+		base, tokens = buildDark(preset)
+	} else {
+		base, tokens = buildLight(preset)
 	}
-	return buildLight(preset)
+	return applyStyle(base, tokens, NormalizeStyle(style), materialActive, reduceMotion)
 }
 
 func buildDark(preset AccentPreset) (ui.Theme, Tokens) {
@@ -186,21 +224,21 @@ func buildDark(preset AccentPreset) (ui.Theme, Tokens) {
 		IsDark:   true,
 		AccentID: preset.ID,
 
-		BgCanvas:       gfx.RGB(14, 16, 21),   // #0E1015 prototype canvas
-		BgTitlebar:     gfx.RGB(18, 21, 28),   // #12151C custom titlebar
-		BgSidebar:      gfx.RGB(16, 19, 25),   // #101319 navigation rail
-		BgTopBar:       gfx.RGB(18, 21, 28),   // #12151C top strip
-		BgStatusBar:    gfx.RGB(12, 14, 19),   // #0C0E13 bottom strip
-		BgCard:         gfx.RGB(20, 23, 31),   // #14171F panel card
-		BgCardElevated: gfx.RGB(23, 27, 36),   // #171B24 elevated card
-		BgSubtle:       gfx.RGB(26, 30, 40),   // #1A1E28 inset pill/chip
-		BgInput:        gfx.RGB(11, 13, 18),   // #0B0D12 inset input
-		BgHeroStart:    gfx.RGB(20, 24, 34),   // idle hero surface
-		BgHeroActive:   gfx.RGB(16, 33, 34),   // connected subtle cyan/emerald wash
+		BgCanvas:       gfx.RGB(14, 16, 21), // #0E1015 prototype canvas
+		BgTitlebar:     gfx.RGB(18, 21, 28), // #12151C custom titlebar
+		BgSidebar:      gfx.RGB(16, 19, 25), // #101319 navigation rail
+		BgTopBar:       gfx.RGB(18, 21, 28), // #12151C top strip
+		BgStatusBar:    gfx.RGB(12, 14, 19), // #0C0E13 bottom strip
+		BgCard:         gfx.RGB(20, 23, 31), // #14171F panel card
+		BgCardElevated: gfx.RGB(23, 27, 36), // #171B24 elevated card
+		BgSubtle:       gfx.RGB(26, 30, 40), // #1A1E28 inset pill/chip
+		BgInput:        gfx.RGB(11, 13, 18), // #0B0D12 inset input
+		BgHeroStart:    gfx.RGB(20, 24, 34), // idle hero surface
+		BgHeroActive:   gfx.RGB(16, 33, 34), // connected subtle cyan/emerald wash
 
-		Border:       gfx.RGB(36, 42, 56),     // #242A38 1px crisp hairline
-		BorderSubtle: gfx.RGB(28, 33, 44),     // #1C212C inner divider
-		BorderStrong: gfx.RGB(52, 60, 78),     // #343C4E active hairline
+		Border:       gfx.RGB(36, 42, 56), // #242A38 1px crisp hairline
+		BorderSubtle: gfx.RGB(28, 33, 44), // #1C212C inner divider
+		BorderStrong: gfx.RGB(52, 60, 78), // #343C4E active hairline
 
 		TextPrimary:   gfx.RGB(241, 245, 249), // #F1F5F9
 		TextSecondary: gfx.RGB(156, 168, 188), // #9CA8BC
@@ -210,15 +248,15 @@ func buildDark(preset AccentPreset) (ui.Theme, Tokens) {
 		Accent:       preset.Color,
 		AccentSoft:   preset.Color.WithAlpha(0.15),
 		AccentStrong: preset.Strong,
-		Success:      gfx.RGB(16, 185, 129),   // #10B981
+		Success:      gfx.RGB(16, 185, 129), // #10B981
 		SuccessSoft:  gfx.RGBA(16, 185, 129, 0.16),
-		Warning:      gfx.RGB(245, 158, 11),   // #F59E0B
+		Warning:      gfx.RGB(245, 158, 11), // #F59E0B
 		WarningSoft:  gfx.RGBA(245, 158, 11, 0.16),
-		Danger:       gfx.RGB(244, 63, 94),    // #F43F5E
+		Danger:       gfx.RGB(244, 63, 94), // #F43F5E
 		DangerSoft:   gfx.RGBA(244, 63, 94, 0.16),
-		Info:         gfx.RGB(56, 189, 248),   // #38BDF8
+		Info:         gfx.RGB(56, 189, 248), // #38BDF8
 		InfoSoft:     gfx.RGBA(56, 189, 248, 0.16),
-		Violet:       gfx.RGB(167, 139, 250),  // #A78BFA
+		Violet:       gfx.RGB(167, 139, 250), // #A78BFA
 		VioletSoft:   gfx.RGBA(167, 139, 250, 0.16),
 
 		ChartDownload: preset.Color,

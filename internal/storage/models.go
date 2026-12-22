@@ -100,7 +100,9 @@ type GlobalSettings struct {
 	MixedListenAddr        string   `json:"mixed_listen_addr"`
 	MixedPort              int      `json:"mixed_port"`
 	AllowLAN               bool     `json:"allow_lan"`
-	ThemeMode              string   `json:"theme_mode"` // "system" | "light" | "dark"
+	ThemeMode              string   `json:"theme_mode"`   // "system" | "light" | "dark"
+	VisualStyle            string   `json:"visual_style"` // classic | modern | glass
+	ReduceMotion           bool     `json:"reduce_motion"`
 	AccentColor            string   `json:"accent_color"`
 	TextScalePercent       int      `json:"text_scale_percent"`
 	UIFontMode             string   `json:"ui_font_mode"` // cjk | system
@@ -137,6 +139,7 @@ func DefaultSettings() GlobalSettings {
 		MixedPort:              2080,
 		AllowLAN:               false,
 		ThemeMode:              "dark",
+		VisualStyle:            "modern",
 		AccentColor:            "cyan",
 		TextScalePercent:       120,
 		UIFontMode:             "cjk",

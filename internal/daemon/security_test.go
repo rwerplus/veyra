@@ -1,11 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
+	"veyra/internal/api"
+	"veyra/internal/platform/sysproxy"
 
 	"veyra/internal/storage"
 )
@@ -33,7 +37,7 @@ func TestUnauthenticatedIPCRejected(t *testing.T) {
 }
 func TestUnsupportedProtectionsAndLANFailClosed(t *testing.T) {
 	d := &Daemon{}
-	for _, payload := range []string{`{"allow_lan":true}`, `{"tun_enabled":true}`, `{"kill_switch":true}`} {
+	for _, payload := range []string{`{"allow_lan":true}`, `{"kill_switch":true}`} {
 		rec := httptest.NewRecorder()
 		d.handleProxyMode(rec, httptest.NewRequest(http.MethodPost, "/v1/proxy/mode", strings.NewReader(payload)))
 		if rec.Code != http.StatusNotImplemented {
@@ -68,5 +72,23 @@ func TestSettingsRejectUnimplementedProtection(t *testing.T) {
 		if rec.Code != http.StatusNotImplemented {
 			t.Fatalf("unsupported protection accepted: %d", rec.Code)
 		}
+	}
+}
+
+// TUN is now supported only by a running embedded core and permission-checked
+// route takeover. This negative test uses a real initialized daemon but no
+// network core or system route changes.
+func TestTUNWithoutRunningCoreRejected(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "private")
+	d, err := New(ctx, Options{Endpoint: api.DefaultEndpoint(dir), DBPath: filepath.Join(dir, "veyra.db"), SysProxy: sysproxy.NewMemoryManager()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(ctx)
+	rec := httptest.NewRecorder()
+	d.handleProxyMode(rec, httptest.NewRequest(http.MethodPost, "/v1/proxy/mode", strings.NewReader(`{"tun_enabled":true}`)))
+	if rec.Code != http.StatusConflict || d.tunVerified() {
+		t.Fatalf("TUN enabled without running embedded core: %d", rec.Code)
 	}
 }

@@ -201,7 +201,7 @@ fi
 
 # Start the physical capture AFTER the deliberate no-TUN direct probe.
 sudo -n ip netns exec "$CLIENT" sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$WORK/capture.pid" \
-  env LC_ALL=C tcpdump -Z root -n -i c0 -U -w "$WORK/capture.pcap" > "$WORK/capture.log" 2>&1 &
+  env LC_ALL=C tcpdump -Z root --immediate-mode -n -i c0 -U -w "$WORK/capture.pcap" > "$WORK/capture.log" 2>&1 &
 CAPTURE_WRAPPER=$!
 for _ in $(seq 1 80); do
   grep -q 'listening on' "$WORK/capture.log" && break
@@ -286,6 +286,8 @@ assert_clean
 [[ "$(stats '.doh_queries')" == "$good_queries" ]]
 
 note 'Inspect physical veth capture for real proxy traffic and absence of bypass.'
+# Immediate-mode capture avoids the libpcap buffering race on the fast negative connection; allow the writer to drain before SIGINT.
+sleep 0.3
 stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
 rm -f -- "$WORK/capture.pid"
 CAPTURE_PID=""
@@ -313,7 +315,7 @@ sudo -n tcpdump -nn -r "$WORK/capture.pcap" 'host 192.0.2.12 and tcp port 41081'
 [[ "$(stats '.bootstrap_queries')" == 0 ]]
 note 'Positive hostname node: encrypted direct bootstrap limited to proxy DNS, normal application DNS still proxied.'
 sudo -n ip netns exec "$CLIENT" sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$WORK/capture.pid" \
-  env LC_ALL=C tcpdump -Z root -n -i c0 -U -w "$WORK/bootstrap-capture.pcap" > "$WORK/bootstrap-capture.log" 2>&1 &
+  env LC_ALL=C tcpdump -Z root --immediate-mode -n -i c0 -U -w "$WORK/bootstrap-capture.pcap" > "$WORK/bootstrap-capture.log" 2>&1 &
 CAPTURE_WRAPPER=$!
 for _ in $(seq 1 80); do
   grep -q 'listening on' "$WORK/bootstrap-capture.log" && break
@@ -330,6 +332,7 @@ assert_clean
 [[ "$(stats '.bootstrap_queries')" -ge 1 ]]
 [[ "$(stats '.doh_queries')" -gt "$good_queries" ]]
 [[ "$(stats '.direct_doh')" == 0 ]]
+sleep 0.3
 stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
 rm -f -- "$WORK/capture.pid"
 CAPTURE_PID=""

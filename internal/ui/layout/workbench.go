@@ -44,9 +44,10 @@ const (
 
 // Workbench is the root Veyra desktop UI controller and renderer.
 type Workbench struct {
-	Store         *store.Store
-	ClipboardText func() (string, error)
-	SystemDark    func() bool
+	Store          *store.Store
+	ClipboardText  func() (string, error)
+	SystemDark     func() bool
+	MaterialActive func() bool
 
 	ActivePage       PageID
 	SidebarCollapsed bool
@@ -106,7 +107,8 @@ func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 	if wb.SystemDark != nil {
 		sysDark = wb.SystemDark()
 	}
-	wb.Theme, wb.Tokens = theme.Resolve(settings.ThemeMode, settings.AccentColor, sysDark)
+	active := wb.MaterialActive != nil && wb.MaterialActive()
+	wb.Theme, wb.Tokens = theme.ResolveStyled(settings.ThemeMode, settings.AccentColor, settings.VisualStyle, sysDark, active, settings.ReduceMotion)
 	percent := storage.NormalizeTextScale(settings.TextScalePercent)
 	wb.Theme = wb.Theme.WithTextScale(float32(percent) / 100)
 	wb.Theme.Metrics.ControlHeight = wb.Theme.Metrics.ScaledText(32)
@@ -181,19 +183,21 @@ func (wb *Workbench) View() {
 	wb.syncTheme(snap.Settings)
 	t := wb.Tokens
 
-	ui.Column().Fill().Background(t.BgCanvas).Children(func() {
+	ui.Column().Fill().Background(t.BgRoot).Children(func() {
 		// 2. Main 2-Pane Split (Height(0).Grow(1) constrains flex viewport cleanly)
-		ui.Row().FillWidth().Height(0).Grow(1).Children(func() {
+		ui.Row().FillWidth().Height(0).Grow(1).Pad(t.SidebarInset).Gap(t.SidebarGap).Children(func() {
 			wb.renderSidebar(snap, t)
-			vcomp.HairlineV(t)
+			if t.Style == theme.StyleClassic {
+				vcomp.HairlineV(t)
+			}
 
 			// Right Column: Persistent 54px Top Action Bar + Scrollable Page Body
-			ui.Column().Grow(1).FillHeight().Background(t.BgCanvas).Children(func() {
+			ui.Column().Grow(1).FillHeight().Background(t.BgCanvas).Radius(t.SidebarRadius).Children(func() {
 				wb.renderTopActionBar(snap, t)
 				vcomp.HairlineH(t)
 
 				ui.Scroll().Grow(1).FillWidth().Children(func() {
-					ui.Column().FillWidth().PadY(20).PadX(24).Gap(16).Children(func() {
+					ui.Column().FillWidth().PadY(14).PadX(24).Gap(12).Children(func() {
 						wb.renderPageHeader(snap, t)
 						wb.renderActivePage(snap, t)
 					})
@@ -243,8 +247,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 	}
 	st := snap.Status
 
-	ui.Column().Width(width).FillHeight().Shrink(0).PadY(14).PadX(10).Justify(ui.Between).
-		Background(t.BgSidebar).Children(func() {
+	vcomp.SidebarSurface(ui.Column().Width(width).FillHeight().Shrink(0).PadY(14).PadX(10).Justify(ui.Between), t).Children(func() {
 		// Top: Brand Header + 7 Prototype Nav Sections
 		ui.Column().FillWidth().Gap(4).Children(func() {
 			brandRow := ui.Row().FillWidth().Items(ui.Center).Gap(9).PadY(4).PadX(6)
@@ -309,8 +312,8 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 						ui.Text("统计：此内核未提供").Color(t.TextMuted)
 					} else {
 						ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-							ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
-							ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
+							vcomp.AnimatedMetric("sidebar-download", st.DownloadRateBps, t, func(v int64) string { return "↓ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
+							vcomp.AnimatedMetric("sidebar-upload", st.UploadRateBps, t, func(v int64) string { return "↑ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
 						})
 					}
 					portLabel := fmt.Sprintf("混合端口 :%d", st.MixedPort)
