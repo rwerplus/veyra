@@ -9,12 +9,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+	"veyra/internal/core/drivers/mihomo"
 
 	"veyra/internal/api"
 	"veyra/internal/core/manager"
@@ -139,18 +142,21 @@ func TestOfficialCoreRuntime(t *testing.T) {
 	}
 	m := manager.New(filepath.Join(root, "cores"))
 	s := New(filepath.Join(root, "sessions"), nil)
+	s.diagnostic = os.Stderr
 	defer s.Stop()
+	var hits atomic.Int64
 	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/probe" {
 			http.NotFound(w, r)
 			return
 		}
+		hits.Add(1)
 		_, _ = io.WriteString(w, "veyra-real-core-probe")
 	}))
 	defer h.Close()
 	target := strings.TrimPrefix(h.URL, "http://")
 	tests := []struct{ kind, version, raw string }{
-		{"mihomo", "v1.19.35", "mode: rule\nproxies: []\nproxy-groups: []\nrules: [MATCH,DIRECT]\n"},
+		{"mihomo", "v1.19.35", "mode: rule\nproxies: []\nproxy-groups: []\nrules: [\"MATCH,DIRECT\"]\n"},
 		{"xray", "v26.11.9", `{"outbounds":[{"protocol":"freedom","tag":"direct"}],"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"direct"}]}}`},
 		{"sing-box", "v1.14.10", `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`},
 	}
@@ -190,6 +196,58 @@ func TestOfficialCoreRuntime(t *testing.T) {
 				if _, e = s.Stats(ctx); e != nil {
 					t.Fatal(e)
 				}
+				if e = s.Mode(ctx, "rule"); e != nil {
+					t.Fatal(e)
+				}
+				// Exercise native group publishing without silently converting
+				// the rest of the configuration.
+				groups, e := mihomo.ImportGroupsJSON([]byte(`[{"name":"FixtureGroup","type":"select","proxies":["DIRECT"]}]`))
+				if e != nil {
+					t.Fatal(e)
+				}
+				groupRaw, e := mihomo.ReplaceGroups([]byte(row.raw), groups)
+				if e != nil {
+					t.Fatal(e)
+				}
+				ip, _, _ := net.SplitHostPort(target)
+				directRaw, e := mihomo.AssignRule(groupRaw, "ip_cidr", ip+"/32", "FixtureGroup")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = s.Start(ctx, v, directRaw, port); e != nil {
+					t.Fatal(e)
+				}
+				exchangeViaProxy(t, port, target, false)
+				blockRaw, e := mihomo.AssignRule(directRaw, "ip_cidr", ip+"/32", "REJECT")
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = s.Start(ctx, v, blockRaw, port); e != nil {
+					t.Fatal(e)
+				}
+				before := hits.Load()
+				proxyURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+				proxyReq, e := http.NewRequestWithContext(ctx, "GET", h.URL+"/probe", nil)
+				if e != nil {
+					t.Fatal(e)
+				}
+				trans := &http.Transport{Proxy: func(*http.Request) (*url.URL, error) { return url.Parse(proxyURL) }}
+				client := &http.Client{Transport: trans, Timeout: 2 * time.Second}
+				resp, e := client.Do(proxyReq)
+				if resp != nil {
+					resp.Body.Close()
+				}
+				trans.CloseIdleConnections()
+				if hits.Load() != before {
+					t.Fatal("REJECT native rule leaked traffic to fixture")
+				}
+				if e == nil && resp != nil && resp.StatusCode == 200 {
+					t.Fatal("rejected rule reported HTTP success")
+				}
+				if e = s.Start(ctx, v, directRaw, port); e != nil {
+					t.Fatal(e)
+				}
+				exchangeViaProxy(t, port, target, true)
 			}
 			if row.kind == "xray" {
 				if state.StatsAvailable || state.ModesAvailable {
@@ -199,6 +257,17 @@ func TestOfficialCoreRuntime(t *testing.T) {
 			if err := s.Start(ctx, v, []byte("bad config"), port); err == nil || !s.State().Running {
 				t.Fatal("invalid config disrupted current core")
 			}
+			occupied, e := net.Listen("tcp", "127.0.0.1:0")
+			if e != nil {
+				t.Fatal(e)
+			}
+			conflict := occupied.Addr().(*net.TCPAddr).Port
+			e = s.Start(ctx, v, []byte(row.raw), conflict)
+			occupied.Close()
+			if e == nil || !s.State().Running || s.State().Port != port {
+				t.Fatal("port conflict did not preserve or restore prior core")
+			}
+			exchangeViaProxy(t, port, target, false)
 			if err := s.Stop(); err != nil || s.State().Running {
 				t.Fatal("core not stopped")
 			}

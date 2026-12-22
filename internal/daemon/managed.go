@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,7 +32,8 @@ func EmbeddedVersion() string {
 	}
 	return "unknown"
 }
-func managedKind(k string) bool { return k == "sing-box" || k == "mihomo" || k == "xray" }
+func configRevision(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
+func managedKind(k string) bool        { return k == "sing-box" || k == "mihomo" || k == "xray" }
 func versionInfo(i manager.Installed) api.ManagedCoreVersion {
 	return api.ManagedCoreVersion{Kind: i.Kind, Version: i.Version, Path: i.Path, SHA256: i.SHA256}
 }
@@ -179,7 +182,7 @@ func (d *Daemon) handleManagedConfig(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, err.Error())
 			return
 		}
-		writeJSON(w, 200, api.ManagedCoreConfig{Kind: kind, Config: raw})
+		writeJSON(w, 200, api.ManagedCoreConfig{Kind: kind, Config: raw, Revision: configRevision([]byte(raw))})
 		return
 	}
 	req, ok := managedReq(w, r)
@@ -188,6 +191,15 @@ func (d *Daemon) handleManagedConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
+	saved, err := d.readNativeConfig(req.Kind)
+	if err != nil {
+		writeError(w, 500, err.Error())
+		return
+	}
+	if req.ExpectedRevision == "" || req.ExpectedRevision != configRevision([]byte(saved)) {
+		writeError(w, 409, "原生配置已变化，请重新读取再编辑")
+		return
+	}
 	v, err := d.cores.Resolve(req.Kind, req.Version)
 	if err != nil {
 		writeError(w, 400, err.Error())

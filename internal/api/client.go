@@ -71,7 +71,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	}
 
 	client := c.httpClient
-	if path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" {
+	if path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" || path == "/v1/cores/rules" {
 		// Only these explicit, cancellable user operations may wait for a
 		// package download or candidate validation/rollback.
 		copyClient := *client
@@ -384,5 +384,16 @@ func (c *Client) StartNativeCore(ctx context.Context, req ManagedCoreRequest) (*
 func (c *Client) SetNativeCoreMode(ctx context.Context, mode string) (*RuntimeStatus, error) {
 	var out RuntimeStatus
 	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/mode", map[string]string{"mode": mode}, &out)
+	return &out, err
+}
+
+func (c *Client) NativeRuleTargets(ctx context.Context) (NativeRuleTargets, error) {
+	var out NativeRuleTargets
+	err := c.doJSON(ctx, http.MethodGet, "/v1/cores/rules", nil, &out)
+	return out, err
+}
+func (c *Client) AssignNativeRule(ctx context.Context, req NativeRuleRequest) (*RuntimeStatus, error) {
+	var out RuntimeStatus
+	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/rules", req, &out)
 	return &out, err
 }

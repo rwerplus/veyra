@@ -52,10 +52,11 @@ type session struct {
 	control controlled
 }
 type Supervisor struct {
-	mu     sync.Mutex
-	root   string
-	active *session
-	onExit func()
+	mu         sync.Mutex
+	root       string
+	active     *session
+	onExit     func()
+	diagnostic io.Writer
 }
 
 func New(root string, onExit func()) *Supervisor { return &Supervisor{root: root, onExit: onExit} }
@@ -387,7 +388,14 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	check.Dir = dir
 	check.Env = childEnv(dir, info)
 	check.Stdout, check.Stderr = io.Discard, io.Discard
+	var diagnostic limitedDiagnostic
+	if s.diagnostic != nil {
+		check.Stdout, check.Stderr = &diagnostic, &diagnostic
+	}
 	if err = check.Run(); err != nil {
+		if s.diagnostic != nil {
+			fmt.Fprintf(s.diagnostic, "native %s configuration diagnostic (synthetic CI only): %s\n", info.Kind, strings.ReplaceAll(diagnostic.String(), secret, "[redacted]"))
+		}
 		return nil, fmt.Errorf("%s 原生配置校验未通过（%w）", info.Kind, err)
 	}
 	x := &session{info: info, state: State{Kind: info.Kind, Version: info.Version, Port: port}, raw: append([]byte(nil), raw...), dir: dir, done: make(chan struct{})}
@@ -605,4 +613,42 @@ func (s *Supervisor) Mode(ctx context.Context, mode string) error {
 		return errors.New("内核未确认所选模式")
 	}
 	return nil
+}
+
+// CurrentConfig returns a private copy of the running native document; callers
+// must not expose credentials in logs or use a stale saved file to edit routing.
+func (s *Supervisor) CurrentConfig() (State, []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.active
+	if x == nil {
+		return State{}, nil
+	}
+	st := x.state
+	select {
+	case <-x.done:
+		st.Running = false
+		return st, nil
+	default:
+	}
+	if !st.Running {
+		return st, nil
+	}
+	return st, append([]byte(nil), x.raw...)
+}
+
+// Only the synthetic CI fixture sets Supervisor.diagnostic. Production never
+// captures a native configuration error that might quote private node data.
+type limitedDiagnostic struct{ bytes.Buffer }
+
+func (l *limitedDiagnostic) Write(p []byte) (int, error) {
+	n := len(p)
+	left := 16384 - l.Len()
+	if left > 0 {
+		if left < n {
+			p = p[:left]
+		}
+		_, _ = l.Buffer.Write(p)
+	}
+	return n, nil
 }

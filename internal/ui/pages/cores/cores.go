@@ -34,12 +34,14 @@ type result struct {
 }
 type State struct {
 	Kind, Version, Draft, Saved string
+	Revision                    string
 	Catalog                     api.ManagedCoreCatalog
 	Latest                      api.ManagedCoreRelease
 	Pending, Message            string
 	MessageError                bool
 	Loaded                      bool
 	result                      chan result
+	GroupEditor                 nativeGroupEditor
 }
 
 func (s *State) Open(b Backend, redraw func()) {
@@ -95,6 +97,7 @@ func (s *State) apply() {
 			s.Catalog = r.catalog
 			s.Draft = r.config.Config
 			s.Saved = s.Draft
+			s.Revision = r.config.Revision
 			s.Loaded = true
 			s.Version = ""
 			for _, v := range s.Catalog.Versions {
@@ -112,6 +115,7 @@ func (s *State) apply() {
 			s.Message = "已校验安装，尚未启动"
 		case "校验并保存":
 			s.Saved = r.config.Config
+			s.Revision = r.config.Revision
 			s.Message = "原生配置已通过该版本校验"
 		case "启动内核":
 			s.Message = "内核启动成功"
@@ -210,12 +214,22 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 		if !busy && vcomp.Button("重新读取已保存配置").Small().Secondary().Clicked() {
 			s.load(b, redraw)
 		}
+		if s.Kind == "mihomo" && vcomp.Button("可视化代理组").Secondary().Small().Disabled(busy).Clicked() {
+			s.GroupEditor.begin(s.Draft)
+		}
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			ready := s.Version != "" && strings.TrimSpace(s.Draft) != ""
 			if vcomp.Button("校验并保存").Disabled(busy || !ready || s.Draft == s.Saved).Clicked() {
-				req := api.ManagedCoreRequest{Kind: s.Kind, Version: s.Version, Config: s.Draft}
+				req := api.ManagedCoreRequest{Kind: s.Kind, Version: s.Version, Config: s.Draft, ExpectedRevision: s.Revision}
 				s.run("校验并保存", b, redraw, func(ctx context.Context) result {
-					return result{config: api.ManagedCoreConfig{Kind: req.Kind, Config: req.Config}, err: b.SaveNativeCoreConfig(ctx, req)}
+					if e := b.SaveNativeCoreConfig(ctx, req); e != nil {
+						return result{err: e}
+					}
+					cfg, e := b.NativeCoreConfig(ctx, req.Kind)
+					if e == nil && cfg.Config != req.Config {
+						e = fmt.Errorf("保存后配置已变化，请重新读取")
+					}
+					return result{config: cfg, err: e}
 				})
 			}
 			canStart := ready && s.Draft == s.Saved && (!st.Running || st.CoreExternal)
@@ -243,4 +257,5 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 			ui.Text(fmt.Sprintf("本机端口 127.0.0.1:%d，系统代理由顶栏手动切换", st.MixedPort)).Color(t.TextSecondary)
 		}
 	})
+	s.GroupEditor.render(s, t)
 }

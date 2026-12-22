@@ -95,3 +95,28 @@ func (s *Store) applyNativeStatus(st *api.RuntimeStatus) {
 		s.notify()
 	}
 }
+
+func (s *Store) NativeRuleTargets(ctx context.Context) (api.NativeRuleTargets, error) {
+	b, ok := s.backend.(interface {
+		NativeRuleTargets(context.Context) (api.NativeRuleTargets, error)
+	})
+	if !ok {
+		return api.NativeRuleTargets{}, errors.New("当前守护进程没有接入原生分流")
+	}
+	return b.NativeRuleTargets(ctx)
+}
+func (s *Store) AssignNativeRule(ctx context.Context, req api.NativeRuleRequest) error {
+	b, ok := s.backend.(interface {
+		AssignNativeRule(context.Context, api.NativeRuleRequest) (*api.RuntimeStatus, error)
+	})
+	if !ok {
+		return errors.New("当前守护进程没有接入原生分流")
+	}
+	st, e := b.AssignNativeRule(ctx, req)
+	if e != nil {
+		s.setError(e)
+		return e
+	}
+	s.applyNativeStatus(st)
+	return nil
+}

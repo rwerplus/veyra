@@ -20,12 +20,15 @@ import (
 
 // Actions defines callbacks for the 连接监控 page.
 type Actions struct {
-	OnRefresh      func()
-	OnCloseConn    func(id string)
-	OnOpenLogsTab  func()
-	OnSavePolicy   func(storage.PolicyDocument) bool
-	OnOpenPolicies func()
-	PolicyPending  bool
+	OnRefresh       func()
+	OnCloseConn     func(id string)
+	OnOpenLogsTab   func()
+	OnSavePolicy    func(storage.PolicyDocument) bool
+	OnOpenPolicies  func()
+	PolicyPending   bool
+	OnNativeTargets func() (api.NativeRuleTargets, error)
+	OnNativeAssign  func(api.NativeRuleRequest) bool
+	NativePending   bool
 }
 
 // State holds search/filter and chart state for 连接监控.
@@ -45,6 +48,7 @@ type State struct {
 	AssignmentSaving      bool
 	DetailOpen            bool
 	Detail                api.ActiveConnection
+	NativeAssignment      nativeAssignment
 }
 
 // View renders the Chinese 连接监控 page with 4 KPI cards, live throughput AreaChart,
@@ -60,7 +64,11 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		return
 	}
 	if st.CoreExternal {
-		ui.Wrap("独立内核连接实时读取；分流修改请使用该内核原生配置。").FillWidth().Color(t.TextSecondary)
+		if st.CoreType == "mihomo" && st.CoreMode == "rule" {
+			ui.Wrap("Mihomo 真实连接；右键可按应用、域名或地址分流。").FillWidth().Color(t.TextSecondary)
+		} else {
+			ui.Wrap("独立内核连接实时读取；使用对应内核的原生配置分流。").FillWidth().Color(t.TextSecondary)
+		}
 	}
 
 	// 1. Four KPI Cards
@@ -196,6 +204,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						if !st.CoreExternal && vcomp.Button("分流").Secondary().Small().Clicked() && !act.PolicyPending {
 							beginAssignment(state, snap, cCopy, "", "")
 						}
+						if st.CoreExternal && st.CoreType == "mihomo" && st.CoreMode == "rule" && vcomp.Button("分流").Small().Secondary().Disabled(act.NativePending).Clicked() {
+							state.beginNative(cCopy, act)
+						}
 						ui.Key("close-conn-" + cCopy.ID)
 						if vcomp.Button("断开").Danger().Small().Clicked() && act.OnCloseConn != nil {
 							act.OnCloseConn(cCopy.ID)
@@ -207,6 +218,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							state.DetailOpen = true
 						}
 						if st.CoreExternal {
+							if st.CoreType == "mihomo" && st.CoreMode == "rule" && !act.NativePending && menu.Item("原生分流").Clicked() {
+								state.beginNative(cCopy, act)
+							}
 							return
 						}
 						for _, group := range snap.Policy.Groups {
@@ -231,6 +245,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	)
 	if !st.CoreExternal {
 		renderAssignment(state, snap, t, act)
+	}
+	if st.CoreExternal && st.CoreType == "mihomo" {
+		state.renderNative(snap, t, act)
 	}
 	renderDetail(state, snap, t)
 

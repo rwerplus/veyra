@@ -159,6 +159,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/cores/config", d.handleManagedConfig)
 	mux.HandleFunc("/v1/cores/start", d.handleManagedStart)
 	mux.HandleFunc("/v1/cores/mode", d.handleManagedMode)
+	mux.HandleFunc("/v1/cores/rules", d.handleManagedRules)
 	mux.HandleFunc("/v1/core/start", d.handleStartProfile)
 	mux.HandleFunc("/v1/core/stop", d.handleStopCore)
 	mux.HandleFunc("/v1/proxy/mode", d.handleProxyMode)

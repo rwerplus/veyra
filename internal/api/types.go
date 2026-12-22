@@ -178,11 +178,26 @@ type ManagedCoreRelease struct {
 	ReleaseURL string `json:"release_url"`
 }
 type ManagedCoreRequest struct {
-	Kind    string `json:"kind"`
-	Version string `json:"version"`
-	Config  string `json:"config,omitempty"`
+	Kind             string `json:"kind"`
+	Version          string `json:"version"`
+	Config           string `json:"config,omitempty"`
+	ExpectedRevision string `json:"expected_revision,omitempty"`
 }
 type ManagedCoreConfig struct {
-	Kind   string `json:"kind"`
-	Config string `json:"config"`
+	Kind     string `json:"kind"`
+	Config   string `json:"config"`
+	Revision string `json:"revision"`
+}
+
+// NativeRuleTargets contains only native exits and a revision of the running
+// profile, never its credential-bearing configuration.
+type NativeRuleTargets struct {
+	Revision string   `json:"revision"`
+	Targets  []string `json:"targets"`
+}
+type NativeRuleRequest struct {
+	ConnectionID string `json:"connection_id"`
+	Kind         string `json:"kind"`
+	Target       string `json:"target"`
+	Revision     string `json:"revision"`
 }

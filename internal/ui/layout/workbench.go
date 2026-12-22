@@ -67,6 +67,8 @@ type Workbench struct {
 	policyResult       chan error
 	ModePending        bool
 	modeResult         chan error
+	NativeRulePending  bool
+	nativeRuleResult   chan error
 	RequestRedraw      func()
 }
 
@@ -76,12 +78,13 @@ func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDar
 		systemDarkFn = func() bool { return true }
 	}
 	wb := &Workbench{
-		Store:         st,
-		ClipboardText: clipboardFn,
-		SystemDark:    systemDarkFn,
-		ActivePage:    PageProfiles,
-		policyResult:  make(chan error, 1),
-		modeResult:    make(chan error, 1),
+		Store:            st,
+		ClipboardText:    clipboardFn,
+		SystemDark:       systemDarkFn,
+		ActivePage:       PageProfiles,
+		policyResult:     make(chan error, 1),
+		modeResult:       make(chan error, 1),
+		nativeRuleResult: make(chan error, 1),
 	}
 	initSettings := st.Snapshot().Settings
 	wb.syncTheme(initSettings)
@@ -106,6 +109,21 @@ func (wb *Workbench) actionCtx() (context.Context, context.CancelFunc) {
 
 // View renders the Veyra desktop window on every Viva frame.
 func (wb *Workbench) View() {
+	select {
+	case err := <-wb.nativeRuleResult:
+		wb.NativeRulePending = false
+		wb.ConnectionsState.FinishNativeAssignment(err)
+		if wb.CoresState.Draft == wb.CoresState.Saved && wb.CoresState.Pending == "" {
+			wb.CoresState.Loaded = false
+		}
+		if err != nil {
+			wb.Toaster.Show("原生分流结果", err.Error(), ui.ToastError)
+		} else {
+			wb.Toaster.Show("Mihomo 原生分流已应用", "", ui.ToastSuccess)
+			wb.refreshConnections()
+		}
+	default:
+	}
 	select {
 	case err := <-wb.policyResult:
 		wb.PolicyPending = false
@@ -264,7 +282,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 
 func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 	st := snap.Status
-	busy := wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != ""
+	busy := wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != "" || wb.NativeRulePending
 	ui.Row().FillWidth().Shrink(0).PadY(10).PadX(14).Justify(ui.Between).Items(ui.Center).Gap(8).
 		Background(t.BgTopBar).Children(func() {
 		ui.Row().Items(ui.Center).Gap(5).Children(func() {
@@ -412,12 +430,13 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 		})
 	case PageConnections:
 		connections.View(&wb.ConnectionsState, snap, t, connections.Actions{
-			OnRefresh:      wb.refreshConnections,
-			OnCloseConn:    wb.closeConnection,
-			OnOpenLogsTab:  func() { wb.ActivePage = PageLogs },
-			OnSavePolicy:   wb.applyPolicy,
-			OnOpenPolicies: func() { wb.ActivePage = PagePolicies },
-			PolicyPending:  wb.PolicyPending,
+			OnRefresh:       wb.refreshConnections,
+			OnCloseConn:     wb.closeConnection,
+			OnOpenLogsTab:   func() { wb.ActivePage = PageLogs },
+			OnSavePolicy:    wb.applyPolicy,
+			OnOpenPolicies:  func() { wb.ActivePage = PagePolicies },
+			PolicyPending:   wb.PolicyPending,
+			OnNativeTargets: wb.nativeTargets, OnNativeAssign: wb.assignNativeRule, NativePending: wb.NativeRulePending,
 		})
 	case PageLogs:
 		logs.View(&wb.LogsState, snap, t, logs.Actions{
@@ -839,6 +858,27 @@ func (wb *Workbench) applyPolicy(next storage.PolicyDocument) bool {
 		defer cancel()
 		err := wb.Store.SavePolicy(ctx, next)
 		wb.policyResult <- err
+		if wb.RequestRedraw != nil {
+			wb.RequestRedraw()
+		}
+	}()
+	return true
+}
+
+func (wb *Workbench) nativeTargets() (api.NativeRuleTargets, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return wb.Store.NativeRuleTargets(ctx)
+}
+func (wb *Workbench) assignNativeRule(req api.NativeRuleRequest) bool {
+	if wb.NativeRulePending || wb.PolicyPending || wb.ModePending || wb.CoresState.Pending != "" {
+		return false
+	}
+	wb.NativeRulePending = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		wb.nativeRuleResult <- wb.Store.AssignNativeRule(ctx, req)
 		if wb.RequestRedraw != nil {
 			wb.RequestRedraw()
 		}
