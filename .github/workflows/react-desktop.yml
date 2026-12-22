@@ -99,7 +99,7 @@ jobs:
           & ./scripts/smoke-windows-package.ps1 -Package $packages[0].FullName -Report qa-report
           & ./scripts/smoke-react-window.ps1 -Package $packages[0].FullName -Report qa-report
       - name: Scan exact native React build dependency and reachable vulnerabilities
-        if: ${{ !cancelled() }}
+        if: success()
         shell: bash
         env:
           GOOS: windows

@@ -4,6 +4,13 @@ on:
   push:
     branches: [main, develop]
     tags: ['v*.*.*-*']
+    paths-ignore:
+      - 'frontend/**'
+      - 'internal/reactshell/**'
+      - '.github/workflows/react-desktop.yml'
+      - '.github/workflows/desktop-release.yml'
+      - 'docs/react-migration.md'
+      - 'cmd/veyra/gui_react.go'
   pull_request:
   workflow_dispatch:
     inputs:
