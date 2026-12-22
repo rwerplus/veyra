@@ -23,3 +23,7 @@ Linux 需要 X11/XWayland、系统 XCB、Pango 与 Cairo；Vulkan 渲染需要�
 - 已公开的发行版不得在重跑时静默覆盖；需要修复时应创建新标签。
 
 Actions runner 参考：[GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)；Viva 工具链参考：[Viva v0.7.1](https://github.com/vivaui/viva/tree/v0.7.1)。
+
+### 开源与对应源代码
+
+Veyra 采用 GPL-3.0-only 开源。每个 Release 附带该标签对应的 GitHub 源码归档（Source code ZIP / tar.gz）。完整构建及打包脚本、精确依赖版本和校验信息均在对应源码版本内；第三方源码定位及许可见 `THIRD_PARTY_NOTICES.md`，可使用 `go mod download` 从锁定的模块版本获取。二进制包附带项目及依赖的许可证与声明。

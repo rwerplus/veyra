@@ -8,14 +8,14 @@
 
 - **自定义无边框桌面窗口（Frameless Custom Titlebar）**
   - 移除原生系统标题栏，采用 Viva `WindowCustomTitlebar` 自定义 38px 可拖拽顶栏与配套深/浅色最小化、最大化、关闭控件，全中文现代桌面交互。
-- **7 大完整功能模块（均已对接真实 Daemon IPC 与核心引擎）**
+- **主要功能模块（测试版仍在验证中）**
   1. **节点列表**：顶部连接状态主卡 + 实时吞吐面积图、分组筛选、并发 TCP 握手测速、剪贴板/批量 URI 导入、表格/卡片视图切换、右侧滑出式节点编辑器与编译后 `sing-box JSON` 实时预览抽屉。
   2. **订阅管理**：分组与远程订阅 CRUD、真实 HTTP(S) 订阅拉取与 `subscription-userinfo` 流量配额解析、一键更新全部订阅。
   3. **路由规则**：内置 `绕过中国大陆 / 全局代理 / 直连模式` 预设方案、广告拦截开关、有序分流规则增删改启停、**实时规则测试器**、Parallel DNS 与代理链拓扑概览。
   4. **连接监控**：4 项实时 KPI 卡片、1 秒采样实时吞吐趋势图、直接读取 `sing-box ConnectionTracker` 的活跃连接表与单条强制断开、底部实时日志流预览。
   5. **运行日志**：5,000 行环形缓冲区日志查看器，支持级别筛选（`全部 / INFO / WARN / ERROR`）、关键字检索、暂停滚动与清空。
   6. **实用工具**：并发 **Cloudflare WARP 端点优选**、真实 HTTPS **AI / 流媒体 / DNS 连通性检测**、DPI 抗封锁 TLS 分片预设与一键综合体检。
-  7. **系统设置**：6 款主题强调色（赛博青 / 翡翠绿 / 极光紫 / 琥珀橙 / 珊瑚红 / 深海蓝）+ 深色/浅色/跟随系统、本地混合端口、TUN 协议栈（Mixed / gVisor / System）、DNS 防泄漏、严格路由及关闭最小化到托盘。
+  7. **系统设置**：6 款主题强调色（赛博青 / 翡翠绿 / 极光紫 / 琥珀橙 / 珊瑚红 / 深海蓝）+ 深色/浅色/跟随系统、本地混合端口、TUN、DNS 与严格路由相关配置入口（高级网络能力尚待完整实现和验证），及关闭最小化到托盘。
 - **严格的 GUI / Core 进程隔离与 0% 闲置占用**
   - 单一多用途二进制（`veyra` 桌面端 / `veyra daemon` 守护进程 / `veyra ctl` CLI 控制端）。
   - Windows 使用 Named Pipe（`\\.\pipe\veyra-daemon`），macOS / Linux 使用 Unix Domain Socket（`0600`），强制 256-bit Bearer Token 鉴权。
@@ -117,3 +117,12 @@ go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 ```
 
 可通过环境变量 `VEYRA_DATA_DIR` 指定自定义数据目录（默认使用系统用户配置目录下的 `veyra/`）。
+
+## 测试版本与开源许可
+
+- [GitHub Releases](https://github.com/rwerplus/veyra/releases)：Windows、macOS、Linux 的 x64 / ARM64 原生测试包。
+- [自动构建与测试](https://github.com/rwerplus/veyra/actions)：全平台通过后发布预发行版；具体格式和使用限制见 [测试版说明](docs/desktop-test-release.md)。
+- 代理组支持可视化增删改、JSON 导入预览及导出；连接页支持按应用查看并配置应用、域名和目标地址的分流目标。可编辑的组类型以当前内嵌 sing-box 支持的 selector / urltest 为准，不兼容的 Mihomo 字段只做可视化查看，不会静默转换。
+- 当前测试版尚未实现 TUN / Kill Switch 的实际启用；系统代理、GUI 和其他平台行为仍需在实体设备验证。
+
+Veyra 以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）开源。第三方组件及其各自的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
