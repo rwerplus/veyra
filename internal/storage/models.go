@@ -110,6 +110,12 @@ type GlobalSettings struct {
 	SystemProxyBypass     []string `json:"system_proxy_bypass"`
 	AutoSetSystemProxy    bool     `json:"auto_set_system_proxy"`
 	MinimizeToTrayOnClose bool     `json:"minimize_to_tray_on_close"`
+	TUNStack              string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
+	DNSLeakProtect        bool     `json:"dns_leak_protect"`
+	StrictRoute           bool     `json:"strict_route"`
+	AdBlockEnabled        bool     `json:"ad_block_enabled"`
+	TLSFragmentEnabled    bool     `json:"tls_fragment_enabled"`
+	TLSFragmentRange      string   `json:"tls_fragment_range"`
 }
 
 // DefaultSettings returns sensible out-of-the-box Veyra defaults.
@@ -119,13 +125,19 @@ func DefaultSettings() GlobalSettings {
 		MixedPort:             2080,
 		AllowLAN:              false,
 		ThemeMode:             "dark",
-		AccentColor:           "indigo",
+		AccentColor:           "cyan",
 		ExpertMode:            false,
 		LogLevel:              "info",
 		ActiveGroupID:         1,
 		ActiveRoutingID:       1,
 		AutoSetSystemProxy:    true,
 		MinimizeToTrayOnClose: true,
+		TUNStack:              "mixed",
+		DNSLeakProtect:        true,
+		StrictRoute:           true,
+		AdBlockEnabled:        true,
+		TLSFragmentEnabled:    false,
+		TLSFragmentRange:      "10-30",
 		SystemProxyBypass: []string{
 			"localhost",
 			"127.*",

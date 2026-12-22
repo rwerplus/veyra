@@ -128,4 +128,54 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	if err != nil || st3.Running {
 		t.Fatalf("expected stopped status, got %+v err=%v", st3, err)
 	}
+
+	// Verify real concurrent TCP Ping against a local ephemeral TCP listener
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ping target: %v", err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			c, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	pingPort := echoLn.Addr().(*net.TCPAddr).Port
+	pTarget := profiles[0]
+	pTarget.Address = "127.0.0.1"
+	pTarget.Port = pingPort
+	if _, err := client.SaveProfile(ctx, pTarget); err != nil {
+		t.Fatalf("SaveProfile(ping target): %v", err)
+	}
+	pingRes, err := client.PingProfiles(ctx, api.PingReq{ProfileIDs: []int64{pTarget.ID}})
+	if err != nil || len(pingRes) != 1 || pingRes[0].LatencyMs <= 0 {
+		t.Fatalf("PingProfiles expected positive latency, got res=%+v err=%v", pingRes, err)
+	}
+
+	// Verify real Routing Rule Tester & CRUD
+	testLAN, err := client.TestRule(ctx, api.TestRuleReq{Target: "192.168.1.10"})
+	if err != nil || testLAN.Action != "direct" {
+		t.Fatalf("expected LAN IP to match direct rule, got %+v err=%v", testLAN, err)
+	}
+	testAI, err := client.TestRule(ctx, api.TestRuleReq{Target: "chatgpt.com"})
+	if err != nil || testAI.Action != "proxy" {
+		t.Fatalf("expected chatgpt.com to match proxy rule, got %+v err=%v", testAI, err)
+	}
+	testAd, err := client.TestRule(ctx, api.TestRuleReq{Target: "ads.doubleclick.net"})
+	if err != nil || testAd.Action != "block" {
+		t.Fatalf("expected doubleclick.net to match block rule, got %+v err=%v", testAd, err)
+	}
+
+	// Verify active connections listing works cleanly
+	conns, err := client.ListConnections(ctx)
+	if err != nil {
+		t.Fatalf("ListConnections: %v", err)
+	}
+	if len(conns) != 0 {
+		t.Fatalf("expected 0 active connections when core is stopped, got %d", len(conns))
+	}
 }

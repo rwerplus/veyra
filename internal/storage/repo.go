@@ -106,7 +106,7 @@ func (r *Repository) seedDefaults(ctx context.Context) error {
 	}
 	if groupCount == 0 {
 		if _, err := r.CreateGroup(ctx, &Group{
-			Name:      "Default",
+			Name:      "默认分组",
 			Type:      "normal",
 			SortOrder: 0,
 		}); err != nil {
@@ -120,7 +120,7 @@ func (r *Repository) seedDefaults(ctx context.Context) error {
 	}
 	if routeCount == 0 {
 		bypassCN, err := r.CreateRoutingProfile(ctx, &RoutingProfile{
-			Name:          "Bypass Private & LAN",
+			Name:          "绕过中国大陆",
 			IsPreset:      true,
 			FinalOutbound: "proxy",
 			DNSConfigJSON: `{"remote":"https://1.1.1.1/dns-query","direct":"223.5.5.5"}`,
@@ -128,19 +128,47 @@ func (r *Repository) seedDefaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		_, err = r.CreateRoutingRule(ctx, &RoutingRule{
-			RoutingProfileID: bypassCN.ID,
-			Name:             "Direct Private LAN",
-			Enabled:          true,
-			SortOrder:        0,
-			ConditionsJSON:   `{"ip_cidrs":["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}`,
-			Action:           "direct",
-		})
-		if err != nil {
-			return err
+		seedRules := []*RoutingRule{
+			{
+				RoutingProfileID: bypassCN.ID,
+				Name:             "局域网与私有地址直连",
+				Enabled:          true,
+				SortOrder:        0,
+				ConditionsJSON:   `{"ip_cidrs":["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}`,
+				Action:           "direct",
+			},
+			{
+				RoutingProfileID: bypassCN.ID,
+				Name:             "广告与追踪域名拦截",
+				Enabled:          true,
+				SortOrder:        1,
+				ConditionsJSON:   `{"domain_suffixes":["doubleclick.net","googlesyndication.com","adservice.google.com"]}`,
+				Action:           "block",
+			},
+			{
+				RoutingProfileID: bypassCN.ID,
+				Name:             "AI 与海外开发服务代理",
+				Enabled:          true,
+				SortOrder:        2,
+				ConditionsJSON:   `{"domain_suffixes":["openai.com","chatgpt.com","claude.ai","google.com","github.com"]}`,
+				Action:           "proxy",
+			},
+			{
+				RoutingProfileID: bypassCN.ID,
+				Name:             "国内常见服务直连",
+				Enabled:          true,
+				SortOrder:        3,
+				ConditionsJSON:   `{"domain_suffixes":["cn","qq.com","baidu.com","bilibili.com","aliyun.com"]}`,
+				Action:           "direct",
+			},
+		}
+		for _, rule := range seedRules {
+			if _, err := r.CreateRoutingRule(ctx, rule); err != nil {
+				return err
+			}
 		}
 		if _, err := r.CreateRoutingProfile(ctx, &RoutingProfile{
-			Name:          "Global Proxy",
+			Name:          "全局代理",
 			IsPreset:      true,
 			FinalOutbound: "proxy",
 			DNSConfigJSON: `{"remote":"https://1.1.1.1/dns-query","direct":"1.1.1.1"}`,
@@ -148,7 +176,7 @@ func (r *Repository) seedDefaults(ctx context.Context) error {
 			return err
 		}
 		if _, err := r.CreateRoutingProfile(ctx, &RoutingProfile{
-			Name:          "Direct All",
+			Name:          "直连模式",
 			IsPreset:      true,
 			FinalOutbound: "direct",
 			DNSConfigJSON: `{"remote":"1.1.1.1","direct":"223.5.5.5"}`,
@@ -409,6 +437,11 @@ func (r *Repository) DeleteProfile(ctx context.Context, id int64) error {
 	return nil
 }
 
+func (r *Repository) DeleteProfilesByGroup(ctx context.Context, groupID int64) error {
+	_, err := r.db.ExecContext(ctx, "DELETE FROM profiles WHERE group_id = ?", groupID)
+	return err
+}
+
 // --- Routing Profiles & Rules ---
 
 func (r *Repository) CreateRoutingProfile(ctx context.Context, rp *RoutingProfile) (*RoutingProfile, error) {
@@ -537,6 +570,26 @@ func (r *Repository) ListRoutingRules(ctx context.Context, routingProfileID int6
 		out = append(out, rule)
 	}
 	return out, rows.Err()
+}
+
+func (r *Repository) UpdateRoutingRule(ctx context.Context, rule *RoutingRule) error {
+	if rule.ConditionsJSON == "" {
+		rule.ConditionsJSON = "{}"
+	}
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE routing_rules SET routing_profile_id=?, name=?, enabled=?, invert=?, sort_order=?, conditions_json=?, action=?
+		WHERE id=?`,
+		rule.RoutingProfileID, rule.Name, boolToInt(rule.Enabled), boolToInt(rule.Invert),
+		rule.SortOrder, rule.ConditionsJSON, rule.Action, rule.ID,
+	)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *Repository) DeleteRoutingRule(ctx context.Context, id int64) error {

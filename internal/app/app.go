@@ -8,6 +8,7 @@ import (
 	"time"
 
 	vivaapp "github.com/vivaui/viva/app"
+	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 
@@ -16,8 +17,8 @@ import (
 	"veyra/internal/ui/layout"
 )
 
-// RunGUI launches the GPU-native Viva desktop application connected to the isolated
-// Core Daemon over authenticated local IPC.
+// RunGUI launches the GPU-native frameless Viva desktop application connected to the
+// isolated Core Daemon over authenticated local IPC.
 func RunGUI(ctx context.Context, client *api.Client) error {
 	inv := &vivaapp.Invalidator{}
 	st := store.New(client, func() {
@@ -61,9 +62,9 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 			}
 		}
 
-		// Native System Tray (Windows / macOS / Linux)
+		// Native System Tray (Windows / macOS / Linux) with Chinese menu
 		statusItem, _ := application.AddStatusItem(vivaapp.StatusItemConfig{
-			Tooltip: "Veyra — Pure-Go Sing-Box Workstation",
+			Tooltip: "Veyra — 跨平台代理工作台",
 			Icon: vivaapp.StatusIcon{
 				Size: 32,
 				RGBA: trayIconOff,
@@ -73,20 +74,20 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 			},
 			Menu: func() []vivaapp.MenuItem {
 				snap := st.Snapshot()
-				connTitle := "Connect"
+				connTitle := "一键连接"
 				if snap.Status.Running {
-					connTitle = "Disconnect (" + snap.Status.ActiveName + ")"
+					connTitle = "断开连接 (" + snap.Status.ActiveName + ")"
 				}
 				return []vivaapp.MenuItem{
 					{
 						ID:       "header",
-						Title:    "Veyra Core — " + trayStatusLine(snap),
+						Title:    "Veyra 核心 — " + trayStatusLine(snap),
 						Disabled: true,
 					},
 					{Separator: true},
 					{
 						ID:       "show",
-						Title:    "Show Veyra",
+						Title:    "显示主窗口",
 						OnSelect: showWindow,
 					},
 					{
@@ -102,7 +103,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 					},
 					{
 						ID:      "sysproxy",
-						Title:   "System Proxy",
+						Title:   "系统代理",
 						Checked: snap.Status.SystemProxy,
 						OnSelect: func() {
 							next := !snap.Status.SystemProxy
@@ -116,7 +117,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 					{Separator: true},
 					{
 						ID:    "quit",
-						Title: "Quit Veyra",
+						Title: "退出 Veyra",
 						OnSelect: func() {
 							winMu.Lock()
 							quitting = true
@@ -136,11 +137,33 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		w, err := desktop.OpenWindow(
 			application,
 			vivaapp.Config{
-				Title:       "Veyra",
-				Width:       1180,
-				Height:      760,
-				MinWidth:    920,
-				MinHeight:   620,
+				Title:          "Veyra",
+				Width:          1220,
+				Height:         780,
+				MinWidth:       960,
+				MinHeight:      640,
+				WindowMode:     vivaapp.WindowCustomTitlebar,
+				TitlebarHeight: 38,
+				ClearColor: vivaapp.Color{
+					Red:   14.0 / 255.0,
+					Green: 16.0 / 255.0,
+					Blue:  21.0 / 255.0,
+					Alpha: 1.0,
+				},
+				WindowControls: func() vivaapp.WindowControlsStyle {
+					t := wb.Tokens
+					return vivaapp.WindowControlsStyle{
+						Foreground:      t.TextSecondary,
+						Hover:           t.Hover,
+						Pressed:         t.Pressed,
+						Close:           t.Danger,
+						CloseForeground: gfx.RGB(255, 255, 255),
+						Minimize:        "最小化",
+						Maximize:        "最大化",
+						Restore:         "还原",
+						CloseName:       "关闭",
+					}
+				},
 				Invalidator: inv,
 				OnMinimize: func(minimized bool) {
 					// Zero-idle-CPU invariant: pause high-frequency traffic & log streams when minimized.
@@ -201,20 +224,20 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 
 func trayStatusLine(snap store.Snapshot) string {
 	if snap.Status.Running {
-		return fmt.Sprintf("Connected (%s :%d)", snap.Status.ActiveName, snap.Status.MixedPort)
+		return fmt.Sprintf("已连接 (%s :%d)", snap.Status.ActiveName, snap.Status.MixedPort)
 	}
-	return "Standby"
+	return "待机中"
 }
 
-// buildTrayIconRGBA procedurally renders a crisp 32x32 anti-aliased Veyra shield emblem
+// buildTrayIconRGBA procedurally renders a crisp 32x32 anti-aliased Veyra emblem
 // in straight RGBA8 so Windows, macOS, and Linux tray bars look sharp at high DPI.
 func buildTrayIconRGBA(connected bool) []byte {
 	const size = 32
 	buf := make([]byte, size*size*4)
 
-	bgR, bgG, bgB := uint8(99), uint8(102), uint8(241) // Indigo-500 standby
+	bgR, bgG, bgB := uint8(34), uint8(211), uint8(238) // Cyber Cyan standby
 	if connected {
-		bgR, bgG, bgB = 16, 185, 129 // Emerald-500 connected
+		bgR, bgG, bgB = 16, 185, 129 // Emerald connected
 	}
 
 	cx, cy := 15.5, 15.5
@@ -236,7 +259,6 @@ func buildTrayIconRGBA(connected bool) []byte {
 				alpha = math.Max(0, 1.0-(dist-radius))
 			}
 
-			// Draw clean white "V" chevron inside the circle
 			r, g, b := bgR, bgG, bgB
 			nx := (float64(x) - cx) / 7.5
 			ny := (float64(y) - cy) / 7.5
@@ -244,7 +266,7 @@ func buildTrayIconRGBA(connected bool) []byte {
 				targetX := math.Abs(nx)
 				lineX := (0.72 - ny) * 0.58
 				if math.Abs(targetX-lineX) < 0.24 {
-					r, g, b = 255, 255, 255
+					r, g, b = 11, 15, 22
 				}
 			}
 

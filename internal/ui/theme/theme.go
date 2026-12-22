@@ -18,21 +18,113 @@ const (
 	ModeSystem Mode = "system"
 )
 
+// AccentPreset defines one of the 6 selectable Veyra theme accent colors.
+type AccentPreset struct {
+	ID         string
+	Name       string
+	Hex        string
+	Color      gfx.Color
+	LightColor gfx.Color
+	Strong     gfx.Color
+	OnAccent   gfx.Color
+}
+
+// AccentPresets lists all 6 preset accent themes from the prototype.
+var AccentPresets = []AccentPreset{
+	{
+		ID:         "cyan",
+		Name:       "赛博青",
+		Hex:        "#22D3EE",
+		Color:      gfx.RGB(34, 211, 238),
+		LightColor: gfx.RGB(8, 145, 178),
+		Strong:     gfx.RGB(103, 232, 249),
+		OnAccent:   gfx.RGB(11, 15, 22),
+	},
+	{
+		ID:         "emerald",
+		Name:       "翡翠绿",
+		Hex:        "#10B981",
+		Color:      gfx.RGB(16, 185, 129),
+		LightColor: gfx.RGB(5, 150, 105),
+		Strong:     gfx.RGB(52, 211, 153),
+		OnAccent:   gfx.RGB(11, 15, 22),
+	},
+	{
+		ID:         "violet",
+		Name:       "极光紫",
+		Hex:        "#8B5CF6",
+		Color:      gfx.RGB(139, 92, 246),
+		LightColor: gfx.RGB(124, 58, 237),
+		Strong:     gfx.RGB(167, 139, 250),
+		OnAccent:   gfx.RGB(255, 255, 255),
+	},
+	{
+		ID:         "amber",
+		Name:       "琥珀橙",
+		Hex:        "#F59E0B",
+		Color:      gfx.RGB(245, 158, 11),
+		LightColor: gfx.RGB(217, 119, 6),
+		Strong:     gfx.RGB(251, 191, 36),
+		OnAccent:   gfx.RGB(18, 18, 22),
+	},
+	{
+		ID:         "rose",
+		Name:       "珊瑚红",
+		Hex:        "#F43F5E",
+		Color:      gfx.RGB(244, 63, 94),
+		LightColor: gfx.RGB(225, 29, 72),
+		Strong:     gfx.RGB(251, 113, 133),
+		OnAccent:   gfx.RGB(255, 255, 255),
+	},
+	{
+		ID:         "blue",
+		Name:       "深海蓝",
+		Hex:        "#3B82F6",
+		Color:      gfx.RGB(59, 130, 246),
+		LightColor: gfx.RGB(37, 99, 235),
+		Strong:     gfx.RGB(96, 165, 250),
+		OnAccent:   gfx.RGB(255, 255, 255),
+	},
+}
+
+// FindAccent returns the matching AccentPreset or defaults to Cyan.
+func FindAccent(id string) AccentPreset {
+	key := strings.ToLower(strings.TrimSpace(id))
+	for _, p := range AccentPresets {
+		if p.ID == key || strings.EqualFold(p.Hex, key) {
+			return p
+		}
+	}
+	return AccentPresets[0]
+}
+
+// NextAccentID cycles to the next accent preset ID.
+func NextAccentID(current string) string {
+	key := strings.ToLower(strings.TrimSpace(current))
+	for i, p := range AccentPresets {
+		if p.ID == key {
+			return AccentPresets[(i+1)%len(AccentPresets)].ID
+		}
+	}
+	return AccentPresets[1].ID
+}
+
 // Tokens defines the unified Veyra design system across Windows, macOS, and Linux.
-// Inspired by Linear, Raycast, and Clash Verge Rev: high-contrast typography, subtle
-// 1px hairlines, and crisp semantic states.
 type Tokens struct {
-	IsDark bool
+	IsDark   bool
+	AccentID string
 
 	// Surfaces
-	BgCanvas       gfx.Color // App window backdrop
-	BgSidebar      gfx.Color // Left navigation rail
-	BgTopBar       gfx.Color // Top command/status header
-	BgStatusBar    gfx.Color // Bottom 30px micro status bar
-	BgCard         gfx.Color // Primary card surface
-	BgCardElevated gfx.Color // Elevated/hovered card surface
+	BgCanvas       gfx.Color // App window backdrop (#0E1015)
+	BgTitlebar     gfx.Color // Custom frameless titlebar (#12151C)
+	BgSidebar      gfx.Color // Left navigation rail (#101319)
+	BgTopBar       gfx.Color // Persistent top action bar (#12151C)
+	BgStatusBar    gfx.Color // Bottom micro bar (#0C0E14)
+	BgCard         gfx.Color // Primary card surface (#14171F)
+	BgCardElevated gfx.Color // Elevated/hovered card surface (#171B24)
 	BgSubtle       gfx.Color // Muted pill / badge / input inset surface
-	BgHeroStart    gfx.Color // Hero connection banner surface
+	BgInput        gfx.Color // Dark inset input (#0B0D12)
+	BgHeroStart    gfx.Color // Hero connection banner idle surface
 	BgHeroActive   gfx.Color // Hero connection banner active tint
 
 	// Borders
@@ -58,6 +150,8 @@ type Tokens struct {
 	DangerSoft   gfx.Color
 	Info         gfx.Color
 	InfoSoft     gfx.Color
+	Violet       gfx.Color
+	VioletSoft   gfx.Color
 
 	// Chart palette
 	ChartDownload gfx.Color
@@ -70,7 +164,7 @@ type Tokens struct {
 }
 
 // Resolve builds both the Viva ui.Theme and extended Veyra design tokens.
-func Resolve(mode string, systemDark bool) (ui.Theme, Tokens) {
+func Resolve(mode, accentID string, systemDark bool) (ui.Theme, Tokens) {
 	isDark := true
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "light":
@@ -80,54 +174,59 @@ func Resolve(mode string, systemDark bool) (ui.Theme, Tokens) {
 	default:
 		isDark = true
 	}
-
+	preset := FindAccent(accentID)
 	if isDark {
-		return buildDark()
+		return buildDark(preset)
 	}
-	return buildLight()
+	return buildLight(preset)
 }
 
-func buildDark() (ui.Theme, Tokens) {
+func buildDark(preset AccentPreset) (ui.Theme, Tokens) {
 	tok := Tokens{
-		IsDark: true,
+		IsDark:   true,
+		AccentID: preset.ID,
 
-		BgCanvas:       gfx.RGB(11, 13, 18),   // #0B0D12 deep obsidian canvas
-		BgSidebar:      gfx.RGB(15, 17, 23),   // #0F1117 navigation rail
-		BgTopBar:       gfx.RGB(15, 17, 23),   // #0F1117 top strip
-		BgStatusBar:    gfx.RGB(12, 14, 20),   // #0C0E14 bottom micro bar
-		BgCard:         gfx.RGB(20, 23, 31),   // #14171F crisp card
-		BgCardElevated: gfx.RGB(26, 30, 41),   // #1A1E29 elevated card
-		BgSubtle:       gfx.RGB(28, 32, 44),   // #1C202C inset pill/chip
-		BgHeroStart:    gfx.RGB(22, 26, 38),   // #161A26 idle hero surface
-		BgHeroActive:   gfx.RGB(18, 35, 32),   // #122320 connected emerald tint
+		BgCanvas:       gfx.RGB(14, 16, 21),   // #0E1015 prototype canvas
+		BgTitlebar:     gfx.RGB(18, 21, 28),   // #12151C custom titlebar
+		BgSidebar:      gfx.RGB(16, 19, 25),   // #101319 navigation rail
+		BgTopBar:       gfx.RGB(18, 21, 28),   // #12151C top strip
+		BgStatusBar:    gfx.RGB(12, 14, 19),   // #0C0E13 bottom strip
+		BgCard:         gfx.RGB(20, 23, 31),   // #14171F panel card
+		BgCardElevated: gfx.RGB(23, 27, 36),   // #171B24 elevated card
+		BgSubtle:       gfx.RGB(26, 30, 40),   // #1A1E28 inset pill/chip
+		BgInput:        gfx.RGB(11, 13, 18),   // #0B0D12 inset input
+		BgHeroStart:    gfx.RGB(20, 24, 34),   // idle hero surface
+		BgHeroActive:   gfx.RGB(16, 33, 34),   // connected subtle cyan/emerald wash
 
-		Border:       gfx.RGB(38, 43, 56),     // #262B38 1px crisp hairline
-		BorderSubtle: gfx.RGB(30, 34, 46),     // #1E222E inner divider
-		BorderStrong: gfx.RGB(56, 64, 84),     // #384054 active hairline
+		Border:       gfx.RGB(36, 42, 56),     // #242A38 1px crisp hairline
+		BorderSubtle: gfx.RGB(28, 33, 44),     // #1C212C inner divider
+		BorderStrong: gfx.RGB(52, 60, 78),     // #343C4E active hairline
 
 		TextPrimary:   gfx.RGB(241, 245, 249), // #F1F5F9
-		TextSecondary: gfx.RGB(161, 171, 190), // #A1ABBE
-		TextMuted:     gfx.RGB(108, 118, 138), // #6C768A
-		TextOnAccent:  gfx.RGB(255, 255, 255),
+		TextSecondary: gfx.RGB(156, 168, 188), // #9CA8BC
+		TextMuted:     gfx.RGB(102, 113, 134), // #667186
+		TextOnAccent:  preset.OnAccent,
 
-		Accent:       gfx.RGB(99, 102, 241),   // #6366F1 indigo-500
-		AccentSoft:   gfx.RGBA(99, 102, 241, 0.16),
-		AccentStrong: gfx.RGB(129, 140, 248),  // #818CF8 indigo-400
-		Success:      gfx.RGB(16, 185, 129),   // #10B981 emerald-500
+		Accent:       preset.Color,
+		AccentSoft:   preset.Color.WithAlpha(0.15),
+		AccentStrong: preset.Strong,
+		Success:      gfx.RGB(16, 185, 129),   // #10B981
 		SuccessSoft:  gfx.RGBA(16, 185, 129, 0.16),
-		Warning:      gfx.RGB(245, 158, 11),   // #F59E0B amber-500
+		Warning:      gfx.RGB(245, 158, 11),   // #F59E0B
 		WarningSoft:  gfx.RGBA(245, 158, 11, 0.16),
-		Danger:       gfx.RGB(244, 63, 94),    // #F43F5E rose-500
+		Danger:       gfx.RGB(244, 63, 94),    // #F43F5E
 		DangerSoft:   gfx.RGBA(244, 63, 94, 0.16),
-		Info:         gfx.RGB(56, 189, 248),   // #38BDF8 sky-400
+		Info:         gfx.RGB(56, 189, 248),   // #38BDF8
 		InfoSoft:     gfx.RGBA(56, 189, 248, 0.16),
+		Violet:       gfx.RGB(167, 139, 250),  // #A78BFA
+		VioletSoft:   gfx.RGBA(167, 139, 250, 0.16),
 
-		ChartDownload: gfx.RGB(56, 189, 248),  // sky-400
-		ChartUpload:   gfx.RGB(129, 140, 248), // indigo-400
+		ChartDownload: preset.Color,
+		ChartUpload:   gfx.RGB(167, 139, 250), // violet-400
 
-		Hover:   gfx.RGB(32, 37, 50),
-		Pressed: gfx.RGB(40, 46, 62),
-		Ring:    gfx.RGB(99, 102, 241),
+		Hover:   gfx.RGB(29, 34, 46),
+		Pressed: gfx.RGB(38, 44, 59),
+		Ring:    preset.Color,
 	}
 
 	baseTheme := ui.DarkTheme()
@@ -142,7 +241,7 @@ func buildDark() (ui.Theme, Tokens) {
 	baseTheme.MutedForeground = tok.TextSecondary
 	baseTheme.Border = tok.Border
 	baseTheme.Hover = tok.Hover
-	baseTheme.Input = tok.BgSubtle
+	baseTheme.Input = tok.BgInput
 	baseTheme.Primary = tok.Accent
 	baseTheme.PrimaryForeground = tok.TextOnAccent
 	baseTheme.Secondary = tok.BgSubtle
@@ -153,7 +252,7 @@ func buildDark() (ui.Theme, Tokens) {
 	baseTheme.Success = tok.Success
 	baseTheme.Warning = tok.Warning
 	baseTheme.Danger = tok.Danger
-	baseTheme.DangerForeground = tok.TextOnAccent
+	baseTheme.DangerForeground = gfx.RGB(255, 255, 255)
 	baseTheme.Info = tok.Info
 	baseTheme.Chart = [5]gfx.Color{
 		tok.ChartDownload,
@@ -164,51 +263,56 @@ func buildDark() (ui.Theme, Tokens) {
 	}
 	baseTheme.Metrics.RadiusControl = 8
 	baseTheme.Metrics.RadiusSurface = 12
-	baseTheme.TooltipDelay = 350 * time.Millisecond
+	baseTheme.TooltipDelay = 300 * time.Millisecond
 	return baseTheme, tok
 }
 
-func buildLight() (ui.Theme, Tokens) {
+func buildLight(preset AccentPreset) (ui.Theme, Tokens) {
 	tok := Tokens{
-		IsDark: false,
+		IsDark:   false,
+		AccentID: preset.ID,
 
-		BgCanvas:       gfx.RGB(246, 247, 250), // #F6F7FA cool alabaster
-		BgSidebar:      gfx.RGB(255, 255, 255), // #FFFFFF crisp white rail
-		BgTopBar:       gfx.RGB(255, 255, 255), // #FFFFFF top strip
-		BgStatusBar:    gfx.RGB(241, 243, 248), // #F1F3F8 bottom micro bar
-		BgCard:         gfx.RGB(255, 255, 255), // #FFFFFF elevated card
-		BgCardElevated: gfx.RGB(249, 250, 252), // #F9FAFC
-		BgSubtle:       gfx.RGB(241, 244, 249), // #F1F4F9 inset chip
-		BgHeroStart:    gfx.RGB(248, 250, 255), // subtle indigo wash
-		BgHeroActive:   gfx.RGB(236, 253, 245), // emerald-50
+		BgCanvas:       gfx.RGB(245, 247, 250), // #F5F7FA
+		BgTitlebar:     gfx.RGB(255, 255, 255),
+		BgSidebar:      gfx.RGB(255, 255, 255),
+		BgTopBar:       gfx.RGB(255, 255, 255),
+		BgStatusBar:    gfx.RGB(240, 243, 248),
+		BgCard:         gfx.RGB(255, 255, 255),
+		BgCardElevated: gfx.RGB(249, 250, 252),
+		BgSubtle:       gfx.RGB(241, 244, 249),
+		BgInput:        gfx.RGB(255, 255, 255),
+		BgHeroStart:    gfx.RGB(248, 250, 255),
+		BgHeroActive:   gfx.RGB(236, 253, 245),
 
-		Border:       gfx.RGB(226, 232, 240),   // #E2E8F0 slate-200
-		BorderSubtle: gfx.RGB(238, 242, 247),   // #EEF2F7
-		BorderStrong: gfx.RGB(203, 213, 225),   // #CBD5E1 slate-300
+		Border:       gfx.RGB(226, 232, 240),
+		BorderSubtle: gfx.RGB(238, 242, 247),
+		BorderStrong: gfx.RGB(203, 213, 225),
 
-		TextPrimary:   gfx.RGB(15, 23, 42),     // #0F172A slate-900
-		TextSecondary: gfx.RGB(71, 85, 105),    // #475569 slate-600
-		TextMuted:     gfx.RGB(148, 163, 184),  // #94A3B8 slate-400
+		TextPrimary:   gfx.RGB(15, 23, 42),
+		TextSecondary: gfx.RGB(71, 85, 105),
+		TextMuted:     gfx.RGB(148, 163, 184),
 		TextOnAccent:  gfx.RGB(255, 255, 255),
 
-		Accent:       gfx.RGB(79, 70, 229),     // #4F46E5 indigo-600
-		AccentSoft:   gfx.RGBA(79, 70, 229, 0.11),
-		AccentStrong: gfx.RGB(67, 56, 202),     // #4338CA indigo-700
-		Success:      gfx.RGB(5, 150, 105),     // #059669 emerald-600
+		Accent:       preset.LightColor,
+		AccentSoft:   preset.LightColor.WithAlpha(0.11),
+		AccentStrong: preset.LightColor,
+		Success:      gfx.RGB(5, 150, 105),
 		SuccessSoft:  gfx.RGBA(5, 150, 105, 0.12),
-		Warning:      gfx.RGB(217, 119, 6),     // #D97706 amber-600
+		Warning:      gfx.RGB(217, 119, 6),
 		WarningSoft:  gfx.RGBA(217, 119, 6, 0.12),
-		Danger:       gfx.RGB(225, 29, 72),     // #E11D48 rose-600
+		Danger:       gfx.RGB(225, 29, 72),
 		DangerSoft:   gfx.RGBA(225, 29, 72, 0.12),
-		Info:         gfx.RGB(2, 132, 199),     // #0284C7 sky-600
+		Info:         gfx.RGB(2, 132, 199),
 		InfoSoft:     gfx.RGBA(2, 132, 199, 0.12),
+		Violet:       gfx.RGB(124, 58, 237),
+		VioletSoft:   gfx.RGBA(124, 58, 237, 0.12),
 
-		ChartDownload: gfx.RGB(2, 132, 199),
-		ChartUpload:   gfx.RGB(79, 70, 229),
+		ChartDownload: preset.LightColor,
+		ChartUpload:   gfx.RGB(124, 58, 237),
 
 		Hover:   gfx.RGB(241, 245, 249),
 		Pressed: gfx.RGB(226, 232, 240),
-		Ring:    gfx.RGB(79, 70, 229),
+		Ring:    preset.LightColor,
 	}
 
 	baseTheme := ui.LightTheme()
@@ -223,7 +327,7 @@ func buildLight() (ui.Theme, Tokens) {
 	baseTheme.MutedForeground = tok.TextSecondary
 	baseTheme.Border = tok.Border
 	baseTheme.Hover = tok.Hover
-	baseTheme.Input = tok.BgCard
+	baseTheme.Input = tok.BgInput
 	baseTheme.Primary = tok.Accent
 	baseTheme.PrimaryForeground = tok.TextOnAccent
 	baseTheme.Secondary = tok.BgSubtle
@@ -234,7 +338,7 @@ func buildLight() (ui.Theme, Tokens) {
 	baseTheme.Success = tok.Success
 	baseTheme.Warning = tok.Warning
 	baseTheme.Danger = tok.Danger
-	baseTheme.DangerForeground = tok.TextOnAccent
+	baseTheme.DangerForeground = gfx.RGB(255, 255, 255)
 	baseTheme.Info = tok.Info
 	baseTheme.Chart = [5]gfx.Color{
 		tok.ChartDownload,
@@ -245,7 +349,7 @@ func buildLight() (ui.Theme, Tokens) {
 	}
 	baseTheme.Metrics.RadiusControl = 8
 	baseTheme.Metrics.RadiusSurface = 12
-	baseTheme.TooltipDelay = 350 * time.Millisecond
+	baseTheme.TooltipDelay = 300 * time.Millisecond
 	return baseTheme, tok
 }
 
@@ -255,7 +359,7 @@ func (t Tokens) ProtocolStyle(proto string) (fg, bg gfx.Color) {
 	case "vless":
 		return t.AccentStrong, t.AccentSoft
 	case "vmess":
-		return t.Info, t.InfoSoft
+		return t.Violet, t.VioletSoft
 	case "trojan":
 		return t.Danger, t.DangerSoft
 	case "ss":
@@ -267,19 +371,33 @@ func (t Tokens) ProtocolStyle(proto string) (fg, bg gfx.Color) {
 	}
 }
 
-// LatencyColor maps latency milliseconds to semantic status colors.
+// LatencyColor maps latency milliseconds to semantic Chinese status colors.
 func (t Tokens) LatencyColor(ms int) (label string, fg, bg gfx.Color) {
 	switch {
 	case ms < 0:
-		return "Untested", t.TextMuted, t.BgSubtle
+		return "未测速", t.TextMuted, t.BgSubtle
 	case ms == 0:
-		return "Timeout", t.Danger, t.DangerSoft
+		return "超时", t.Danger, t.DangerSoft
 	case ms < 120:
 		return fmt.Sprintf("%d ms", ms), t.Success, t.SuccessSoft
 	case ms < 260:
 		return fmt.Sprintf("%d ms", ms), t.Warning, t.WarningSoft
 	default:
 		return fmt.Sprintf("%d ms", ms), t.Danger, t.DangerSoft
+	}
+}
+
+// ActionStyle maps a routing action ("proxy"|"direct"|"block") to Chinese label and semantic colors.
+func (t Tokens) ActionStyle(action string) (label string, fg, bg gfx.Color) {
+	switch strings.ToLower(action) {
+	case "proxy":
+		return "代理", t.AccentStrong, t.AccentSoft
+	case "direct":
+		return "直连", t.Success, t.SuccessSoft
+	case "block":
+		return "拦截", t.Danger, t.DangerSoft
+	default:
+		return action, t.Violet, t.VioletSoft
 	}
 }
 

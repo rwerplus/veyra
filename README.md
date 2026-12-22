@@ -1,28 +1,27 @@
 # Veyra
 
-**Veyra** 是一款纯 Go、GPU 原生渲染、零 WebView/Electron 依赖的跨平台代理与网络管理工作台，基于 [Viva](https://github.com/vivaui/viva) 原生 GUI 框架与内嵌 [sing-box](https://github.com/SagerNet/sing-box) 核心构建。当前优先完整支持 **Windows**，同时在架构层统一兼容 **Windows / macOS / Linux** 三端。
+**Veyra** 是一款纯 Go、GPU 原生渲染、零 WebView / Electron 依赖的跨平台代理与网络管理桌面客户端，基于 [Viva](https://github.com/vivaui/viva) 原生 GUI 引擎与内嵌 [sing-box](https://github.com/SagerNet/sing-box) 核心构建。支持直接打包为无控制台黑框、自定义无边框标题栏的 **Windows 单文件 `.exe`** 桌面程序，并统一架构支持 **Windows / macOS / Linux** 三端。
 
 ---
 
 ## 核心特性
 
-- **单一多用途二进制（Multi-Call Single Binary）**
-  - `veyra`：启动 GPU 原生桌面端，自动拉起并连接隔离的 Core Daemon
-  - `veyra daemon`：独立运行后台代理内核与持久化服务
-  - `veyra ctl`：通过本地认证 IPC 控制节点启停、导入、状态查询与系统代理开关
-- **严格的 GUI / Core 进程隔离**
-  - UI 与内核零内存共享，通过本地安全通道通信：Windows 使用 **Named Pipe**（`\\.\pipe\veyra-daemon`），macOS / Linux 使用 **Unix Domain Socket**（`0600`），并强制 256-bit 随机 Bearer Token 鉴权。
+- **自定义无边框桌面窗口（Frameless Custom Titlebar）**
+  - 移除原生系统标题栏，采用 Viva `WindowCustomTitlebar` 自定义 38px 可拖拽顶栏与配套深/浅色最小化、最大化、关闭控件，全中文现代桌面交互。
+- **7 大完整功能模块（均已对接真实 Daemon IPC 与核心引擎）**
+  1. **节点列表**：顶部连接状态主卡 + 实时吞吐面积图、分组筛选、并发 TCP 握手测速、剪贴板/批量 URI 导入、表格/卡片视图切换、右侧滑出式节点编辑器与编译后 `sing-box JSON` 实时预览抽屉。
+  2. **订阅管理**：分组与远程订阅 CRUD、真实 HTTP(S) 订阅拉取与 `subscription-userinfo` 流量配额解析、一键更新全部订阅。
+  3. **路由规则**：内置 `绕过中国大陆 / 全局代理 / 直连模式` 预设方案、广告拦截开关、有序分流规则增删改启停、**实时规则测试器**、Parallel DNS 与代理链拓扑概览。
+  4. **连接监控**：4 项实时 KPI 卡片、1 秒采样实时吞吐趋势图、直接读取 `sing-box ConnectionTracker` 的活跃连接表与单条强制断开、底部实时日志流预览。
+  5. **运行日志**：5,000 行环形缓冲区日志查看器，支持级别筛选（`全部 / INFO / WARN / ERROR`）、关键字检索、暂停滚动与清空。
+  6. **实用工具**：并发 **Cloudflare WARP 端点优选**、真实 HTTPS **AI / 流媒体 / DNS 连通性检测**、DPI 抗封锁 TLS 分片预设与一键综合体检。
+  7. **系统设置**：6 款主题强调色（赛博青 / 翡翠绿 / 极光紫 / 琥珀橙 / 珊瑚红 / 深海蓝）+ 深色/浅色/跟随系统、本地混合端口、TUN 协议栈（Mixed / gVisor / System）、DNS 防泄漏、严格路由及关闭最小化到托盘。
+- **严格的 GUI / Core 进程隔离与 0% 闲置占用**
+  - 单一多用途二进制（`veyra` 桌面端 / `veyra daemon` 守护进程 / `veyra ctl` CLI 控制端）。
+  - Windows 使用 Named Pipe（`\\.\pipe\veyra-daemon`），macOS / Linux 使用 Unix Domain Socket（`0600`），强制 256-bit Bearer Token 鉴权。
+  - 最小化或隐藏至系统托盘后自动退订高频流量与日志流，保持后台接近 0% CPU 占用。
 - **零 CGO 纯 Go 持久化**
-  - 采用 `modernc.org/sqlite`（WAL 模式 + 外键约束），完整管理节点分组、配置节点、路由预设与规则、IP 列表与全局设置。
-- **全协议解析与编译**
-  - 支持 `VLESS`、`VMess`、`Shadowsocks`（SIP002 / Legacy）、`Trojan`、`Hysteria2`、`TUIC`、`SOCKS5`、`HTTP` 分享链接及 Base64 批量订阅导入，并编译为经 `sing-box` 校验的标准 JSON 配置。
-- **现代桌面工作台与 ~0% 空闲 CPU 占用**
-  - 三栏可折叠布局（Dark / Light / System 主题、Simple / Advanced 工作模式、卡片/表格双视图、右侧滑出式节点检查与 `sing-box JSON` 预览抽屉、`Ctrl+K` / `Cmd+K` 全局命令面板、原生系统托盘）。
-  - 最小化或隐藏至托盘时自动退订高频流量与日志流，保持后台空闲 CPU 接近 0%。
-- **跨平台系统代理管理**
-  - Windows：WinINET 注册表 + `InternetSetOptionW` 即时刷新，并支持退出时快照恢复原始系统代理；
-  - macOS：`networksetup`；
-  - Linux：`gsettings`（无桌面环境下优雅降级）。
+  - 基于 `modernc.org/sqlite`（WAL 模式 + 外键约束），本地持久化所有分组、节点、路由规则与偏好设置。
 
 ---
 
@@ -32,12 +31,15 @@
 veyra/
 ├── cmd/
 │   └── veyra/                  # 单一多用途二进制入口 (GUI / daemon / ctl)
+├── scripts/
+│   ├── build-windows.ps1       # Windows PowerShell 一键打包 .exe 脚本
+│   └── build-windows.sh        # Linux/macOS 交叉编译 Windows .exe 脚本
 ├── internal/
 │   ├── api/                    # IPC 协议定义、Bearer 鉴权、Named Pipe / UDS 传输与客户端
-│   ├── app/                    # Viva 桌面窗口生命周期、系统托盘与可见性钩子
+│   ├── app/                    # Viva 无边框窗口生命周期、自定义窗口控件与中文系统托盘
 │   ├── core/
 │   │   ├── builder/            # 多协议 + 路由规则到 sing-box JSON 编译器与校验器
-│   │   └── singbox/            # 内嵌 sing-box 引擎封装与无锁流量/连接统计
+│   │   └── singbox/            # 内嵌 sing-box 引擎、活跃连接追踪与流量统计
 │   ├── ctl/                    # CLI 控制子命令实现
 │   ├── daemon/                 # 隔离 Core Daemon（HTTP-over-IPC + NDJSON 事件流）
 │   ├── parser/                 # 8 种代理协议 URI 与 Base64 订阅批量解析器
@@ -46,67 +48,68 @@ veyra/
 │   ├── storage/                # 纯 Go SQLite Schema、迁移、WAL 与 Repository CRUD
 │   ├── store/                  # GUI 响应式状态容器与可见性感知事件订阅
 │   └── ui/
-│       ├── components/         # 复用 UI 组件（卡片、状态胶囊、协议/延迟标签、导航项）
-│       ├── layout/             # 三栏桌面工作台、状态栏与 Ctrl+K 命令面板
-│       ├── pages/              # Dashboard / Profiles / Routing / Logs / Settings 页面
-│       └── theme/              # Dark / Light / System 设计令牌与矢量图标
+│       ├── components/         # 复用 UI 组件（顶栏开关胶囊、徽章、卡片、导航项）
+│       ├── layout/             # 自定义无边框标题栏、侧栏工作台与 Ctrl+K 快捷指令面板
+│       ├── pages/              # 节点列表 / 订阅管理 / 路由规则 / 连接监控 / 运行日志 / 实用工具 / 系统设置
+│       └── theme/              # 6 款主题强调色、深/浅色设计令牌与矢量图标
 ├── tests/
 │   └── headless_ui/            # 基于 Viva app.NewDriver 的无头端到端 UI 测试
-├── src/                        # 配套 Web 预览界面（Vite + React + Tailwind）
+├── src/                        # 配套中文 Web 交互预览界面（Vite + React + Tailwind）
 ├── go.mod
 └── README.md
 ```
 
 ---
 
-## 快速开始
+## 快速开始与打包 `.exe`
 
 ### 环境要求
 
 - **Go 1.26.0+**（Viva v0.7.1 要求 Go 1.26+）
 
-### 运行测试（含竞态检测）
+### 运行全量测试（含竞态检测与无头 UI 测试）
 
 ```bash
 go test -race -p 1 ./...
 ```
 
-### 构建本地二进制
+### 一键打包 Windows 桌面程序 (`dist/veyra.exe`)
+
+- **Windows PowerShell**：
+  ```powershell
+  .\scripts\build-windows.ps1
+  # 或启用 QUIC / Hysteria2 / TUIC / WireGuard / gVisor 完整协议栈：
+  .\scripts\build-windows.ps1 -FullTags
+  ```
+- **Linux / macOS 交叉编译**：
+  ```bash
+  bash scripts/build-windows.sh
+  # 或完整协议栈：
+  bash scripts/build-windows.sh --full
+  ```
+- 构建完成后直接双击 `dist/veyra.exe` 即可运行（无命令行黑框，内置自定义无边框标题栏与系统托盘）。
+
+### 构建 Linux / macOS 本地可执行文件
 
 ```bash
 mkdir -p dist
 go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 ```
 
-### Windows 原生构建（推荐）
-
-```bash
-# 标准纯 Go 构建（无黑框 GUI 程序）
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-  -trimpath -ldflags "-s -w -H=windowsgui" \
-  -o dist/veyra.exe ./cmd/veyra
-
-# 如需在运行时启用 QUIC / Hysteria2 / TUIC / WireGuard / gVisor 协议栈：
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-  -tags "with_quic,with_utls,with_wireguard,with_gvisor" \
-  -trimpath -ldflags "-s -w -H=windowsgui" \
-  -o dist/veyra.exe ./cmd/veyra
-```
-
 ---
 
-## 使用方式
+## 命令行用法
 
 ```bash
-# 启动桌面 GUI（自动拉起隔离的 Core Daemon）
+# 启动无边框桌面端（自动拉起隔离的 Core Daemon）
 ./dist/veyra
 
-# 独立启动后台 Core Daemon
+# 独立启动后台核心守护进程
 ./dist/veyra daemon
 
-# CLI 控制命令
+# CLI 快捷控制
 ./dist/veyra ctl status
-./dist/veyra ctl import "vless://uuid@example.com:443?security=tls#MyNode"
+./dist/veyra ctl import "vless://uuid@example.com:443?security=tls#HK-01"
 ./dist/veyra ctl list
 ./dist/veyra ctl start 1
 ./dist/veyra ctl proxy on
@@ -114,14 +117,3 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
 ```
 
 可通过环境变量 `VEYRA_DATA_DIR` 指定自定义数据目录（默认使用系统用户配置目录下的 `veyra/`）。
-
----
-
-## Roadmap（Milestone 2）
-
-- 订阅链接自动拉取、定时更新与 `subscription-userinfo` 流量配额展示
-- 并发节点延迟测试（URLTest）与吞吐测速
-- 实时连接明细表与单连接关闭
-- TUN 虚拟网卡模式与 Kill Switch
-- 可视化路由规则 / IPList 编辑器
-- macOS / Linux 原生系统代理实机适配与打包发布流程

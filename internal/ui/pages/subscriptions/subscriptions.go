@@ -1,0 +1,220 @@
+package subscriptions
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/vivaui/viva/gfx"
+	"github.com/vivaui/viva/ui"
+
+	"veyra/internal/storage"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
+)
+
+// Actions defines callbacks for the 订阅管理 page.
+type Actions struct {
+	OnSaveGroup   func(g storage.Group)
+	OnDeleteGroup func(id int64)
+	OnUpdateSub   func(groupID int64)
+	OnUpdateAll   func()
+}
+
+// State holds persistent modal & form state for 订阅管理.
+type State struct {
+	AddModalOpen bool
+	NewName      string
+	NewURL       string
+	NewInterval  string
+}
+
+// View renders the Chinese 订阅管理 page with subscription cards, traffic quota bars,
+// auto-update toggles, and remote subscription sync.
+func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
+	// Top Action Bar
+	vcomp.SectionCard(
+		"订阅与节点分组",
+		fmt.Sprintf("共 %d 个分组，管理远程订阅链接、流量配额与定时拉取策略。", len(snap.Groups)),
+		t,
+		func() {
+			ui.Row().Gap(8).Items(ui.Center).Children(func() {
+				if ui.Button("全部更新订阅").Secondary().Clicked() && act.OnUpdateAll != nil {
+					act.OnUpdateAll()
+				}
+				if ui.Button("添加订阅 / 分组").Clicked() {
+					state.NewName = ""
+					state.NewURL = ""
+					state.NewInterval = "360"
+					state.AddModalOpen = true
+				}
+			})
+		},
+		func() {
+			ui.Column().FillWidth().Gap(12).Children(func() {
+				for _, g := range snap.Groups {
+					renderGroupCard(g, snap, t, act)
+				}
+			})
+		},
+	)
+
+	// Add Subscription Modal
+	open := state.AddModalOpen
+	ui.Modal(
+		&open,
+		"添加订阅或节点分组",
+		ui.ModalSpec{
+			Description: "填写远程订阅地址（支持 Base64 / Clash / 通用 URI 列表）；留空 URL 将创建本地普通分组。",
+			Width:       520,
+		},
+		func() {
+			ui.Column().FillWidth().Gap(12).Children(func() {
+				ui.Column().FillWidth().Gap(5).Children(func() {
+					ui.Text("分组名称").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.TextField(&state.NewName, "分组名称", "例如：主力专线 / 自建节点").FillWidth()
+				})
+				ui.Column().FillWidth().Gap(5).Children(func() {
+					ui.Text("订阅链接 (可选)").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.TextField(&state.NewURL, "订阅链接", "https://example.com/api/v1/client/subscribe?token=...").FillWidth()
+				})
+				ui.Column().FillWidth().Gap(5).Children(func() {
+					ui.Text("自动更新间隔（分钟，0 为手动）").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+					ui.TextField(&state.NewInterval, "自动更新间隔", "360").Width(160)
+				})
+			})
+		},
+		func() {
+			if ui.Button("取消").Ghost().Clicked() {
+				open = false
+			}
+			if ui.Button("保存并创建").Clicked() {
+				name := strings.TrimSpace(state.NewName)
+				if name != "" && act.OnSaveGroup != nil {
+					interval, _ := strconv.Atoi(strings.TrimSpace(state.NewInterval))
+					if interval < 0 {
+						interval = 0
+					}
+					gType := "normal"
+					subURL := strings.TrimSpace(state.NewURL)
+					if subURL != "" {
+						gType = "subscription"
+					}
+					act.OnSaveGroup(storage.Group{
+						Name:             name,
+						Type:             gType,
+						SubURL:           subURL,
+						SubAutoUpdateMin: interval,
+					})
+					open = false
+				}
+			}
+		},
+	)
+	state.AddModalOpen = open
+}
+
+func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act Actions) {
+	nodeCount := 0
+	for _, p := range snap.Profiles {
+		if p.GroupID == g.ID {
+			nodeCount++
+		}
+	}
+	isSub := g.Type == "subscription" || strings.TrimSpace(g.SubURL) != ""
+	used, total, expire := parseSubUserinfo(g.SubUserinfoRaw)
+
+	ui.Column().FillWidth().Gap(10).PadY(14).PadX(16).Radius(10).
+		Background(t.BgCardElevated).Border(1, t.Border).Children(func() {
+		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
+			ui.Column().Gap(4).Grow(1).Children(func() {
+				ui.Row().Gap(8).Items(ui.Center).Children(func() {
+					ui.Text(g.Name).FontSize(14).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+					if isSub {
+						vcomp.StatusPill("远程订阅", t.AccentStrong, t.AccentSoft, false)
+					} else {
+						vcomp.StatusPill("本地分组", t.TextSecondary, t.BgSubtle, false)
+					}
+					vcomp.StatusPill(fmt.Sprintf("%d 个节点", nodeCount), t.Success, t.SuccessSoft, false)
+				})
+				if g.SubURL != "" {
+					ui.Text(g.SubURL).FontSize(11).Mono().Color(t.TextMuted)
+				} else {
+					ui.Text("手动导入或自定义创建的本地节点分组").FontSize(11).Color(t.TextMuted)
+				}
+			})
+
+			ui.Row().Gap(8).Items(ui.Center).Children(func() {
+				ui.Key(fmt.Sprintf("sub-act-%d", g.ID))
+				if isSub {
+					if ui.Button("立即更新").Secondary().Small().Clicked() && act.OnUpdateSub != nil {
+						act.OnUpdateSub(g.ID)
+					}
+				}
+				if len(snap.Groups) > 1 {
+					if ui.Button("删除").Danger().Small().Clicked() && act.OnDeleteGroup != nil {
+						act.OnDeleteGroup(g.ID)
+					}
+				}
+			})
+		})
+
+		// Traffic Progress Bar if subscription-userinfo is present
+		if total > 0 {
+			ratio := float32(used) / float32(total)
+			if ratio > 1 {
+				ratio = 1
+			}
+			ui.Column().FillWidth().Gap(6).Children(func() {
+				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
+					ui.Text(fmt.Sprintf("已用流量 %s / %s", theme.FormatBytes(used), theme.FormatBytes(total))).FontSize(11).Mono().Color(t.TextSecondary)
+					if expire > 0 {
+						ui.Text("到期: "+time.Unix(expire, 0).Format("2006-01-02")).FontSize(11).Color(t.TextMuted)
+					}
+				})
+				ui.Progress(ratio).FillWidth()
+			})
+		}
+
+		// Footer Metadata
+		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
+			lastSync := "尚未同步"
+			if g.SubLastUpdatedAt > 0 {
+				lastSync = "上次更新: " + time.Unix(g.SubLastUpdatedAt, 0).Format("2006-01-02 15:04")
+			}
+			ui.Text(lastSync).FontSize(11).Color(t.TextMuted)
+			autoTxt := "手动更新"
+			if g.SubAutoUpdateMin > 0 {
+				autoTxt = fmt.Sprintf("每 %d 分钟自动更新", g.SubAutoUpdateMin)
+			}
+			ui.Text(autoTxt).FontSize(11).Color(t.TextMuted)
+		})
+	})
+}
+
+func parseSubUserinfo(raw string) (used int64, total int64, expire int64) {
+	if strings.TrimSpace(raw) == "" {
+		return 0, 0, 0
+	}
+	var up, down int64
+	for _, part := range strings.Split(raw, ";") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		v, _ := strconv.ParseInt(strings.TrimSpace(kv[1]), 10, 64)
+		switch strings.ToLower(strings.TrimSpace(kv[0])) {
+		case "upload":
+			up = v
+		case "download":
+			down = v
+		case "total":
+			total = v
+		case "expire":
+			expire = v
+		}
+	}
+	return up + down, total, expire
+}

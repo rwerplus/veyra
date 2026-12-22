@@ -15,200 +15,249 @@ import (
 	"veyra/internal/ui/theme"
 )
 
-// Actions defines callbacks invoked when user preferences change.
+// Actions defines callbacks for the 系统设置 page.
 type Actions struct {
-	OnSaveSettings func(storage.GlobalSettings)
-	OnSetTheme     func(string)
-	OnToggleExpert func(bool)
+	OnSaveSettings func(next storage.GlobalSettings)
+	OnSetTheme     func(mode string)
+	OnSetAccent    func(accentID string)
 }
 
-// State tracks editable text inputs and bound switch fields for Settings.
+// State holds persistent form & switch bindings for 系统设置.
 type State struct {
 	MixedPortText string
-	SyncedPort    int
-	ExpertVal     bool
-	AllowLANVal   bool
-	AutoProxyVal  bool
-	MinToTrayVal  bool
+	Loaded        bool
+
+	AutoSysProxySwitch bool
+	AllowLANSwitch     bool
+	MinToTraySwitch    bool
+	DNSLeakSwitch      bool
+	StrictRouteSwitch  bool
 }
 
-// View renders the Settings page (Appearance, Inbound & System Proxy, Cross-Platform Architecture).
+// View renders the Chinese 系统设置 page with 6 theme accents, appearance mode,
+// core engine details, local mixed port, TUN stack, and system tray behavior.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
-	cfg := snap.Settings
-	if state.SyncedPort != cfg.MixedPort || state.MixedPortText == "" {
-		state.MixedPortText = strconv.Itoa(cfg.MixedPort)
-		state.SyncedPort = cfg.MixedPort
+	s := snap.Settings
+	if !state.Loaded {
+		state.MixedPortText = strconv.Itoa(s.MixedPort)
+		state.Loaded = true
 	}
 
-	ui.Column().FillWidth().Gap(16).Children(func() {
-		// 1. Appearance & Workspace
-		vcomp.SectionCard(
-			"Appearance & Workspace",
-			"Switch between Dark, Light, or System theme and choose Simple or Advanced mode",
-			t,
-			nil,
-			func() {
+	// 1. Theme Mode & 6 Accent Swatches
+	vcomp.SectionCard(
+		"外观与主题强调色",
+		"支持 6 款精选主题色与深色/浅色模式切换，设置将实时生效并持久化保存。",
+		t,
+		nil,
+		func() {
+			ui.Column().FillWidth().Gap(14).Children(func() {
 				vcomp.SettingsRow(
-					"Color Theme",
-					"High-contrast Linear/Raycast inspired surfaces across Windows, macOS, and Linux",
+					"界面色彩模式",
+					"自由切换暗夜深色、明亮浅色或自动跟随操作系统外观",
 					t,
 					func() {
-						ui.Row().Gap(6).Children(func() {
-							for _, opt := range []struct {
-								id, label string
-							}{
-								{"dark", "Dark"},
-								{"light", "Light"},
-								{"system", "System"},
-							} {
-								optCopy := opt
-								ui.Key("theme-" + optCopy.id)
-								btn := ui.Button(optCopy.label).Small()
-								if strings.EqualFold(cfg.ThemeMode, optCopy.id) {
-									btn = btn.Primary()
-								} else {
-									btn = btn.Outline()
-								}
-								if btn.Clicked() && act.OnSetTheme != nil {
-									act.OnSetTheme(optCopy.id)
-								}
-							}
+						ui.Row().Gap(8).Children(func() {
+							renderModeButton("深色模式", "dark", s.ThemeMode, act.OnSetTheme)
+							renderModeButton("浅色模式", "light", s.ThemeMode, act.OnSetTheme)
+							renderModeButton("跟随系统", "system", s.ThemeMode, act.OnSetTheme)
 						})
 					},
 				)
 
 				vcomp.HairlineH(t)
 
-				vcomp.SettingsRow(
-					"Advanced Workspace Mode",
-					"Unlock Routing & DNS rules, Live Logs console, and sing-box JSON inspector",
-					t,
-					func() {
-						state.ExpertVal = cfg.ExpertMode
-						ui.Switch(&state.ExpertVal, "Advanced Mode")
-						if state.ExpertVal != cfg.ExpertMode && act.OnToggleExpert != nil {
-							act.OnToggleExpert(state.ExpertVal)
+				ui.Column().FillWidth().Gap(8).Children(func() {
+					ui.Text("主题强调色（6 款预设）").FontSize(13).Weight(gfx.WeightMedium).Color(t.TextPrimary)
+					ui.Row().FillWidth().Gap(10).Children(func() {
+						for _, preset := range theme.AccentPresets {
+							pCopy := preset
+							selected := strings.EqualFold(s.AccentColor, pCopy.ID)
+							border := t.Border
+							bg := t.BgCardElevated
+							if selected {
+								border = pCopy.Color
+								bg = pCopy.Color.WithAlpha(0.14)
+							}
+							btn := ui.Row().Grow(1).Items(ui.Center).Justify(ui.Center).Gap(7).PadY(9).PadX(10).Radius(9).
+								Background(bg).Border(1, border)
+							vcomp.Interactive(btn, "accent-"+pCopy.ID, t, func() {
+								if act.OnSetAccent != nil {
+									act.OnSetAccent(pCopy.ID)
+								}
+							}).Children(func() {
+								ui.Row().Size(12, 12).Radius(999).Background(pCopy.Color).Shrink(0)
+								ui.Text(pCopy.Name).FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+							})
 						}
-					},
-				)
-			},
-		)
+					})
+				})
+			})
+		},
+	)
 
-		// 2. Inbound, System Proxy & Tray
-		vcomp.SectionCard(
-			"Proxy & Tray Behavior",
-			"Configure local HTTP/SOCKS5 mixed inbound and OS proxy automation",
-			t,
-			nil,
-			func() {
+	// 2. Inbound & Network Preferences
+	vcomp.SectionCard(
+		"入站端口与系统代理",
+		"配置本地 HTTP/SOCKS5 混合监听端口、局域网共享及启动时自动配置系统代理。",
+		t,
+		nil,
+		func() {
+			ui.Column().FillWidth().Gap(6).Children(func() {
 				vcomp.SettingsRow(
-					"Mixed Inbound Port",
-					"Single local port serving both HTTP and SOCKS5 clients (default 2080)",
+					"本地混合代理端口 (Mixed Port)",
+					"同时承载 HTTP 与 SOCKS5 入站流量，修改后点击保存立即应用",
 					t,
 					func() {
 						ui.Row().Gap(8).Items(ui.Center).Children(func() {
-							ui.TextField(&state.MixedPortText, "Mixed Port", "2080").Width(100)
-							if ui.Button("Apply Port").Outline().Small().Clicked() {
-								if port, err := strconv.Atoi(strings.TrimSpace(state.MixedPortText)); err == nil && port >= 1024 && port <= 65535 {
-									next := cfg
-									next.MixedPort = port
-									state.SyncedPort = port
-									if act.OnSaveSettings != nil {
-										act.OnSaveSettings(next)
-									}
+							ui.TextField(&state.MixedPortText, "混合端口", "2080").Width(110)
+							if ui.Button("保存端口").Secondary().Small().Clicked() && act.OnSaveSettings != nil {
+								p, err := strconv.Atoi(strings.TrimSpace(state.MixedPortText))
+								if err == nil && p > 0 && p <= 65535 {
+									next := s
+									next.MixedPort = p
+									act.OnSaveSettings(next)
 								}
 							}
 						})
 					},
 				)
-
 				vcomp.HairlineH(t)
-
 				vcomp.SettingsRow(
-					"Allow LAN Connections",
-					"Bind mixed inbound to 0.0.0.0 so devices on your local network can share this proxy",
+					"连接节点时自动开启系统代理",
+					"启动代理核心后自动写入系统代理设置，断开或退出时自动还原",
 					t,
 					func() {
-						state.AllowLANVal = cfg.AllowLAN
-						ui.Switch(&state.AllowLANVal, "Allow LAN")
-						if state.AllowLANVal != cfg.AllowLAN && act.OnSaveSettings != nil {
-							next := cfg
-							next.AllowLAN = state.AllowLANVal
+						state.AutoSysProxySwitch = s.AutoSetSystemProxy
+						ui.Switch(&state.AutoSysProxySwitch, "自动设置系统代理")
+						if state.AutoSysProxySwitch != s.AutoSetSystemProxy && act.OnSaveSettings != nil {
+							next := s
+							next.AutoSetSystemProxy = state.AutoSysProxySwitch
 							act.OnSaveSettings(next)
 						}
 					},
 				)
-
 				vcomp.HairlineH(t)
-
 				vcomp.SettingsRow(
-					"Auto-Configure System Proxy",
-					"Automatically apply OS system proxy on Connect and restore original proxy on Disconnect",
+					"允许局域网设备连接 (Allow LAN)",
+					"开启后监听 0.0.0.0，允许同一局域网下的手机或主机共享代理",
 					t,
 					func() {
-						state.AutoProxyVal = cfg.AutoSetSystemProxy
-						ui.Switch(&state.AutoProxyVal, "Auto Proxy")
-						if state.AutoProxyVal != cfg.AutoSetSystemProxy && act.OnSaveSettings != nil {
-							next := cfg
-							next.AutoSetSystemProxy = state.AutoProxyVal
+						state.AllowLANSwitch = s.AllowLAN
+						ui.Switch(&state.AllowLANSwitch, "允许局域网共享")
+						if state.AllowLANSwitch != s.AllowLAN && act.OnSaveSettings != nil {
+							next := s
+							next.AllowLAN = state.AllowLANSwitch
 							act.OnSaveSettings(next)
 						}
 					},
 				)
+			})
+		},
+	)
 
-				vcomp.HairlineH(t)
-
+	// 3. TUN Stack & DNS Leak Protection
+	vcomp.SectionCard(
+		"TUN 虚拟网卡与安全防护",
+		"为不支持系统代理的终端、游戏及原生应用提供三层透明接管能力。",
+		t,
+		nil,
+		func() {
+			ui.Column().FillWidth().Gap(6).Children(func() {
 				vcomp.SettingsRow(
-					"Minimize to Tray on Close",
-					"Keep isolated Core Daemon active in background with 0% idle GUI CPU when window closes",
+					"TUN 协议栈实现",
+					"Mixed 模式兼顾低内存占用与高吞吐稳定性（推荐）",
 					t,
 					func() {
-						state.MinToTrayVal = cfg.MinimizeToTrayOnClose
-						ui.Switch(&state.MinToTrayVal, "Minimize to Tray")
-						if state.MinToTrayVal != cfg.MinimizeToTrayOnClose && act.OnSaveSettings != nil {
-							next := cfg
-							next.MinimizeToTrayOnClose = state.MinToTrayVal
+						ui.Row().Gap(8).Children(func() {
+							renderStackButton("Mixed (推荐)", "mixed", s, act.OnSaveSettings)
+							renderStackButton("gVisor", "gvisor", s, act.OnSaveSettings)
+							renderStackButton("System", "system", s, act.OnSaveSettings)
+						})
+					},
+				)
+				vcomp.HairlineH(t)
+				vcomp.SettingsRow(
+					"DNS 防泄漏保护",
+					"强制远程域名经由加密 DoH 隧道解析，避免本地运营商污染",
+					t,
+					func() {
+						state.DNSLeakSwitch = s.DNSLeakProtect
+						ui.Switch(&state.DNSLeakSwitch, "开启 DNS 防泄漏")
+						if state.DNSLeakSwitch != s.DNSLeakProtect && act.OnSaveSettings != nil {
+							next := s
+							next.DNSLeakProtect = state.DNSLeakSwitch
 							act.OnSaveSettings(next)
 						}
 					},
 				)
-			},
-		)
+				vcomp.HairlineH(t)
+				vcomp.SettingsRow(
+					"严格路由接管 (Strict Route)",
+					"防止部分应用绕过 TUN 网卡直连外网",
+					t,
+					func() {
+						state.StrictRouteSwitch = s.StrictRoute
+						ui.Switch(&state.StrictRouteSwitch, "严格路由")
+						if state.StrictRouteSwitch != s.StrictRoute && act.OnSaveSettings != nil {
+							next := s
+							next.StrictRoute = state.StrictRouteSwitch
+							act.OnSaveSettings(next)
+						}
+					},
+				)
+				vcomp.HairlineH(t)
+				vcomp.SettingsRow(
+					"关闭窗口时最小化至系统托盘",
+					"隐藏主窗口后自动暂停高频遥测流，保持 0% 闲置占用",
+					t,
+					func() {
+						state.MinToTraySwitch = s.MinimizeToTrayOnClose
+						ui.Switch(&state.MinToTraySwitch, "最小化到托盘")
+						if state.MinToTraySwitch != s.MinimizeToTrayOnClose && act.OnSaveSettings != nil {
+							next := s
+							next.MinimizeToTrayOnClose = state.MinToTraySwitch
+							act.OnSaveSettings(next)
+						}
+					},
+				)
+			})
+		},
+	)
 
-		// 3. Cross-Platform Unified Architecture Diagnostics
-		vcomp.SectionCard(
-			"Unified Cross-Platform Architecture",
-			"Single Go codebase targeting Windows (primary), macOS, and Linux with strict GUI/Core isolation",
-			t,
-			func() {
-				vcomp.StatusPill(fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), t.Info, t.InfoSoft, true)
-			},
-			func() {
-				ipcDesc := "Unix Domain Socket (0600) + 256-bit Bearer Token"
-				proxyDriver := "gsettings (GNOME / Linux)"
-				switch runtime.GOOS {
-				case "windows":
-					ipcDesc = `Windows Named Pipe (\\.\pipe\veyra-daemon) + 256-bit Bearer Token`
-					proxyDriver = "WinINET Registry + InternetSetOptionW Live Refresh"
-				case "darwin":
-					ipcDesc = "Unix Domain Socket (0600) + 256-bit Bearer Token"
-					proxyDriver = "macOS networksetup"
-				}
-
-				ui.Column().FillWidth().Gap(8).Children(func() {
-					infoLine("IPC Transport", ipcDesc, t)
-					infoLine("System Proxy Driver", proxyDriver, t)
-					infoLine("Embedded Core", "sing-box (isolated `veyra daemon` process)", t)
-					infoLine("Storage Engine", "Pure-Go SQLite (modernc.org/sqlite, WAL mode, zero CGO)", t)
-				})
-			},
-		)
-	})
+	// 4. Core Engine & Runtime Metadata
+	vcomp.SectionCard(
+		"核心引擎与跨平台架构信息",
+		"Veyra 采用纯 Go 静态单二进制架构：无 Electron/WebView，原生 GPU 渲染 + 独立隔离 sing-box 守护进程。",
+		t,
+		nil,
+		func() {
+			ui.Row().FillWidth().Gap(12).Children(func() {
+				vcomp.StatCard("内嵌代理核心", "sing-box 1.12", "纯 Go 静态链接 · 零外部依赖", t.Accent, t)
+				vcomp.StatCard("图形界面引擎", "Viva 0.7 GPU", "无 WebView · 自定义无边框标题栏", t.Success, t)
+				vcomp.StatCard("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), "支持 Windows / macOS / Linux 三端统一", t.Violet, t)
+			})
+		},
+	)
 }
 
-func infoLine(label, value string, t theme.Tokens) {
-	ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(8).PadX(12).Radius(8).Background(t.BgSubtle).Children(func() {
-		ui.Text(label).FontSize(12).Weight(gfx.WeightMedium).Color(t.TextSecondary)
-		ui.Text(value).FontSize(12).Color(t.TextPrimary)
-	})
+func renderModeButton(label, mode, active string, onSet func(string)) {
+	if strings.EqualFold(active, mode) {
+		ui.Button(label).Small()
+	} else if ui.Button(label).Secondary().Small().Clicked() && onSet != nil {
+		onSet(mode)
+	}
+}
+
+func renderStackButton(label, stack string, s storage.GlobalSettings, onSave func(storage.GlobalSettings)) {
+	cur := s.TUNStack
+	if cur == "" {
+		cur = "mixed"
+	}
+	if strings.EqualFold(cur, stack) {
+		ui.Button(label).Small()
+	} else if ui.Button(label).Secondary().Small().Clicked() && onSave != nil {
+		next := s
+		next.TUNStack = stack
+		onSave(next)
+	}
 }

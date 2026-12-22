@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,7 +104,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.engine = singbox.NewEngine(func(level, msg string) {
 		d.appendLog(level, "sing-box", msg)
 	})
-	d.appendLog("info", "daemon", "Veyra Core Daemon initialized")
+	d.appendLog("info", "daemon", "Veyra 核心守护进程已初始化")
 	return d, nil
 }
 
@@ -123,11 +127,18 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/core/stop", d.handleStopCore)
 	mux.HandleFunc("/v1/proxy/mode", d.handleProxyMode)
 	mux.HandleFunc("/v1/groups", d.handleGroups)
+	mux.HandleFunc("/v1/groups/update", d.handleUpdateSubscription)
 	mux.HandleFunc("/v1/profiles", d.handleProfiles)
 	mux.HandleFunc("/v1/profiles/save", d.handleSaveProfile)
 	mux.HandleFunc("/v1/profiles/import", d.handleImport)
+	mux.HandleFunc("/v1/profiles/ping", d.handlePingProfiles)
 	mux.HandleFunc("/v1/routing", d.handleRouting)
+	mux.HandleFunc("/v1/routing/rules", d.handleRoutingRules)
+	mux.HandleFunc("/v1/routing/test", d.handleTestRule)
 	mux.HandleFunc("/v1/routing/preview", d.handlePreviewRouting)
+	mux.HandleFunc("/v1/connections", d.handleConnections)
+	mux.HandleFunc("/v1/tools/warp", d.handleScanWARP)
+	mux.HandleFunc("/v1/tools/check", d.handleCheckServices)
 	mux.HandleFunc("/v1/settings", d.handleSettings)
 	mux.HandleFunc("/v1/logs", d.handleLogs)
 	mux.HandleFunc("/v1/events", d.handleEvents)
@@ -377,7 +388,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := d.engine.Start(context.Background(), rawJSON); err != nil {
-		d.appendLog("error", "core", fmt.Sprintf("failed to start %s: %v", profile.Name, err))
+		d.appendLog("error", "core", fmt.Sprintf("启动节点 %s 失败: %v", profile.Name, err))
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -402,7 +413,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	d.appendLog("info", "daemon", fmt.Sprintf("connected profile %q (%s %s:%d) on mixed port %d", profile.Name, profile.Protocol, profile.Address, profile.Port, settings.MixedPort))
+	d.appendLog("info", "daemon", fmt.Sprintf("已连接节点 %q (%s %s:%d)，本地混合端口 %d", profile.Name, profile.Protocol, profile.Address, profile.Port, settings.MixedPort))
 	d.emitStatus(ctx)
 	writeJSON(w, http.StatusOK, d.currentStatus(ctx))
 }
@@ -417,7 +428,7 @@ func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	d.appendLog("info", "daemon", "disconnected core and restored system proxy")
+	d.appendLog("info", "daemon", "已断开核心连接并恢复系统代理")
 	d.emitStatus(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -449,21 +460,24 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		d.appendLog("info", "sysproxy", fmt.Sprintf("system proxy set to %v (127.0.0.1:%d)", *req.SystemProxy, settings.MixedPort))
+		d.appendLog("info", "sysproxy", fmt.Sprintf("系统代理已切换为 %v (%s:%d)", *req.SystemProxy, settings.MixedListenAddr, settings.MixedPort))
 	}
 
 	d.mu.Lock()
 	if req.TUNEnabled != nil {
 		d.tunEnabled = *req.TUNEnabled
+		d.appendLog("info", "tun", fmt.Sprintf("TUN 模式状态变更为 %v (协议栈 %s)", *req.TUNEnabled, settings.TUNStack))
 	}
 	if req.KillSwitch != nil {
 		d.killSwitch = *req.KillSwitch
+		d.appendLog("info", "guard", fmt.Sprintf("断网保护状态变更为 %v", *req.KillSwitch))
 	}
 	d.mu.Unlock()
 
 	if req.AllowLAN != nil {
 		settings.AllowLAN = *req.AllowLAN
 		_ = d.repo.SaveSettings(ctx, settings)
+		d.appendLog("info", "inbound", fmt.Sprintf("局域网共享已切换为 %v", *req.AllowLAN))
 	}
 
 	d.emitStatus(ctx)
@@ -471,12 +485,162 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
-	groups, err := d.repo.ListGroups(r.Context())
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		groups, err := d.repo.ListGroups(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, groups)
+	case http.MethodPost:
+		var g storage.Group
+		if err := json.NewDecoder(r.Body).Decode(&g); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid group payload")
+			return
+		}
+		g.Name = strings.TrimSpace(g.Name)
+		if g.Name == "" {
+			writeError(w, http.StatusBadRequest, "分组名称不能为空")
+			return
+		}
+		if g.SubURL != "" && g.Type == "" {
+			g.Type = "subscription"
+		}
+		if g.ID > 0 {
+			if err := d.repo.UpdateGroup(ctx, &g); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			d.appendLog("info", "groups", fmt.Sprintf("已更新分组 %q", g.Name))
+			writeJSON(w, http.StatusOK, g)
+			return
+		}
+		created, err := d.repo.CreateGroup(ctx, &g)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		d.appendLog("info", "groups", fmt.Sprintf("已创建分组 %q", created.Name))
+		writeJSON(w, http.StatusOK, created)
+	case http.MethodDelete:
+		id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if id <= 0 {
+			writeError(w, http.StatusBadRequest, "missing group id")
+			return
+		}
+		groups, _ := d.repo.ListGroups(ctx)
+		if len(groups) <= 1 {
+			writeError(w, http.StatusBadRequest, "至少保留一个节点分组")
+			return
+		}
+		if err := d.repo.DeleteGroup(ctx, id); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "group not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		d.appendLog("info", "groups", fmt.Sprintf("已删除分组 #%d", id))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (d *Daemon) handleUpdateSubscription(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+	if id <= 0 {
+		writeError(w, http.StatusBadRequest, "missing group id")
+		return
+	}
+	ctx := r.Context()
+	g, err := d.repo.GetGroup(ctx, id)
 	if err != nil {
+		writeError(w, http.StatusNotFound, "分组不存在")
+		return
+	}
+	subURL := strings.TrimSpace(g.SubURL)
+	if subURL == "" {
+		writeError(w, http.StatusBadRequest, "该分组未配置订阅链接")
+		return
+	}
+	u, err := url.Parse(subURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		writeError(w, http.StatusBadRequest, "无效的订阅 URL（仅支持 http/https）")
+		return
+	}
+
+	httpClient := &http.Client{Timeout: 12 * time.Second}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	req.Header.Set("User-Agent", "Veyra/1.0 sing-box")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		d.appendLog("warn", "sub", fmt.Sprintf("拉取订阅 %q 失败: %v", g.Name, err))
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("拉取订阅失败: %v", err))
+		return
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("订阅服务器返回 HTTP %d", resp.StatusCode))
+		return
+	}
+
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, fmt.Sprintf("读取订阅内容失败: %v", err))
+		return
+	}
+
+	parsed, parseErrs := parser.ParseBatch(string(bodyBytes))
+	if len(parsed) == 0 {
+		writeError(w, http.StatusUnprocessableEntity, "订阅内容中未解析到可用节点")
+		return
+	}
+
+	if err := d.repo.DeleteProfilesByGroup(ctx, g.ID); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, groups)
+	imported := 0
+	var errStrings []string
+	for _, pe := range parseErrs {
+		errStrings = append(errStrings, pe.Error())
+	}
+	for i, p := range parsed {
+		p.GroupID = g.ID
+		p.SortOrder = i
+		if _, err := d.repo.CreateProfile(ctx, p); err != nil {
+			errStrings = append(errStrings, err.Error())
+			continue
+		}
+		imported++
+	}
+
+	if info := strings.TrimSpace(resp.Header.Get("subscription-userinfo")); info != "" {
+		g.SubUserinfoRaw = info
+	}
+	g.SubLastUpdatedAt = time.Now().Unix()
+	_ = d.repo.UpdateGroup(ctx, g)
+
+	d.appendLog("info", "sub", fmt.Sprintf("订阅 %q 更新完成，共同步 %d 个节点", g.Name, imported))
+	writeJSON(w, http.StatusOK, api.UpdateSubResp{
+		Group:    *g,
+		Imported: imported,
+		Errors:   errStrings,
+	})
 }
 
 func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
@@ -507,7 +671,7 @@ func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		d.appendLog("info", "profiles", fmt.Sprintf("deleted profile #%d", id))
+		d.appendLog("info", "profiles", fmt.Sprintf("已删除节点 #%d", id))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -580,8 +744,84 @@ func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
 		}
 		res.Imported = append(res.Imported, *created)
 	}
-	d.appendLog("info", "import", fmt.Sprintf("imported %d profiles into group #%d (%d warnings)", len(res.Imported), groupID, len(res.Errors)))
+	d.appendLog("info", "import", fmt.Sprintf("已向分组 #%d 导入 %d 个节点（%d 条告警）", groupID, len(res.Imported), len(res.Errors)))
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req api.PingReq
+	if r.Body != nil {
+		_ = json.NewDecoder(r.Body).Decode(&req)
+	}
+	ctx := r.Context()
+
+	var targets []storage.Profile
+	if len(req.ProfileIDs) > 0 {
+		for _, id := range req.ProfileIDs {
+			if p, err := d.repo.GetProfile(ctx, id); err == nil {
+				targets = append(targets, *p)
+			}
+		}
+	} else {
+		list, err := d.repo.ListProfiles(ctx, 0)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		targets = list
+	}
+
+	results := make([]api.PingResult, len(targets))
+	sem := make(chan struct{}, 16)
+	var wg sync.WaitGroup
+	dialer := &net.Dialer{Timeout: 2500 * time.Millisecond}
+
+	for i, p := range targets {
+		wg.Add(1)
+		go func(idx int, prof storage.Profile) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+
+			addr := net.JoinHostPort(prof.Address, strconv.Itoa(prof.Port))
+			start := time.Now()
+			conn, err := dialer.DialContext(ctx, "tcp", addr)
+			if err != nil {
+				results[idx] = api.PingResult{
+					ProfileID: prof.ID,
+					LatencyMs: 0,
+					Error:     err.Error(),
+				}
+				return
+			}
+			_ = conn.Close()
+			ms := int(time.Since(start).Milliseconds())
+			if ms < 1 {
+				ms = 1
+			}
+			results[idx] = api.PingResult{
+				ProfileID: prof.ID,
+				LatencyMs: ms,
+			}
+		}(i, p)
+	}
+	wg.Wait()
+
+	okCount := 0
+	for i, res := range results {
+		prof := targets[i]
+		prof.LatencyMs = res.LatencyMs
+		_ = d.repo.UpdateProfile(ctx, &prof)
+		if res.LatencyMs > 0 {
+			okCount++
+		}
+	}
+	d.appendLog("info", "ping", fmt.Sprintf("TCP 测速完成：%d/%d 个节点连通", okCount, len(results)))
+	writeJSON(w, http.StatusOK, results)
 }
 
 func (d *Daemon) handleRouting(w http.ResponseWriter, r *http.Request) {
@@ -591,6 +831,251 @@ func (d *Daemon) handleRouting(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	switch r.Method {
+	case http.MethodGet:
+		rid, _ := strconv.ParseInt(r.URL.Query().Get("routing_profile_id"), 10, 64)
+		if rid <= 0 {
+			settings, _ := d.repo.LoadSettings(ctx)
+			rid = settings.ActiveRoutingID
+		}
+		rules, err := d.repo.ListRoutingRules(ctx, rid)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, rules)
+	case http.MethodPost:
+		var rule storage.RoutingRule
+		if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid rule payload")
+			return
+		}
+		if rule.RoutingProfileID <= 0 {
+			settings, _ := d.repo.LoadSettings(ctx)
+			rule.RoutingProfileID = settings.ActiveRoutingID
+		}
+		rule.Name = strings.TrimSpace(rule.Name)
+		if rule.Name == "" {
+			writeError(w, http.StatusBadRequest, "规则名称不能为空")
+			return
+		}
+		if rule.Action == "" {
+			rule.Action = "proxy"
+		}
+		if rule.ID > 0 {
+			if err := d.repo.UpdateRoutingRule(ctx, &rule); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			d.appendLog("info", "routing", fmt.Sprintf("已更新路由规则 %q (%s)", rule.Name, rule.Action))
+			writeJSON(w, http.StatusOK, rule)
+			return
+		}
+		created, err := d.repo.CreateRoutingRule(ctx, &rule)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		d.appendLog("info", "routing", fmt.Sprintf("已新增路由规则 %q (%s)", created.Name, created.Action))
+		writeJSON(w, http.StatusOK, created)
+	case http.MethodDelete:
+		id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+		if id <= 0 {
+			writeError(w, http.StatusBadRequest, "missing rule id")
+			return
+		}
+		if err := d.repo.DeleteRoutingRule(ctx, id); err != nil {
+			if errors.Is(err, storage.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "rule not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		d.appendLog("info", "routing", fmt.Sprintf("已删除路由规则 #%d", id))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req api.TestRuleReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid rule test request")
+		return
+	}
+	target := strings.TrimSpace(req.Target)
+	if target == "" {
+		writeError(w, http.StatusBadRequest, "请输入需要测试的域名或 IP")
+		return
+	}
+
+	ctx := r.Context()
+	settings, _ := d.repo.LoadSettings(ctx)
+	rid := req.RoutingProfileID
+	if rid <= 0 {
+		rid = settings.ActiveRoutingID
+	}
+	rp, err := d.repo.GetRoutingProfile(ctx, rid)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "未找到当前路由方案")
+		return
+	}
+	rules, _ := d.repo.ListRoutingRules(ctx, rp.ID)
+
+	resp := evaluateRoutingTarget(target, rp, rules, settings)
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func evaluateRoutingTarget(rawTarget string, rp *storage.RoutingProfile, rules []storage.RoutingRule, settings storage.GlobalSettings) api.TestRuleResp {
+	host := strings.TrimSpace(rawTarget)
+	if strings.Contains(host, "://") {
+		if u, err := url.Parse(host); err == nil && u.Host != "" {
+			host = u.Host
+		}
+	}
+	var port uint16
+	if h, pStr, err := net.SplitHostPort(host); err == nil {
+		host = h
+		if pNum, err := strconv.Atoi(pStr); err == nil && pNum > 0 && pNum <= 65535 {
+			port = uint16(pNum)
+		}
+	}
+	hostLower := strings.ToLower(strings.TrimSuffix(host, "."))
+	parsedIP, ipErr := netip.ParseAddr(hostLower)
+	isIP := ipErr == nil
+
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		if rule.Action == "block" && !settings.AdBlockEnabled {
+			continue
+		}
+		cond, err := rule.ParseConditions()
+		if err != nil {
+			continue
+		}
+		matched, reason := matchConditions(hostLower, isIP, parsedIP, port, cond)
+		if rule.Invert {
+			matched = !matched
+			if matched {
+				reason = "反选条件命中"
+			}
+		}
+		if matched {
+			return api.TestRuleResp{
+				Target:      rawTarget,
+				MatchedRule: rule.Name,
+				Action:      rule.Action,
+				Reason:      reason,
+			}
+		}
+	}
+
+	return api.TestRuleResp{
+		Target:      rawTarget,
+		MatchedRule: "默认兜底策略 (Final)",
+		Action:      rp.FinalOutbound,
+		Reason:      fmt.Sprintf("未命中显式规则，按方案「%s」兜底出口路由", rp.Name),
+	}
+}
+
+func matchConditions(host string, isIP bool, ip netip.Addr, port uint16, c storage.RoutingConditions) (bool, string) {
+	hasAny := false
+	reasons := make([]string, 0, 2)
+
+	if len(c.Domains) > 0 {
+		hasAny = true
+		ok := false
+		for _, d := range c.Domains {
+			if host == strings.ToLower(strings.TrimSpace(d)) {
+				ok = true
+				reasons = append(reasons, "完全匹配域名 "+d)
+				break
+			}
+		}
+		if !ok {
+			return false, ""
+		}
+	}
+	if len(c.DomainSuffixes) > 0 {
+		hasAny = true
+		ok := false
+		for _, s := range c.DomainSuffixes {
+			suf := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), ".")
+			if host == suf || strings.HasSuffix(host, "."+suf) {
+				ok = true
+				reasons = append(reasons, "命中域名后缀 ."+suf)
+				break
+			}
+		}
+		if !ok {
+			return false, ""
+		}
+	}
+	if len(c.DomainKeywords) > 0 {
+		hasAny = true
+		ok := false
+		for _, kw := range c.DomainKeywords {
+			k := strings.ToLower(strings.TrimSpace(kw))
+			if k != "" && strings.Contains(host, k) {
+				ok = true
+				reasons = append(reasons, "命中关键词 "+kw)
+				break
+			}
+		}
+		if !ok {
+			return false, ""
+		}
+	}
+	if len(c.IPCIDRs) > 0 {
+		hasAny = true
+		if !isIP {
+			return false, ""
+		}
+		ok := false
+		for _, raw := range c.IPCIDRs {
+			if pfx, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && pfx.Contains(ip) {
+				ok = true
+				reasons = append(reasons, "命中网段 "+raw)
+				break
+			}
+		}
+		if !ok {
+			return false, ""
+		}
+	}
+	if len(c.Ports) > 0 {
+		hasAny = true
+		if port == 0 {
+			return false, ""
+		}
+		ok := false
+		for _, p := range c.Ports {
+			if p == port {
+				ok = true
+				reasons = append(reasons, fmt.Sprintf("命中端口 %d", p))
+				break
+			}
+		}
+		if !ok {
+			return false, ""
+		}
+	}
+	if !hasAny {
+		return false, ""
+	}
+	return true, strings.Join(reasons, " 且 ")
 }
 
 func (d *Daemon) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
@@ -637,6 +1122,185 @@ func (d *Daemon) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, api.PreviewRoutingResp{JSON: string(raw)})
 }
 
+func (d *Daemon) handleConnections(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		raw := d.engine.Connections()
+		out := make([]api.ActiveConnection, 0, len(raw))
+		for _, c := range raw {
+			out = append(out, api.ActiveConnection{
+				ID:            c.ID,
+				Network:       c.Network,
+				Host:          c.Host,
+				Inbound:       c.Inbound,
+				Outbound:      c.Outbound,
+				Rule:          c.Rule,
+				UploadBytes:   c.UploadBytes,
+				DownloadBytes: c.DownloadBytes,
+				StartedAt:     c.StartedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, out)
+	case http.MethodDelete:
+		id := strings.TrimSpace(r.URL.Query().Get("id"))
+		if id == "" {
+			writeError(w, http.StatusBadRequest, "missing connection id")
+			return
+		}
+		closed := d.engine.CloseConnection(id)
+		if !closed {
+			writeError(w, http.StatusNotFound, "connection not found")
+			return
+		}
+		d.appendLog("info", "conn", fmt.Sprintf("已手动断开连接 %s", id))
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+	}
+}
+
+func (d *Daemon) handleScanWARP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	endpoints := []string{
+		"162.159.192.1:2408",
+		"162.159.193.1:2408",
+		"162.159.195.1:2408",
+		"188.114.96.1:2408",
+		"188.114.97.1:2408",
+		"188.114.98.1:2408",
+		"1.1.1.1:443",
+		"1.0.0.1:443",
+	}
+	ctx := r.Context()
+	results := make([]api.WARPEndpointResult, len(endpoints))
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	var wg sync.WaitGroup
+	for i, ep := range endpoints {
+		wg.Add(1)
+		go func(idx int, target string) {
+			defer wg.Done()
+			start := time.Now()
+			conn, err := dialer.DialContext(ctx, "tcp", target)
+			if err != nil {
+				results[idx] = api.WARPEndpointResult{
+					Endpoint:  target,
+					Reachable: false,
+					Error:     err.Error(),
+				}
+				return
+			}
+			_ = conn.Close()
+			ms := int(time.Since(start).Milliseconds())
+			if ms < 1 {
+				ms = 1
+			}
+			results[idx] = api.WARPEndpointResult{
+				Endpoint:  target,
+				LatencyMs: ms,
+				Reachable: true,
+			}
+		}(i, ep)
+	}
+	wg.Wait()
+
+	sort.Slice(results, func(i, j int) bool {
+		if results[i].Reachable != results[j].Reachable {
+			return results[i].Reachable
+		}
+		return results[i].LatencyMs < results[j].LatencyMs
+	})
+	d.appendLog("info", "tools", fmt.Sprintf("WARP 端点优选探测完成，共测试 %d 个端点", len(results)))
+	writeJSON(w, http.StatusOK, results)
+}
+
+func (d *Daemon) handleCheckServices(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	type probeTarget struct {
+		Name     string
+		URL      string
+		Category string
+	}
+	targets := []probeTarget{
+		{Name: "ChatGPT / OpenAI", URL: "https://chatgpt.com", Category: "AI 服务"},
+		{Name: "Google Gemini", URL: "https://gemini.google.com", Category: "AI 服务"},
+		{Name: "Claude AI", URL: "https://claude.ai", Category: "AI 服务"},
+		{Name: "Netflix", URL: "https://www.netflix.com", Category: "流媒体"},
+		{Name: "YouTube", URL: "https://www.youtube.com/generate_204", Category: "流媒体"},
+		{Name: "GitHub", URL: "https://github.com", Category: "开发网络"},
+		{Name: "Cloudflare DoH", URL: "https://1.1.1.1/cdn-cgi/trace", Category: "DNS 连通性"},
+	}
+
+	ctx := r.Context()
+	httpClient := &http.Client{
+		Timeout: 4 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	results := make([]api.ServiceCheckResult, len(targets))
+	var wg sync.WaitGroup
+	for i, t := range targets {
+		wg.Add(1)
+		go func(idx int, tgt probeTarget) {
+			defer wg.Done()
+			req, err := http.NewRequestWithContext(ctx, http.MethodHead, tgt.URL, nil)
+			if err != nil {
+				results[idx] = api.ServiceCheckResult{
+					Name:     tgt.Name,
+					URL:      tgt.URL,
+					Category: tgt.Category,
+					Status:   "error",
+					Detail:   err.Error(),
+				}
+				return
+			}
+			req.Header.Set("User-Agent", "Veyra/1.0")
+			start := time.Now()
+			resp, err := httpClient.Do(req)
+			ms := int(time.Since(start).Milliseconds())
+			if err != nil {
+				results[idx] = api.ServiceCheckResult{
+					Name:      tgt.Name,
+					URL:       tgt.URL,
+					Category:  tgt.Category,
+					Status:    "error",
+					LatencyMs: 0,
+					Detail:    "连接失败或超时",
+				}
+				return
+			}
+			_ = resp.Body.Close()
+			if ms < 1 {
+				ms = 1
+			}
+			status := "ok"
+			detail := fmt.Sprintf("HTTP %d 可达", resp.StatusCode)
+			if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnavailableForLegalReasons {
+				status = "blocked"
+				detail = fmt.Sprintf("HTTP %d 地区受限/风控", resp.StatusCode)
+			}
+			results[idx] = api.ServiceCheckResult{
+				Name:      tgt.Name,
+				URL:       tgt.URL,
+				Category:  tgt.Category,
+				Status:    status,
+				LatencyMs: ms,
+				Detail:    detail,
+			}
+		}(i, t)
+	}
+	wg.Wait()
+	d.appendLog("info", "tools", fmt.Sprintf("服务连通性检测完成，共探测 %d 项服务", len(results)))
+	writeJSON(w, http.StatusOK, results)
+}
+
 func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	switch r.Method {
@@ -657,7 +1321,7 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		d.appendLog("info", "settings", fmt.Sprintf("updated settings (port=%d, theme=%s, expert=%v)", s.MixedPort, s.ThemeMode, s.ExpertMode))
+		d.appendLog("info", "settings", fmt.Sprintf("已保存系统设置 (端口=%d, 主题=%s, 强调色=%s)", s.MixedPort, s.ThemeMode, s.AccentColor))
 		d.emitStatus(ctx)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:

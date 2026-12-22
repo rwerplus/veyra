@@ -14,139 +14,139 @@ import (
 	"veyra/internal/ui/theme"
 )
 
-// Actions defines callbacks for the Logs page.
+// Actions defines callbacks for the 运行日志 page.
 type Actions struct {
 	OnClear func()
 }
 
-// State holds transient filter/pause state for the log viewer.
+// State holds filter & pause state for the 运行日志 viewer.
 type State struct {
-	LevelFilter string // "all" | "info" | "warn" | "error" | "debug"
-	Query       string
+	LevelFilter string // "all" | "info" | "warn" | "error"
+	SearchQuery string
 	Paused      bool
-	Frozen      []api.LogEntry
+	FrozenLogs  []api.LogEntry
 }
 
-// View renders the 5000-line Ring Buffer Log Console.
+// View renders the Chinese 5,000-line ring buffer log viewer.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	if state.LevelFilter == "" {
 		state.LevelFilter = "all"
 	}
 
-	entries := snap.Logs
+	sourceLogs := snap.Logs
 	if state.Paused {
-		entries = state.Frozen
+		sourceLogs = state.FrozenLogs
 	}
 
-	filtered := make([]api.LogEntry, 0, len(entries))
-	q := strings.ToLower(strings.TrimSpace(state.Query))
-	for _, e := range entries {
-		if state.LevelFilter != "all" && !strings.EqualFold(e.Level, state.LevelFilter) {
+	vcomp.SectionCard(
+		"核心与守护进程实时日志",
+		fmt.Sprintf("环形缓冲区上限 5,000 条，当前已记录 %d 条事件。", len(sourceLogs)),
+		t,
+		func() {
+			ui.Row().Gap(8).Items(ui.Center).Children(func() {
+				pauseLabel := "暂停滚动"
+				if state.Paused {
+					pauseLabel = "恢复实时"
+				}
+				if ui.Button(pauseLabel).Secondary().Small().Clicked() {
+					state.Paused = !state.Paused
+					if state.Paused {
+						state.FrozenLogs = make([]api.LogEntry, len(snap.Logs))
+						copy(state.FrozenLogs, snap.Logs)
+					}
+				}
+				if ui.Button("清空日志").Ghost().Small().Clicked() {
+					state.FrozenLogs = nil
+					if act.OnClear != nil {
+						act.OnClear()
+					}
+				}
+			})
+		},
+		func() {
+			ui.Column().FillWidth().Gap(12).Children(func() {
+				// Filter pills + search input
+				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(10).Children(func() {
+					ui.Row().Gap(6).Items(ui.Center).Children(func() {
+						renderLevelChip(state, "all", "全部", t)
+						renderLevelChip(state, "info", "INFO", t)
+						renderLevelChip(state, "warn", "WARN", t)
+						renderLevelChip(state, "error", "ERROR", t)
+					})
+					ui.TextField(&state.SearchQuery, "搜索日志", "搜索日志内容或来源...").Width(260)
+				})
+
+				// Log output box
+				filtered := filterLogs(sourceLogs, state.LevelFilter, state.SearchQuery)
+				if len(filtered) == 0 {
+					ui.Text("当前筛选条件下暂无日志记录。").FontSize(12).Color(t.TextMuted).PadY(16)
+					return
+				}
+
+				// Show latest 180 lines for silky-smooth GPU rendering
+				start := 0
+				if len(filtered) > 180 {
+					start = len(filtered) - 180
+				}
+				ui.Column().FillWidth().Gap(4).PadY(10).PadX(12).Radius(9).
+					Background(t.BgInput).Border(1, t.BorderSubtle).Children(func() {
+					for i := len(filtered) - 1; i >= start; i-- {
+						entry := filtered[i]
+						ts := time.Unix(entry.Timestamp, 0).Format("15:04:05")
+						lvlColor := t.Info
+						switch entry.Level {
+						case "warn":
+							lvlColor = t.Warning
+						case "error":
+							lvlColor = t.Danger
+						case "debug":
+							lvlColor = t.TextMuted
+						}
+						ui.Row().FillWidth().Gap(10).Items(ui.Center).Children(func() {
+							ui.Text(ts).FontSize(11).Mono().Color(t.TextMuted).Width(64)
+							ui.Text(strings.ToUpper(entry.Level)).FontSize(10).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(44)
+							ui.Text("["+entry.Source+"]").FontSize(11).Mono().Color(t.AccentStrong).Width(84)
+							ui.Text(entry.Message).FontSize(11).Mono().Color(t.TextPrimary)
+						})
+					}
+				})
+			})
+		},
+	)
+}
+
+func renderLevelChip(state *State, key, label string, t theme.Tokens) {
+	active := state.LevelFilter == key
+	bg := t.BgCardElevated
+	fg := t.TextSecondary
+	border := t.Border
+	if active {
+		bg = t.AccentSoft
+		fg = t.AccentStrong
+		border = t.Accent.WithAlpha(0.55)
+	}
+	chip := ui.Row().PadY(5).PadX(10).Radius(7).Background(bg).Border(1, border).Shrink(0)
+	vcomp.Interactive(chip, "log-lvl-"+key, t, func() {
+		state.LevelFilter = key
+	}).Children(func() {
+		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+	})
+}
+
+func filterLogs(all []api.LogEntry, level, query string) []api.LogEntry {
+	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]api.LogEntry, 0, len(all))
+	for _, entry := range all {
+		if level != "all" && strings.ToLower(entry.Level) != level {
 			continue
 		}
 		if q != "" {
-			hay := strings.ToLower(e.Source + " " + e.Message + " " + e.Level)
+			hay := strings.ToLower(entry.Source + " " + entry.Message + " " + entry.Level)
 			if !strings.Contains(hay, q) {
 				continue
 			}
 		}
-		filtered = append(filtered, e)
+		out = append(out, entry)
 	}
-
-	ui.Column().FillWidth().Gap(14).Children(func() {
-		vcomp.SectionCard(
-			"Core & Daemon Logs",
-			"Isolated sing-box and daemon telemetry ring buffer (max 5,000 lines)",
-			t,
-			func() {
-				ui.Row().Gap(8).Items(ui.Center).Children(func() {
-					vcomp.StatusPill(fmt.Sprintf("%d / %d", len(filtered), len(entries)), t.TextSecondary, t.BgSubtle, false)
-					pauseLabel := "Pause"
-					if state.Paused {
-						pauseLabel = "Resume"
-					}
-					if ui.Button(pauseLabel).Outline().Small().Clicked() {
-						if !state.Paused {
-							frozen := make([]api.LogEntry, len(snap.Logs))
-							copy(frozen, snap.Logs)
-							state.Frozen = frozen
-							state.Paused = true
-						} else {
-							state.Paused = false
-							state.Frozen = nil
-						}
-					}
-					if ui.Button("Clear").Ghost().Small().Clicked() {
-						state.Frozen = nil
-						if act.OnClear != nil {
-							act.OnClear()
-						}
-					}
-				})
-			},
-			func() {
-				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(10).Children(func() {
-					ui.Row().Gap(6).Children(func() {
-						for _, lvl := range []string{"all", "info", "warn", "error", "debug"} {
-							lvlCopy := lvl
-							active := state.LevelFilter == lvlCopy
-							bg := t.BgSubtle
-							fg := t.TextSecondary
-							if active {
-								bg = t.AccentSoft
-								fg = t.AccentStrong
-							}
-							pill := ui.Row().PadY(5).PadX(11).Radius(999).Background(bg)
-							vcomp.Interactive(pill, "Log Level "+strings.ToUpper(lvlCopy), t, func() {
-								state.LevelFilter = lvlCopy
-							}).Children(func() {
-								ui.Text(strings.ToUpper(lvlCopy)).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
-							})
-						}
-					})
-					ui.TextField(&state.Query, "Search Logs", "Search message or source...").Width(240)
-				})
-			},
-		)
-
-		// Log console surface (most recent lines first, capped to 150 painted rows for silky 60fps)
-		ui.Column().FillWidth().Gap(4).PadY(14).PadX(16).Radius(13).
-			Background(t.BgCard).Border(1, t.Border).Children(func() {
-			if len(filtered) == 0 {
-				ui.Text("No log entries match the current filter.").FontSize(12).Color(t.TextMuted).PadY(16)
-				return
-			}
-			start := len(filtered) - 1
-			minIdx := 0
-			if start > 150 {
-				minIdx = start - 150
-			}
-			for i := start; i >= minIdx; i-- {
-				e := filtered[i]
-				lvlFg, lvlBg := levelColors(e.Level, t)
-				ts := time.Unix(e.Timestamp, 0).Format("15:04:05")
-				ui.Row().FillWidth().Items(ui.Center).Gap(10).PadY(5).PadX(8).Radius(7).Background(t.BgSubtle).Children(func() {
-					ui.Text(ts).FontSize(11).Mono().Color(t.TextMuted).Width(64).Shrink(0)
-					ui.Row().Center().Width(52).PadY(2).PadX(6).Radius(5).Background(lvlBg).Shrink(0).Children(func() {
-						ui.Text(strings.ToUpper(e.Level)).FontSize(10).Weight(gfx.WeightBold).Color(lvlFg)
-					})
-					ui.Text("["+e.Source+"]").FontSize(11).Mono().Weight(gfx.WeightMedium).Color(t.TextSecondary).Width(84).Shrink(0)
-					ui.Text(e.Message).FontSize(12).Color(t.TextPrimary).Grow(1)
-				})
-			}
-		})
-	})
-}
-
-func levelColors(level string, t theme.Tokens) (gfx.Color, gfx.Color) {
-	switch strings.ToLower(level) {
-	case "error":
-		return t.Danger, t.DangerSoft
-	case "warn":
-		return t.Warning, t.WarningSoft
-	case "debug":
-		return t.TextMuted, t.BgCard
-	default:
-		return t.Info, t.InfoSoft
-	}
+	return out
 }

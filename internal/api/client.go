@@ -35,7 +35,7 @@ func NewClient(address, token string) *Client {
 		token:   token,
 		httpClient: &http.Client{
 			Transport: transport,
-			Timeout:   15 * time.Second,
+			Timeout:   25 * time.Second,
 		},
 		streamHTTP: &http.Client{
 			Transport: transport,
@@ -128,6 +128,26 @@ func (c *Client) ListGroups(ctx context.Context) ([]storage.Group, error) {
 	return out, nil
 }
 
+func (c *Client) SaveGroup(ctx context.Context, g storage.Group) (*storage.Group, error) {
+	var out storage.Group
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/groups", g, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) DeleteGroup(ctx context.Context, id int64) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/groups?id="+strconv.FormatInt(id, 10), nil, nil)
+}
+
+func (c *Client) UpdateSubscription(ctx context.Context, groupID int64) (*UpdateSubResp, error) {
+	var out UpdateSubResp
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/groups/update?id="+strconv.FormatInt(groupID, 10), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) ListProfiles(ctx context.Context, groupID int64) ([]storage.Profile, error) {
 	path := "/v1/profiles"
 	if groupID > 0 {
@@ -160,6 +180,14 @@ func (c *Client) ImportContent(ctx context.Context, req ImportReq) (*ImportResul
 	return &out, nil
 }
 
+func (c *Client) PingProfiles(ctx context.Context, req PingReq) ([]PingResult, error) {
+	var out []PingResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/profiles/ping", req, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *Client) ListRoutingProfiles(ctx context.Context) ([]storage.RoutingProfile, error) {
 	var out []storage.RoutingProfile
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/routing", nil, &out); err != nil {
@@ -168,12 +196,69 @@ func (c *Client) ListRoutingProfiles(ctx context.Context) ([]storage.RoutingProf
 	return out, nil
 }
 
+func (c *Client) ListRoutingRules(ctx context.Context, routingProfileID int64) ([]storage.RoutingRule, error) {
+	var out []storage.RoutingRule
+	path := "/v1/routing/rules?routing_profile_id=" + strconv.FormatInt(routingProfileID, 10)
+	if err := c.doJSON(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) SaveRoutingRule(ctx context.Context, rule storage.RoutingRule) (*storage.RoutingRule, error) {
+	var out storage.RoutingRule
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/routing/rules", rule, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+func (c *Client) DeleteRoutingRule(ctx context.Context, id int64) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/routing/rules?id="+strconv.FormatInt(id, 10), nil, nil)
+}
+
+func (c *Client) TestRule(ctx context.Context, req TestRuleReq) (*TestRuleResp, error) {
+	var out TestRuleResp
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/routing/test", req, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) PreviewRoutingJSON(ctx context.Context, req PreviewRoutingReq) (string, error) {
 	var out PreviewRoutingResp
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/routing/preview", req, &out); err != nil {
 		return "", err
 	}
 	return out.JSON, nil
+}
+
+func (c *Client) ListConnections(ctx context.Context) ([]ActiveConnection, error) {
+	var out []ActiveConnection
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/connections", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) CloseConnection(ctx context.Context, id string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/v1/connections?id="+url.QueryEscape(id), nil, nil)
+}
+
+func (c *Client) ScanWARP(ctx context.Context) ([]WARPEndpointResult, error) {
+	var out []WARPEndpointResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/tools/warp", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *Client) CheckServices(ctx context.Context) ([]ServiceCheckResult, error) {
+	var out []ServiceCheckResult
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/tools/check", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *Client) GetSettings(ctx context.Context) (storage.GlobalSettings, error) {

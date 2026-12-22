@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,11 +28,24 @@ type TrafficStats struct {
 	ActiveConns   int64 `json:"active_conns"`
 }
 
+// ActiveConnection represents a live routed TCP/UDP connection tracked by sing-box.
+type ActiveConnection struct {
+	ID            string `json:"id"`
+	Network       string `json:"network"`
+	Host          string `json:"host"`
+	Inbound       string `json:"inbound"`
+	Outbound      string `json:"outbound"`
+	Rule          string `json:"rule"`
+	UploadBytes   int64  `json:"upload_bytes"`
+	DownloadBytes int64  `json:"download_bytes"`
+	StartedAt     int64  `json:"started_at"`
+}
+
 // LogSink receives structured log lines emitted by the embedded sing-box core.
 type LogSink func(level, message string)
 
 // Engine wraps an embedded sing-box instance with atomic start, stop, hot-reload,
-// and lock-free connection traffic accounting.
+// and live connection + traffic accounting.
 type Engine struct {
 	mu       sync.Mutex
 	instance *box.Box
@@ -44,7 +59,7 @@ type Engine struct {
 // NewEngine creates a new embedded sing-box core manager.
 func NewEngine(logSink LogSink) *Engine {
 	return &Engine{
-		tracker: &trafficTracker{},
+		tracker: newTrafficTracker(),
 		logSink: logSink,
 	}
 }
@@ -94,7 +109,7 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 	e.cancel = cancel
 	e.running = true
 	e.started = time.Now()
-	e.emitLog("info", "sing-box core started")
+	e.emitLog("info", "sing-box 核心已启动")
 	return nil
 }
 
@@ -106,7 +121,7 @@ func (e *Engine) emitLog(level, message string) {
 
 // Reload atomically replaces the running sing-box instance with a new configuration.
 func (e *Engine) Reload(ctx context.Context, rawJSON []byte) error {
-	e.emitLog("info", "reloading sing-box core configuration")
+	e.emitLog("info", "正在热重载 sing-box 核心配置")
 	return e.Start(ctx, rawJSON)
 }
 
@@ -126,7 +141,8 @@ func (e *Engine) Stop() error {
 	e.instance = nil
 	e.cancel = nil
 	e.running = false
-	e.emitLog("info", "sing-box core stopped")
+	e.tracker.closeAll()
+	e.emitLog("info", "sing-box 核心已停止")
 	return err
 }
 
@@ -153,31 +169,176 @@ func (e *Engine) Stats() TrafficStats {
 	}
 }
 
+// Connections returns a snapshot of all currently active routed connections.
+func (e *Engine) Connections() []ActiveConnection {
+	return e.tracker.snapshot()
+}
+
+// CloseConnection forcibly terminates an active connection by ID.
+func (e *Engine) CloseConnection(id string) bool {
+	return e.tracker.closeByID(id)
+}
+
 // ResetStats zeroes the traffic counters.
 func (e *Engine) ResetStats() {
 	e.tracker.up.Store(0)
 	e.tracker.down.Store(0)
 }
 
+type connRecord struct {
+	id        string
+	network   string
+	host      string
+	inbound   string
+	outbound  string
+	rule      string
+	startedAt int64
+	up        atomic.Int64
+	down      atomic.Int64
+	closeFn   func() error
+}
+
 type trafficTracker struct {
 	up     atomic.Int64
 	down   atomic.Int64
 	active atomic.Int64
+	nextID atomic.Uint64
+
+	mu    sync.RWMutex
+	conns map[string]*connRecord
 }
 
-func (t *trafficTracker) RoutedConnection(_ context.Context, conn net.Conn, _ adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) net.Conn {
-	t.active.Add(1)
-	return &trackedConn{Conn: conn, tracker: t}
+func newTrafficTracker() *trafficTracker {
+	return &trafficTracker{
+		conns: make(map[string]*connRecord),
+	}
 }
 
-func (t *trafficTracker) RoutedPacketConnection(_ context.Context, conn N.PacketConn, _ adapter.InboundContext, _ adapter.Rule, _ adapter.Outbound) N.PacketConn {
+func (t *trafficTracker) register(network string, meta adapter.InboundContext, rule adapter.Rule, outbound adapter.Outbound, closeFn func() error) *connRecord {
+	id := "c-" + strconv.FormatUint(t.nextID.Add(1), 10)
+	host := meta.Destination.String()
+	if meta.Domain != "" {
+		if meta.Destination.Port > 0 {
+			host = fmt.Sprintf("%s:%d", meta.Domain, meta.Destination.Port)
+		} else {
+			host = meta.Domain
+		}
+	}
+	inTag := meta.Inbound
+	if inTag == "" {
+		inTag = "mixed-in"
+	}
+	outTag := "proxy"
+	if outbound != nil && outbound.Tag() != "" {
+		outTag = outbound.Tag()
+	}
+	ruleDesc := "final"
+	if rule != nil {
+		if s := rule.String(); s != "" {
+			ruleDesc = s
+		}
+	}
+	rec := &connRecord{
+		id:        id,
+		network:   network,
+		host:      host,
+		inbound:   inTag,
+		outbound:  outTag,
+		rule:      ruleDesc,
+		startedAt: time.Now().Unix(),
+		closeFn:   closeFn,
+	}
 	t.active.Add(1)
-	return &trackedPacketConn{PacketConn: conn, tracker: t}
+	t.mu.Lock()
+	t.conns[id] = rec
+	t.mu.Unlock()
+	return rec
+}
+
+func (t *trafficTracker) unregister(id string) {
+	t.mu.Lock()
+	_, exists := t.conns[id]
+	if exists {
+		delete(t.conns, id)
+	}
+	t.mu.Unlock()
+	if exists {
+		t.active.Add(-1)
+	}
+}
+
+func (t *trafficTracker) snapshot() []ActiveConnection {
+	t.mu.RLock()
+	out := make([]ActiveConnection, 0, len(t.conns))
+	for _, rec := range t.conns {
+		out = append(out, ActiveConnection{
+			ID:            rec.id,
+			Network:       rec.network,
+			Host:          rec.host,
+			Inbound:       rec.inbound,
+			Outbound:      rec.outbound,
+			Rule:          rec.rule,
+			UploadBytes:   rec.up.Load(),
+			DownloadBytes: rec.down.Load(),
+			StartedAt:     rec.startedAt,
+		})
+	}
+	t.mu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].StartedAt != out[j].StartedAt {
+			return out[i].StartedAt > out[j].StartedAt
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
+}
+
+func (t *trafficTracker) closeByID(id string) bool {
+	t.mu.RLock()
+	rec := t.conns[id]
+	t.mu.RUnlock()
+	if rec == nil {
+		return false
+	}
+	if rec.closeFn != nil {
+		_ = rec.closeFn()
+	}
+	t.unregister(id)
+	return true
+}
+
+func (t *trafficTracker) closeAll() {
+	t.mu.Lock()
+	recs := make([]*connRecord, 0, len(t.conns))
+	for _, rec := range t.conns {
+		recs = append(recs, rec)
+	}
+	t.conns = make(map[string]*connRecord)
+	t.active.Store(0)
+	t.mu.Unlock()
+	for _, rec := range recs {
+		if rec.closeFn != nil {
+			_ = rec.closeFn()
+		}
+	}
+}
+
+func (t *trafficTracker) RoutedConnection(_ context.Context, conn net.Conn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchedOutbound adapter.Outbound) net.Conn {
+	tc := &trackedConn{Conn: conn, tracker: t}
+	tc.rec = t.register("TCP", metadata, matchedRule, matchedOutbound, conn.Close)
+	return tc
+}
+
+func (t *trafficTracker) RoutedPacketConnection(_ context.Context, conn N.PacketConn, metadata adapter.InboundContext, matchedRule adapter.Rule, matchedOutbound adapter.Outbound) N.PacketConn {
+	tc := &trackedPacketConn{PacketConn: conn, tracker: t}
+	tc.rec = t.register("UDP", metadata, matchedRule, matchedOutbound, conn.Close)
+	return tc
 }
 
 type trackedConn struct {
 	net.Conn
 	tracker *trafficTracker
+	rec     *connRecord
 	closed  atomic.Bool
 }
 
@@ -185,6 +346,7 @@ func (c *trackedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		c.tracker.up.Add(int64(n))
+		c.rec.up.Add(int64(n))
 	}
 	return n, err
 }
@@ -193,13 +355,14 @@ func (c *trackedConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
 	if n > 0 {
 		c.tracker.down.Add(int64(n))
+		c.rec.down.Add(int64(n))
 	}
 	return n, err
 }
 
 func (c *trackedConn) Close() error {
 	if c.closed.CompareAndSwap(false, true) {
-		c.tracker.active.Add(-1)
+		c.tracker.unregister(c.rec.id)
 	}
 	return c.Conn.Close()
 }
@@ -207,13 +370,16 @@ func (c *trackedConn) Close() error {
 type trackedPacketConn struct {
 	N.PacketConn
 	tracker *trafficTracker
+	rec     *connRecord
 	closed  atomic.Bool
 }
 
 func (c *trackedPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 	dest, err := c.PacketConn.ReadPacket(buffer)
 	if err == nil && buffer.Len() > 0 {
-		c.tracker.up.Add(int64(buffer.Len()))
+		n := int64(buffer.Len())
+		c.tracker.up.Add(n)
+		c.rec.up.Add(n)
 	}
 	return dest, err
 }
@@ -223,13 +389,14 @@ func (c *trackedPacketConn) WritePacket(buffer *buf.Buffer, destination M.Socksa
 	err := c.PacketConn.WritePacket(buffer, destination)
 	if err == nil && n > 0 {
 		c.tracker.down.Add(int64(n))
+		c.rec.down.Add(int64(n))
 	}
 	return err
 }
 
 func (c *trackedPacketConn) Close() error {
 	if c.closed.CompareAndSwap(false, true) {
-		c.tracker.active.Add(-1)
+		c.tracker.unregister(c.rec.id)
 	}
 	return c.PacketConn.Close()
 }

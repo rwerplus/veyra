@@ -5,7 +5,7 @@ import "github.com/vivaui/viva/gfx"
 func strokeIcon(cmds ...gfx.PathCommand) gfx.Icon {
 	return gfx.Icon{
 		ViewBox:  24,
-		Stroke:   1.9,
+		Stroke:   1.85,
 		Cap:      gfx.CapRound,
 		Join:     gfx.JoinRound,
 		Commands: cmds,
@@ -22,11 +22,9 @@ var (
 		gfx.LineTo(6, 17),
 		gfx.LineTo(4, 7),
 		gfx.ClosePath(),
-		gfx.MoveTo(12, 8),
+		gfx.MoveTo(8.5, 9.5),
 		gfx.LineTo(12, 16),
-		gfx.MoveTo(8.5, 11.5),
-		gfx.LineTo(12, 8),
-		gfx.LineTo(15.5, 11.5),
+		gfx.LineTo(15.5, 9.5),
 	)
 
 	IconDashboard = strokeIcon(
@@ -43,6 +41,12 @@ var (
 		gfx.MoveTo(7, 16), gfx.LineTo(8, 16),
 	)
 
+	IconSubscriptions = strokeIcon(
+		gfx.MoveTo(12, 4), gfx.LineTo(20, 8), gfx.LineTo(12, 12), gfx.LineTo(4, 8), gfx.ClosePath(),
+		gfx.MoveTo(4, 12.5), gfx.LineTo(12, 16.5), gfx.LineTo(20, 12.5),
+		gfx.MoveTo(4, 16.5), gfx.LineTo(12, 20.5), gfx.LineTo(20, 16.5),
+	)
+
 	IconRouting = strokeIcon(
 		gfx.MoveTo(4, 7), gfx.LineTo(10, 7), gfx.LineTo(14, 17), gfx.LineTo(20, 17),
 		gfx.MoveTo(17, 14), gfx.LineTo(20, 17), gfx.LineTo(17, 20),
@@ -51,10 +55,21 @@ var (
 		gfx.MoveTo(17, 4), gfx.LineTo(20, 7), gfx.LineTo(17, 10),
 	)
 
+	IconConnections = strokeIcon(
+		gfx.MoveTo(3, 12), gfx.LineTo(7, 12), gfx.LineTo(10, 5), gfx.LineTo(14, 19), gfx.LineTo(17, 12), gfx.LineTo(21, 12),
+	)
+
 	IconLogs = strokeIcon(
 		gfx.MoveTo(4, 5), gfx.LineTo(20, 5), gfx.LineTo(20, 19), gfx.LineTo(4, 19), gfx.ClosePath(),
 		gfx.MoveTo(8, 10), gfx.LineTo(11, 12.5), gfx.LineTo(8, 15),
 		gfx.MoveTo(13, 15), gfx.LineTo(17, 15),
+	)
+
+	IconTools = strokeIcon(
+		gfx.MoveTo(14.5, 6.5), gfx.LineTo(17.5, 9.5),
+		gfx.MoveTo(4.5, 19.5), gfx.LineTo(13, 11),
+		gfx.MoveTo(13, 11), gfx.QuadTo(12, 6.5, 16, 4.5),
+		gfx.MoveTo(19.5, 8), gfx.QuadTo(17.5, 12, 13, 11),
 	)
 
 	IconSettings = strokeIcon(
@@ -91,6 +106,17 @@ var (
 		gfx.MoveTo(14.8, 14.8), gfx.LineTo(20, 20),
 	)
 
+	IconPalette = strokeIcon(
+		gfx.MoveTo(12, 3.5),
+		gfx.QuadTo(20, 3.5, 20, 11),
+		gfx.QuadTo(20, 15, 16.5, 15),
+		gfx.LineTo(14.5, 15),
+		gfx.QuadTo(13, 15, 13, 16.5),
+		gfx.QuadTo(13, 20.5, 10.5, 20.5),
+		gfx.QuadTo(4, 20.5, 4, 12),
+		gfx.QuadTo(4, 3.5, 12, 3.5),
+	)
+
 	IconSun = strokeIcon(
 		gfx.MoveTo(12, 2.5), gfx.LineTo(12, 5),
 		gfx.MoveTo(12, 19), gfx.LineTo(12, 21.5),
@@ -120,6 +146,13 @@ var (
 		gfx.MoveTo(12, 4), gfx.LineTo(12, 15),
 		gfx.MoveTo(8, 11), gfx.LineTo(12, 15), gfx.LineTo(16, 11),
 		gfx.MoveTo(4, 17), gfx.LineTo(4, 20), gfx.LineTo(20, 20), gfx.LineTo(20, 17),
+	)
+
+	IconRefresh = strokeIcon(
+		gfx.MoveTo(19, 8), gfx.QuadTo(16.5, 4, 12, 4), gfx.QuadTo(6, 4, 5, 10),
+		gfx.MoveTo(19, 4), gfx.LineTo(19, 8), gfx.LineTo(15, 8),
+		gfx.MoveTo(5, 16), gfx.QuadTo(7.5, 20, 12, 20), gfx.QuadTo(18, 20, 19, 14),
+		gfx.MoveTo(5, 20), gfx.LineTo(5, 16), gfx.LineTo(9, 16),
 	)
 
 	IconSidebar = strokeIcon(

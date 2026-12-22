@@ -1,6 +1,7 @@
 package components
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/vivaui/viva/gfx"
@@ -45,6 +46,45 @@ func StatusPill(label string, fg, bg gfx.Color, showDot bool) ui.Box {
 	})
 }
 
+// TopTogglePill renders a prototype-style header toggle pill with track + sliding thumb.
+func TopTogglePill(label string, active bool, danger bool, t theme.Tokens, onToggle func()) ui.Box {
+	activeColor := t.Accent
+	activeBg := t.AccentSoft
+	if danger {
+		activeColor = t.Danger
+		activeBg = t.DangerSoft
+	}
+	bg := t.BgCard
+	border := t.Border
+	fg := t.TextSecondary
+	trackBg := t.BgSubtle
+	if active {
+		bg = activeBg
+		border = activeColor.WithAlpha(0.5)
+		fg = t.TextPrimary
+		trackBg = activeColor
+	}
+
+	b := ui.Row().Items(ui.Center).Gap(7).PadY(5).PadX(10).Radius(8).
+		Background(bg).Border(1, border).Shrink(0)
+	return Interactive(b, label, t, onToggle).Children(func() {
+		ui.Text(label).FontSize(11).Weight(gfx.WeightMedium).Color(fg)
+		track := ui.Row().Size(24, 14).Radius(999).Pad(2).Items(ui.Center).Background(trackBg).Shrink(0)
+		if active {
+			track = track.Justify(ui.End)
+		} else {
+			track = track.Justify(ui.Start)
+		}
+		track.Children(func() {
+			thumbColor := t.TextMuted
+			if active {
+				thumbColor = gfx.RGB(255, 255, 255)
+			}
+			ui.Row().Size(10, 10).Radius(999).Background(thumbColor)
+		})
+	})
+}
+
 // ProtocolBadge renders a high-contrast uppercase protocol tag (VLESS, HY2, TUIC, etc.).
 func ProtocolBadge(proto string, t theme.Tokens) ui.Box {
 	fg, bg := t.ProtocolStyle(proto)
@@ -53,7 +93,7 @@ func ProtocolBadge(proto string, t theme.Tokens) ui.Box {
 	})
 }
 
-// LatencyBadge renders a color-coded latency tag (<120ms green, <260ms amber, else red/muted).
+// LatencyBadge renders a color-coded Chinese latency tag (<120ms green, <260ms amber, else red/muted).
 func LatencyBadge(ms int, t theme.Tokens) ui.Box {
 	label, fg, bg := t.LatencyColor(ms)
 	return ui.Row().Items(ui.Center).PadY(3).PadX(8).Radius(6).Background(bg).Shrink(0).Children(func() {
@@ -61,7 +101,15 @@ func LatencyBadge(ms int, t theme.Tokens) ui.Box {
 	})
 }
 
-// StatCard renders a clean KPI telemetry card for the Dashboard.
+// ActionBadge renders a routing outbound badge (代理 / 直连 / 拦截).
+func ActionBadge(action string, t theme.Tokens) ui.Box {
+	label, fg, bg := t.ActionStyle(action)
+	return ui.Row().Items(ui.Center).PadY(3).PadX(8).Radius(6).Background(bg).Shrink(0).Children(func() {
+		ui.Text(label).FontSize(11).Weight(gfx.WeightSemibold).Color(fg)
+	})
+}
+
+// StatCard renders a clean KPI telemetry card.
 func StatCard(title, value, subtitle string, accent gfx.Color, t theme.Tokens) ui.Box {
 	return ui.Column().Grow(1).Gap(6).PadY(14).PadX(16).Radius(12).
 		Background(t.BgCard).Border(1, t.Border).Children(func() {
@@ -76,10 +124,10 @@ func StatCard(title, value, subtitle string, accent gfx.Color, t theme.Tokens) u
 
 // SectionCard wraps a titled content block with consistent Veyra card framing.
 func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), body func()) ui.Box {
-	return ui.Column().FillWidth().Gap(14).PadY(18).PadX(20).Radius(14).
+	return ui.Column().FillWidth().Gap(14).PadY(16).PadX(18).Radius(12).
 		Background(t.BgCard).Border(1, t.Border).Children(func() {
 		ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(12).Children(func() {
-			ui.Column().Gap(3).Grow(1).Children(func() {
+			ui.Column().Gap(2).Grow(1).Children(func() {
 				ui.Text(title).FontSize(14).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 				if subtitle != "" {
 					ui.Text(subtitle).FontSize(12).Color(t.TextSecondary)
@@ -97,7 +145,7 @@ func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), bod
 
 // SettingsRow renders a two-column preference row with title, description, and trailing control.
 func SettingsRow(title, description string, t theme.Tokens, control func()) ui.Box {
-	return ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(16).PadY(10).Children(func() {
+	return ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Gap(16).PadY(9).Children(func() {
 		ui.Column().Gap(2).Grow(1).Children(func() {
 			ui.Text(title).FontSize(13).Weight(gfx.WeightMedium).Color(t.TextPrimary)
 			if description != "" {
@@ -110,8 +158,8 @@ func SettingsRow(title, description string, t theme.Tokens, control func()) ui.B
 	})
 }
 
-// NavButton renders a sidebar navigation entry with active accent indicator and collapsed icon mode.
-func NavButton(label string, icon gfx.Icon, active, collapsed bool, t theme.Tokens, onClick func()) ui.Box {
+// NavButton renders a sidebar navigation entry with active accent indicator and optional badge count.
+func NavButton(label string, icon gfx.Icon, active, collapsed bool, badgeCount int, t theme.Tokens, onClick func()) ui.Box {
 	bg := gfx.Color{}
 	fg := t.TextSecondary
 	weight := gfx.WeightMedium
@@ -121,7 +169,7 @@ func NavButton(label string, icon gfx.Icon, active, collapsed bool, t theme.Toke
 		weight = gfx.WeightSemibold
 	}
 
-	b := ui.Row().FillWidth().Items(ui.Center).Gap(10).Radius(9).Background(bg)
+	b := ui.Row().FillWidth().Items(ui.Center).Justify(ui.Between).Gap(8).Radius(9).Background(bg)
 	if collapsed {
 		b = b.Justify(ui.Center).PadY(10).PadX(8)
 	} else {
@@ -129,22 +177,29 @@ func NavButton(label string, icon gfx.Icon, active, collapsed bool, t theme.Toke
 	}
 
 	return Interactive(b, label, t, onClick).Children(func() {
-		if active && !collapsed {
-			ui.Row().Size(3, 16).Radius(999).Background(t.Accent).Shrink(0)
-		}
-		ui.Icon(icon).Size(17, 17).Color(fg).Shrink(0)
-		if !collapsed {
-			ui.Text(label).FontSize(13).Weight(weight).Color(fg)
+		ui.Row().Items(ui.Center).Gap(10).Children(func() {
+			if active && !collapsed {
+				ui.Row().Size(3, 16).Radius(999).Background(t.Accent).Shrink(0)
+			}
+			ui.Icon(icon).Size(16, 16).Color(fg).Shrink(0)
+			if !collapsed {
+				ui.Text(label).FontSize(13).Weight(weight).Color(fg)
+			}
+		})
+		if !collapsed && badgeCount > 0 {
+			ui.Row().PadY(2).PadX(7).Radius(999).Background(t.BgSubtle).Shrink(0).Children(func() {
+				ui.Text(fmt.Sprintf("%d", badgeCount)).FontSize(10).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+			})
 		}
 	})
 }
 
 // IconButton renders a compact square/pill button with a vector icon and optional label.
 func IconButton(label string, icon gfx.Icon, showLabel bool, t theme.Tokens, onClick func()) ui.Box {
-	b := ui.Row().Items(ui.Center).Gap(6).PadY(7).PadX(10).Radius(8).
+	b := ui.Row().Items(ui.Center).Gap(6).PadY(6).PadX(9).Radius(8).
 		Background(t.BgSubtle).Border(1, t.Border).Shrink(0)
 	return Interactive(b, label, t, onClick).Children(func() {
-		ui.Icon(icon).Size(15, 15).Color(t.TextSecondary).Shrink(0)
+		ui.Icon(icon).Size(14, 14).Color(t.TextSecondary).Shrink(0)
 		if showLabel {
 			ui.Text(label).FontSize(12).Weight(gfx.WeightMedium).Color(t.TextPrimary)
 		}
@@ -153,9 +208,9 @@ func IconButton(label string, icon gfx.Icon, showLabel bool, t theme.Tokens, onC
 
 // EmptyState renders a centered placeholder card when no records exist yet.
 func EmptyState(title, desc string, t theme.Tokens, action func()) ui.Box {
-	return ui.Column().FillWidth().Items(ui.Center).Gap(10).PadY(36).PadX(24).Radius(14).
+	return ui.Column().FillWidth().Items(ui.Center).Gap(10).PadY(32).PadX(24).Radius(12).
 		Background(t.BgCard).Border(1, t.Border).Children(func() {
-		ui.Row().Size(44, 44).Radius(12).Center().
+		ui.Row().Size(42, 42).Radius(12).Center().
 			Background(t.AccentSoft).Children(func() {
 			ui.Icon(theme.IconProfiles).Size(20, 20).Color(t.AccentStrong)
 		})

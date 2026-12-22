@@ -47,6 +47,22 @@ type ImportResult struct {
 	Errors   []string          `json:"errors,omitempty"`
 }
 
+type PingReq struct {
+	ProfileIDs []int64 `json:"profile_ids,omitempty"`
+}
+
+type PingResult struct {
+	ProfileID int64  `json:"profile_id"`
+	LatencyMs int    `json:"latency_ms"`
+	Error     string `json:"error,omitempty"`
+}
+
+type UpdateSubResp struct {
+	Group    storage.Group `json:"group"`
+	Imported int           `json:"imported"`
+	Errors   []string      `json:"errors,omitempty"`
+}
+
 type PreviewRoutingReq struct {
 	ProfileID        int64 `json:"profile_id"`
 	RoutingProfileID int64 `json:"routing_profile_id"`
@@ -54,6 +70,46 @@ type PreviewRoutingReq struct {
 
 type PreviewRoutingResp struct {
 	JSON string `json:"json"`
+}
+
+type TestRuleReq struct {
+	RoutingProfileID int64  `json:"routing_profile_id"`
+	Target           string `json:"target"`
+}
+
+type TestRuleResp struct {
+	Target      string `json:"target"`
+	MatchedRule string `json:"matched_rule"`
+	Action      string `json:"action"`
+	Reason      string `json:"reason"`
+}
+
+type ActiveConnection struct {
+	ID            string `json:"id"`
+	Network       string `json:"network"`
+	Host          string `json:"host"`
+	Inbound       string `json:"inbound"`
+	Outbound      string `json:"outbound"`
+	Rule          string `json:"rule"`
+	UploadBytes   int64  `json:"upload_bytes"`
+	DownloadBytes int64  `json:"download_bytes"`
+	StartedAt     int64  `json:"started_at"`
+}
+
+type WARPEndpointResult struct {
+	Endpoint  string `json:"endpoint"`
+	LatencyMs int    `json:"latency_ms"`
+	Reachable bool   `json:"reachable"`
+	Error     string `json:"error,omitempty"`
+}
+
+type ServiceCheckResult struct {
+	Name      string `json:"name"`
+	URL       string `json:"url"`
+	Category  string `json:"category"`
+	Status    string `json:"status"` // "ok" | "blocked" | "error"
+	LatencyMs int    `json:"latency_ms"`
+	Detail    string `json:"detail"`
 }
 
 type EventSubReq struct {

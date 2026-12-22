@@ -81,9 +81,11 @@ func newHarness(t *testing.T) *testHarness {
 		Theme: &wb.Theme,
 	})
 	cfg := desktop.Configure(page, vivaapp.Config{
-		Title:  "Veyra Headless Test",
-		Width:  1180,
-		Height: 760,
+		Title:          "Veyra Headless Test",
+		Width:          1220,
+		Height:         780,
+		WindowMode:     vivaapp.WindowCustomTitlebar,
+		TitlebarHeight: 38,
 		OnMinimize: func(minimized bool) {
 			st.SetVisible(!minimized)
 		},
@@ -141,8 +143,8 @@ func (h *testHarness) clickLabel(t *testing.T, label string) {
 	}
 	cx := hit.Bounds.X + hit.Bounds.Width/2
 	cy := hit.Bounds.Y + hit.Bounds.Height/2
-	if cy < 0 || cy > 760 {
-		t.Fatalf("hit label %q rendered off-screen at y=%.1f (window height 760)", label, cy)
+	if cy < 0 || cy > 780 {
+		t.Fatalf("hit label %q rendered off-screen at y=%.1f (window height 780)", label, cy)
 	}
 	if err := h.driver.Click(cx, cy); err != nil {
 		t.Fatalf("click %q at (%.1f, %.1f): %v", label, cx, cy, err)
@@ -162,22 +164,24 @@ func (h *testHarness) hasText(substr string) bool {
 	return false
 }
 
-func TestDashboardStartupAndThemeSwitch(t *testing.T) {
+func TestFramelessStartupThemeAndAccentSwitch(t *testing.T) {
 	h := newHarness(t)
 
-	if !h.hasText("Veyra") {
-		t.Fatalf("expected Veyra brand header on dashboard")
+	if !h.hasText("Veyra") || !h.hasText("节点列表") {
+		t.Fatalf("expected Veyra Chinese header and 节点列表 page")
 	}
-	if !h.hasText("Live Throughput") {
-		t.Fatalf("expected Live Throughput chart section on dashboard")
-	}
-	if !h.wb.Tokens.IsDark {
-		t.Fatalf("expected default theme to be dark")
+	if !h.wb.Tokens.IsDark || h.wb.Tokens.AccentID != "cyan" {
+		t.Fatalf("expected default dark theme with cyan accent, got dark=%v accent=%q", h.wb.Tokens.IsDark, h.wb.Tokens.AccentID)
 	}
 
-	// Click top-bar quick theme toggle to switch Dark -> Light
-	h.clickLabel(t, "Switch to Light Theme")
+	// Cycle accent via top bar palette button (cyan -> emerald)
+	h.clickLabel(t, "切换主题色")
+	if got := h.store.Snapshot().Settings.AccentColor; got != "emerald" {
+		t.Fatalf("expected persisted AccentColor=emerald, got %q", got)
+	}
 
+	// Switch Dark -> Light via custom titlebar theme button
+	h.clickLabel(t, "切换浅色模式")
 	if h.wb.Tokens.IsDark {
 		t.Fatalf("expected theme tokens to switch to light")
 	}
@@ -186,14 +190,8 @@ func TestDashboardStartupAndThemeSwitch(t *testing.T) {
 	}
 }
 
-func TestImportShareLinksAndProfilesUI(t *testing.T) {
+func TestImportShareLinksAndInspectorDrawer(t *testing.T) {
 	h := newHarness(t)
-
-	// Navigate to Profiles via Sidebar
-	h.clickLabel(t, "Profiles")
-	if h.wb.ActivePage != layout.PageProfiles {
-		t.Fatalf("expected ActivePage=profiles, got %s", h.wb.ActivePage)
-	}
 
 	// Simulate multi-protocol clipboard payload (VLESS + Shadowsocks + Trojan)
 	h.clip = strings.Join([]string{
@@ -202,28 +200,26 @@ func TestImportShareLinksAndProfilesUI(t *testing.T) {
 		"trojan://mypassword@sg.example.com:443?sni=sg.example.com#SG-Trojan-03",
 	}, "\n")
 
-	h.clickLabel(t, "Paste Clipboard")
+	h.clickLabel(t, "剪贴板导入")
 
 	if got := len(h.store.Snapshot().Profiles); got != 3 {
 		t.Fatalf("expected 3 imported profiles, got %d", got)
 	}
 	if !h.hasText("HK-VLESS-01") || !h.hasText("JP-SS-02") || !h.hasText("SG-Trojan-03") {
-		t.Fatalf("expected all 3 imported profiles to render in Card Grid view")
+		t.Fatalf("expected all 3 imported profiles to render in table view")
 	}
 
-	// Switch to dense Table view
-	h.clickLabel(t, "Table")
-	if !h.wb.ProfilesState.TableMode {
-		t.Fatalf("expected TableMode=true after clicking Table")
-	}
-	if !h.hasText("ENDPOINT") {
-		t.Fatalf("expected table header ENDPOINT to render in Table view")
+	// Switch to Card Grid view
+	h.clickLabel(t, "卡片视图")
+	if !h.wb.ProfilesState.CardView {
+		t.Fatalf("expected CardView=true after clicking 卡片视图")
 	}
 
-	// Open slide-out Inspector Drawer and preview compiled sing-box JSON
-	h.clickLabel(t, "Inspect")
-	if !h.wb.ProfilesState.DrawerOpen {
-		t.Fatalf("expected Profile Inspector drawer to open")
+	// Switch back to Table view and open Inspector Drawer
+	h.clickLabel(t, "列表视图")
+	h.clickLabel(t, "详情")
+	if !h.wb.ProfilesState.InspectorOpen {
+		t.Fatalf("expected Inspector drawer to open")
 	}
 	h.clickLabel(t, "sing-box JSON")
 	if !strings.Contains(h.wb.ProfilesState.PreviewJSON, `"outbounds"`) {
@@ -231,38 +227,51 @@ func TestImportShareLinksAndProfilesUI(t *testing.T) {
 	}
 }
 
-func TestSimpleAdvancedModeAndCommandPalette(t *testing.T) {
+func TestSevenPagesNavigationAndCommandPalette(t *testing.T) {
 	h := newHarness(t)
 
-	// Simple mode by default: Routing & Live Logs must be hidden from sidebar
-	if _, ok := h.findHit(t, "Routing & DNS"); ok {
-		t.Fatalf("Routing & DNS should be hidden in Simple mode")
-	}
-	if _, ok := h.findHit(t, "Live Logs"); ok {
-		t.Fatalf("Live Logs should be hidden in Simple mode")
-	}
-
-	// Click pinned sidebar bottom button (verifies viewport layout fix: button is inside 760px!)
-	h.clickLabel(t, "Toggle Workspace Mode")
-
-	if !h.store.Snapshot().Settings.ExpertMode {
-		t.Fatalf("expected ExpertMode=true after toggling workspace mode")
-	}
-	if _, ok := h.findHit(t, "Routing & DNS"); !ok {
-		t.Fatalf("expected Routing & DNS nav item in Advanced mode")
-	}
-	if _, ok := h.findHit(t, "Live Logs"); !ok {
-		t.Fatalf("expected Live Logs nav item in Advanced mode")
+	pages := []struct {
+		nav      string
+		expected layout.PageID
+		marker   string
+	}{
+		{"订阅管理", layout.PageSubscriptions, "订阅与节点分组"},
+		{"路由规则", layout.PageRouting, "实时规则测试器"},
+		{"连接监控", layout.PageConnections, "活跃连接列表"},
+		{"运行日志", layout.PageLogs, "核心与守护进程实时日志"},
+		{"实用工具", layout.PageTools, "WARP 端点优选"},
+		{"系统设置", layout.PageSettings, "外观与主题强调色"},
+		{"节点列表", layout.PageProfiles, "实时吞吐速率"},
 	}
 
-	// Navigate to Routing & DNS and Live Logs
-	h.clickLabel(t, "Routing & DNS")
-	if !h.hasText("Packet Routing Pipeline") {
-		t.Fatalf("expected Routing page content to render")
+	for _, tc := range pages {
+		h.clickLabel(t, tc.nav)
+		if h.wb.ActivePage != tc.expected {
+			t.Fatalf("after clicking %q: expected ActivePage=%s, got %s", tc.nav, tc.expected, h.wb.ActivePage)
+		}
+		if !h.hasText(tc.marker) {
+			t.Fatalf("after clicking %q: expected page marker %q", tc.nav, tc.marker)
+		}
 	}
-	h.clickLabel(t, "Live Logs")
-	if !h.hasText("Core & Daemon Logs") {
-		t.Fatalf("expected Logs page content to render")
+
+	// Verify pinned sidebar bottom collapse toggle is inside viewport
+	h.clickLabel(t, "收起侧栏")
+	if !h.wb.SidebarCollapsed {
+		t.Fatalf("expected SidebarCollapsed=true")
+	}
+	h.clickLabel(t, "展开侧栏")
+	if h.wb.SidebarCollapsed {
+		t.Fatalf("expected SidebarCollapsed=false")
+	}
+
+	// Verify top header status toggle pills work end-to-end
+	h.clickLabel(t, "TUN 模式")
+	if !h.store.Snapshot().Status.TUNEnabled {
+		t.Fatalf("expected TUNEnabled=true after clicking TUN 模式 pill")
+	}
+	h.clickLabel(t, "断网保护")
+	if !h.store.Snapshot().Status.KillSwitch {
+		t.Fatalf("expected KillSwitch=true after clicking 断网保护 pill")
 	}
 
 	// Trigger cross-platform Ctrl+K / Cmd+K Command Palette via ShortcutChord
@@ -277,20 +286,18 @@ func TestSimpleAdvancedModeAndCommandPalette(t *testing.T) {
 		t.Fatalf("paint after Primary+K: %v", err)
 	}
 	if !h.wb.CommandOpen {
-		t.Fatalf("expected Command Palette modal to open on Primary+K")
+		t.Fatalf("expected Chinese Command Palette modal to open on Primary+K")
 	}
 }
 
 func TestVisibilityAwareIdleSubscription(t *testing.T) {
 	h := newHarness(t)
 
-	// Foreground initial state: high-frequency stats & logs enabled
 	snap := h.store.Snapshot()
 	if !snap.Visible || !snap.LastSubReq.IncludeTrafficStats || !snap.LastSubReq.IncludeLogs {
 		t.Fatalf("expected foreground stream to include traffic & logs, got %+v", snap.LastSubReq)
 	}
 
-	// Minimize window -> triggers OnMinimize(true) -> unsubscribes high-frequency telemetry
 	if err := h.driver.SetMinimized(true); err != nil {
 		t.Fatalf("SetMinimized(true): %v", err)
 	}
@@ -299,10 +306,9 @@ func TestVisibilityAwareIdleSubscription(t *testing.T) {
 		t.Fatalf("expected store Visible=false when minimized")
 	}
 	if snapHidden.LastSubReq.IncludeTrafficStats || snapHidden.LastSubReq.IncludeLogs {
-		t.Fatalf("expected high-frequency traffic & log subscriptions to be disabled when minimized (0%% idle CPU invariant), got %+v", snapHidden.LastSubReq)
+		t.Fatalf("expected high-frequency traffic & log subscriptions to be disabled when minimized, got %+v", snapHidden.LastSubReq)
 	}
 
-	// Restore window -> resumes foreground telemetry streaming
 	if err := h.driver.SetMinimized(false); err != nil {
 		t.Fatalf("SetMinimized(false): %v", err)
 	}

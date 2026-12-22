@@ -24,12 +24,24 @@ type Backend interface {
 	StopCore(ctx context.Context) error
 	SetProxyMode(ctx context.Context, req api.ProxyModeReq) (*api.RuntimeStatus, error)
 	ListGroups(ctx context.Context) ([]storage.Group, error)
+	SaveGroup(ctx context.Context, g storage.Group) (*storage.Group, error)
+	DeleteGroup(ctx context.Context, id int64) error
+	UpdateSubscription(ctx context.Context, groupID int64) (*api.UpdateSubResp, error)
 	ListProfiles(ctx context.Context, groupID int64) ([]storage.Profile, error)
 	SaveProfile(ctx context.Context, p storage.Profile) (*storage.Profile, error)
 	DeleteProfile(ctx context.Context, id int64) error
 	ImportContent(ctx context.Context, req api.ImportReq) (*api.ImportResult, error)
+	PingProfiles(ctx context.Context, req api.PingReq) ([]api.PingResult, error)
 	ListRoutingProfiles(ctx context.Context) ([]storage.RoutingProfile, error)
+	ListRoutingRules(ctx context.Context, routingProfileID int64) ([]storage.RoutingRule, error)
+	SaveRoutingRule(ctx context.Context, rule storage.RoutingRule) (*storage.RoutingRule, error)
+	DeleteRoutingRule(ctx context.Context, id int64) error
+	TestRule(ctx context.Context, req api.TestRuleReq) (*api.TestRuleResp, error)
 	PreviewRoutingJSON(ctx context.Context, req api.PreviewRoutingReq) (string, error)
+	ListConnections(ctx context.Context) ([]api.ActiveConnection, error)
+	CloseConnection(ctx context.Context, id string) error
+	ScanWARP(ctx context.Context) ([]api.WARPEndpointResult, error)
+	CheckServices(ctx context.Context) ([]api.ServiceCheckResult, error)
 	GetSettings(ctx context.Context) (storage.GlobalSettings, error)
 	UpdateSettings(ctx context.Context, s storage.GlobalSettings) error
 	GetRecentLogs(ctx context.Context) ([]api.LogEntry, error)
@@ -43,6 +55,10 @@ type Snapshot struct {
 	Groups          []storage.Group
 	Profiles        []storage.Profile
 	RoutingProfiles []storage.RoutingProfile
+	RoutingRules    []storage.RoutingRule
+	Connections     []api.ActiveConnection
+	WARPResults     []api.WARPEndpointResult
+	ServiceResults  []api.ServiceCheckResult
 	Logs            []api.LogEntry
 	DownloadSeries  []float32
 	UploadSeries    []float32
@@ -62,6 +78,10 @@ type Store struct {
 	groups          []storage.Group
 	profiles        []storage.Profile
 	routingProfiles []storage.RoutingProfile
+	routingRules    []storage.RoutingRule
+	connections     []api.ActiveConnection
+	warpResults     []api.WARPEndpointResult
+	serviceResults  []api.ServiceCheckResult
 	logs            []api.LogEntry
 	dlHistory       []float32
 	ulHistory       []float32
@@ -110,6 +130,14 @@ func (s *Store) Snapshot() Snapshot {
 	copy(profiles, s.profiles)
 	routing := make([]storage.RoutingProfile, len(s.routingProfiles))
 	copy(routing, s.routingProfiles)
+	rules := make([]storage.RoutingRule, len(s.routingRules))
+	copy(rules, s.routingRules)
+	conns := make([]api.ActiveConnection, len(s.connections))
+	copy(conns, s.connections)
+	warpRes := make([]api.WARPEndpointResult, len(s.warpResults))
+	copy(warpRes, s.warpResults)
+	svcRes := make([]api.ServiceCheckResult, len(s.serviceResults))
+	copy(svcRes, s.serviceResults)
 	logs := make([]api.LogEntry, len(s.logs))
 	copy(logs, s.logs)
 	dl := make([]float32, len(s.dlHistory))
@@ -123,6 +151,10 @@ func (s *Store) Snapshot() Snapshot {
 		Groups:          groups,
 		Profiles:        profiles,
 		RoutingProfiles: routing,
+		RoutingRules:    rules,
+		Connections:     conns,
+		WARPResults:     warpRes,
+		ServiceResults:  svcRes,
 		Logs:            logs,
 		DownloadSeries:  dl,
 		UploadSeries:    ul,
@@ -132,7 +164,7 @@ func (s *Store) Snapshot() Snapshot {
 	}
 }
 
-// RefreshAll pulls initial status, settings, groups, profiles, routing presets, and logs.
+// RefreshAll pulls initial status, settings, groups, profiles, routing presets/rules, connections, and logs.
 func (s *Store) RefreshAll(ctx context.Context) error {
 	st, err := s.backend.GetStatus(ctx)
 	if err != nil {
@@ -159,6 +191,12 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 		s.setError(err)
 		return err
 	}
+	activeRID := settings.ActiveRoutingID
+	if activeRID <= 0 && len(routing) > 0 {
+		activeRID = routing[0].ID
+	}
+	rules, _ := s.backend.ListRoutingRules(ctx, activeRID)
+	conns, _ := s.backend.ListConnections(ctx)
 	logs, _ := s.backend.GetRecentLogs(ctx)
 
 	s.mu.Lock()
@@ -167,6 +205,8 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 	s.groups = groups
 	s.profiles = profiles
 	s.routingProfiles = routing
+	s.routingRules = rules
+	s.connections = conns
 	if len(logs) > MaxUILogLines {
 		logs = logs[len(logs)-MaxUILogLines:]
 	}
@@ -175,6 +215,29 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 	s.mu.Unlock()
 
 	s.notify()
+	return nil
+}
+
+// RefreshConnections fetches live active connections from the daemon.
+func (s *Store) RefreshConnections(ctx context.Context) error {
+	conns, err := s.backend.ListConnections(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.connections = conns
+	s.mu.Unlock()
+	s.notify()
+	return nil
+}
+
+// CloseConnection terminates an active connection and refreshes the list.
+func (s *Store) CloseConnection(ctx context.Context, id string) error {
+	if err := s.backend.CloseConnection(ctx, id); err != nil {
+		s.setError(err)
+		return err
+	}
+	_ = s.RefreshConnections(ctx)
 	return nil
 }
 
@@ -356,6 +419,7 @@ func (s *Store) StopCore(ctx context.Context) error {
 		s.status.Running = false
 		s.status.SystemProxy = false
 	}
+	s.connections = nil
 	s.lastErr = ""
 	s.mu.Unlock()
 	s.notify()
@@ -376,7 +440,7 @@ func (s *Store) ToggleConnection(ctx context.Context) (connected bool, name stri
 		targetID = snap.Profiles[0].ID
 	}
 	if targetID <= 0 {
-		return false, "", fmt.Errorf("no profiles available; import a share link first")
+		return false, "", fmt.Errorf("当前没有可用节点，请先导入链接或添加订阅")
 	}
 	st, err := s.StartProfile(ctx, targetID)
 	if err != nil {
@@ -403,16 +467,89 @@ func (s *Store) SetProxyMode(ctx context.Context, req api.ProxyModeReq) error {
 	return nil
 }
 
+// SaveGroup creates or updates a profile group / subscription and refreshes groups.
+func (s *Store) SaveGroup(ctx context.Context, g storage.Group) (*storage.Group, error) {
+	saved, err := s.backend.SaveGroup(ctx, g)
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	if groups, err := s.backend.ListGroups(ctx); err == nil {
+		s.mu.Lock()
+		s.groups = groups
+		s.lastErr = ""
+		s.mu.Unlock()
+		s.notify()
+	}
+	return saved, nil
+}
+
+// DeleteGroup removes a group and refreshes groups & profiles.
+func (s *Store) DeleteGroup(ctx context.Context, id int64) error {
+	if err := s.backend.DeleteGroup(ctx, id); err != nil {
+		s.setError(err)
+		return err
+	}
+	groups, _ := s.backend.ListGroups(ctx)
+	profiles, _ := s.backend.ListProfiles(ctx, 0)
+	s.mu.Lock()
+	s.groups = groups
+	s.profiles = profiles
+	s.lastErr = ""
+	s.mu.Unlock()
+	s.notify()
+	return nil
+}
+
+// UpdateSubscription fetches remote subscription nodes for a group and refreshes local state.
+func (s *Store) UpdateSubscription(ctx context.Context, groupID int64) (*api.UpdateSubResp, error) {
+	resp, err := s.backend.UpdateSubscription(ctx, groupID)
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	groups, _ := s.backend.ListGroups(ctx)
+	profiles, _ := s.backend.ListProfiles(ctx, 0)
+	s.mu.Lock()
+	if groups != nil {
+		s.groups = groups
+	}
+	if profiles != nil {
+		s.profiles = profiles
+	}
+	s.lastErr = ""
+	s.mu.Unlock()
+	s.notify()
+	return resp, nil
+}
+
 // ImportContent imports one or more share URIs / Base64 subscription blobs into the target group.
 func (s *Store) ImportContent(ctx context.Context, groupID int64, content string) (*api.ImportResult, error) {
 	content = strings.TrimSpace(content)
 	if content == "" {
-		return nil, fmt.Errorf("paste a share link or subscription payload first")
+		return nil, fmt.Errorf("请先粘贴分享链接或订阅内容")
 	}
 	res, err := s.backend.ImportContent(ctx, api.ImportReq{
 		GroupID: groupID,
 		Content: content,
 	})
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	if list, err := s.backend.ListProfiles(ctx, 0); err == nil {
+		s.mu.Lock()
+		s.profiles = list
+		s.lastErr = ""
+		s.mu.Unlock()
+		s.notify()
+	}
+	return res, nil
+}
+
+// PingProfiles runs concurrent TCP latency tests and refreshes the profile list.
+func (s *Store) PingProfiles(ctx context.Context, ids []int64) ([]api.PingResult, error) {
+	res, err := s.backend.PingProfiles(ctx, api.PingReq{ProfileIDs: ids})
 	if err != nil {
 		s.setError(err)
 		return nil, err
@@ -460,7 +597,7 @@ func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 	return nil
 }
 
-// SelectRouting updates the active routing preset and hot-reloads if currently connected.
+// SelectRouting updates the active routing preset, refreshes its rules, and hot-reloads if currently connected.
 func (s *Store) SelectRouting(ctx context.Context, routingID int64) error {
 	snap := s.Snapshot()
 	next := snap.Settings
@@ -468,11 +605,64 @@ func (s *Store) SelectRouting(ctx context.Context, routingID int64) error {
 	if err := s.UpdateSettings(ctx, next); err != nil {
 		return err
 	}
+	if rules, err := s.backend.ListRoutingRules(ctx, routingID); err == nil {
+		s.mu.Lock()
+		s.routingRules = rules
+		s.mu.Unlock()
+		s.notify()
+	}
 	if snap.Status.Running && snap.Status.ActiveProfileID > 0 {
 		_, err := s.StartProfile(ctx, snap.Status.ActiveProfileID)
 		return err
 	}
 	return nil
+}
+
+// SaveRoutingRule persists a routing rule and refreshes active routing rules.
+func (s *Store) SaveRoutingRule(ctx context.Context, rule storage.RoutingRule) (*storage.RoutingRule, error) {
+	saved, err := s.backend.SaveRoutingRule(ctx, rule)
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	if rules, err := s.backend.ListRoutingRules(ctx, saved.RoutingProfileID); err == nil {
+		s.mu.Lock()
+		s.routingRules = rules
+		s.lastErr = ""
+		s.mu.Unlock()
+		s.notify()
+	}
+	return saved, nil
+}
+
+// DeleteRoutingRule deletes a routing rule and refreshes active routing rules.
+func (s *Store) DeleteRoutingRule(ctx context.Context, id int64) error {
+	if err := s.backend.DeleteRoutingRule(ctx, id); err != nil {
+		s.setError(err)
+		return err
+	}
+	s.mu.RLock()
+	rid := s.settings.ActiveRoutingID
+	s.mu.RUnlock()
+	if rules, err := s.backend.ListRoutingRules(ctx, rid); err == nil {
+		s.mu.Lock()
+		s.routingRules = rules
+		s.lastErr = ""
+		s.mu.Unlock()
+		s.notify()
+	}
+	return nil
+}
+
+// TestRule evaluates a target domain/IP against the active routing preset.
+func (s *Store) TestRule(ctx context.Context, target string) (*api.TestRuleResp, error) {
+	s.mu.RLock()
+	rid := s.settings.ActiveRoutingID
+	s.mu.RUnlock()
+	return s.backend.TestRule(ctx, api.TestRuleReq{
+		RoutingProfileID: rid,
+		Target:           target,
+	})
 }
 
 // PreviewRoutingJSON compiles the selected profile + active routing preset to sing-box JSON.
@@ -484,6 +674,36 @@ func (s *Store) PreviewRoutingJSON(ctx context.Context, profileID int64) (string
 		ProfileID:        profileID,
 		RoutingProfileID: routingID,
 	})
+}
+
+// ScanWARP probes Cloudflare WARP endpoints concurrently and stores results.
+func (s *Store) ScanWARP(ctx context.Context) ([]api.WARPEndpointResult, error) {
+	res, err := s.backend.ScanWARP(ctx)
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	s.mu.Lock()
+	s.warpResults = res
+	s.lastErr = ""
+	s.mu.Unlock()
+	s.notify()
+	return res, nil
+}
+
+// CheckServices probes AI/Streaming/Network endpoints concurrently and stores results.
+func (s *Store) CheckServices(ctx context.Context) ([]api.ServiceCheckResult, error) {
+	res, err := s.backend.CheckServices(ctx)
+	if err != nil {
+		s.setError(err)
+		return nil, err
+	}
+	s.mu.Lock()
+	s.serviceResults = res
+	s.lastErr = ""
+	s.mu.Unlock()
+	s.notify()
+	return res, nil
 }
 
 // UpdateSettings persists GlobalSettings via IPC and updates local store immediately.
