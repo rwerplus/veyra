@@ -11,16 +11,16 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/command"
 
-	"vthrone/internal/api"
-	"vthrone/internal/storage"
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/pages/dashboard"
-	"vthrone/internal/ui/pages/logs"
-	"vthrone/internal/ui/pages/profiles"
-	"vthrone/internal/ui/pages/routing"
-	"vthrone/internal/ui/pages/settings"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/api"
+	"veyra/internal/storage"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/pages/dashboard"
+	"veyra/internal/ui/pages/logs"
+	"veyra/internal/ui/pages/profiles"
+	"veyra/internal/ui/pages/routing"
+	"veyra/internal/ui/pages/settings"
+	"veyra/internal/ui/theme"
 )
 
 // PageID identifies the active workspace view.
@@ -41,7 +41,7 @@ type cmdEntry struct {
 	run      func()
 }
 
-// Workbench is the root VThrone desktop UI controller and renderer.
+// Workbench is the root Veyra desktop UI controller and renderer.
 type Workbench struct {
 	Store         *store.Store
 	ClipboardText func() (string, error)
@@ -63,7 +63,7 @@ type Workbench struct {
 	SettingsState  settings.State
 }
 
-// NewWorkbench initializes the VThrone 3-pane workbench bound to the Store.
+// NewWorkbench initializes the Veyra 3-pane workbench bound to the Store.
 func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDarkFn func() bool) *Workbench {
 	if systemDarkFn == nil {
 		systemDarkFn = func() bool { return true }
@@ -192,7 +192,7 @@ func (wb *Workbench) rebuildCommandResults(query string) {
 	}
 }
 
-// View renders the entire VThrone desktop window (called on every Viva frame).
+// View renders the entire Veyra desktop window (called on every Viva frame).
 func (wb *Workbench) View() {
 	snap := wb.Store.Snapshot()
 	wb.syncTheme(snap.Settings.ThemeMode)
@@ -277,7 +277,7 @@ func (wb *Workbench) renderTopBar(snap store.Snapshot, t theme.Tokens) {
 				ui.Icon(theme.IconLogo).Size(17, 17).Color(t.TextOnAccent)
 			})
 			ui.Column().Gap(1).Children(func() {
-				ui.Text("VThrone").FontSize(14).Weight(gfx.WeightBold).Color(t.TextPrimary)
+				ui.Text("Veyra").FontSize(14).Weight(gfx.WeightBold).Color(t.TextPrimary)
 				ui.Text("Pure-Go Sing-Box Workstation").FontSize(10).Color(t.TextMuted)
 			})
 

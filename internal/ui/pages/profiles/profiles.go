@@ -8,10 +8,10 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"vthrone/internal/storage"
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/storage"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
 )
 
 // Actions defines callbacks invoked by the Profiles page.

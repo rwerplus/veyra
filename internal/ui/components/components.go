@@ -6,7 +6,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"vthrone/internal/ui/theme"
+	"veyra/internal/ui/theme"
 )
 
 // Interactive decorates a clickable Viva box with a deterministic hit ID,
@@ -74,7 +74,7 @@ func StatCard(title, value, subtitle string, accent gfx.Color, t theme.Tokens) u
 	})
 }
 
-// SectionCard wraps a titled content block with consistent VThrone card framing.
+// SectionCard wraps a titled content block with consistent Veyra card framing.
 func SectionCard(title, subtitle string, t theme.Tokens, headerRight func(), body func()) ui.Box {
 	return ui.Column().FillWidth().Gap(14).PadY(18).PadX(20).Radius(14).
 		Background(t.BgCard).Border(1, t.Border).Children(func() {

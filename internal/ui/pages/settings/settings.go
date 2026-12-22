@@ -9,10 +9,10 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"vthrone/internal/storage"
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/storage"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
 )
 
 // Actions defines callbacks invoked when user preferences change.
@@ -188,7 +188,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				proxyDriver := "gsettings (GNOME / Linux)"
 				switch runtime.GOOS {
 				case "windows":
-					ipcDesc = `Windows Named Pipe (\\.\pipe\vthrone-daemon) + 256-bit Bearer Token`
+					ipcDesc = `Windows Named Pipe (\\.\pipe\veyra-daemon) + 256-bit Bearer Token`
 					proxyDriver = "WinINET Registry + InternetSetOptionW Live Refresh"
 				case "darwin":
 					ipcDesc = "Unix Domain Socket (0600) + 256-bit Bearer Token"
@@ -198,7 +198,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 				ui.Column().FillWidth().Gap(8).Children(func() {
 					infoLine("IPC Transport", ipcDesc, t)
 					infoLine("System Proxy Driver", proxyDriver, t)
-					infoLine("Embedded Core", "sing-box (isolated `vthrone daemon` process)", t)
+					infoLine("Embedded Core", "sing-box (isolated `veyra daemon` process)", t)
 					infoLine("Storage Engine", "Pure-Go SQLite (modernc.org/sqlite, WAL mode, zero CGO)", t)
 				})
 			},

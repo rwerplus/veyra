@@ -8,10 +8,10 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"vthrone/internal/api"
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/api"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
 )
 
 // Actions defines callbacks for the Logs page.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"vthrone/internal/parser"
-	"vthrone/internal/storage"
+	"veyra/internal/parser"
+	"veyra/internal/storage"
 )
 
 func TestBuildAndValidateAllProtocols(t *testing.T) {

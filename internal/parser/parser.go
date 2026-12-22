@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"vthrone/internal/storage"
+	"veyra/internal/storage"
 )
 
 // ParseBatch parses a multi-line text block (or base64-encoded subscription payload)

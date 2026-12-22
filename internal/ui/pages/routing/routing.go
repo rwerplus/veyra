@@ -7,9 +7,9 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
 )
 
 // Actions defines callbacks from the Routing page.
@@ -22,7 +22,7 @@ func View(snap store.Snapshot, t theme.Tokens, act Actions) {
 	ui.Column().FillWidth().Gap(16).Children(func() {
 		vcomp.SectionCard(
 			"Routing & DNS Presets",
-			"Select how VThrone routes traffic through sing-box. Changes hot-reload automatically when connected.",
+			"Select how Veyra routes traffic through sing-box. Changes hot-reload automatically when connected.",
 			t,
 			func() {
 				vcomp.StatusPill(fmt.Sprintf("%d Presets", len(snap.RoutingProfiles)), t.AccentStrong, t.AccentSoft, false)

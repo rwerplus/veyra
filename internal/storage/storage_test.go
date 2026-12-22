@@ -9,7 +9,7 @@ import (
 
 func TestOpenWALAndForeignKeys(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "vthrone.db")
+	dbPath := filepath.Join(t.TempDir(), "veyra.db")
 
 	repo, err := Open(ctx, dbPath)
 	if err != nil {

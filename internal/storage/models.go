@@ -112,7 +112,7 @@ type GlobalSettings struct {
 	MinimizeToTrayOnClose bool     `json:"minimize_to_tray_on_close"`
 }
 
-// DefaultSettings returns sensible out-of-the-box VThrone defaults.
+// DefaultSettings returns sensible out-of-the-box Veyra defaults.
 func DefaultSettings() GlobalSettings {
 	return GlobalSettings{
 		MixedListenAddr:       "127.0.0.1",

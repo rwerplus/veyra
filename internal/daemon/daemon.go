@@ -14,12 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"vthrone/internal/api"
-	"vthrone/internal/core/builder"
-	"vthrone/internal/core/singbox"
-	"vthrone/internal/parser"
-	"vthrone/internal/platform/sysproxy"
-	"vthrone/internal/storage"
+	"veyra/internal/api"
+	"veyra/internal/core/builder"
+	"veyra/internal/core/singbox"
+	"veyra/internal/parser"
+	"veyra/internal/platform/sysproxy"
+	"veyra/internal/storage"
 )
 
 const maxLogRingSize = 5000
@@ -70,7 +70,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		opts.Endpoint = api.DefaultEndpoint(opts.Endpoint.DataDir)
 	}
 	if opts.DBPath == "" {
-		opts.DBPath = filepath.Join(opts.Endpoint.DataDir, "vthrone.db")
+		opts.DBPath = filepath.Join(opts.Endpoint.DataDir, "veyra.db")
 	}
 	if opts.SysProxy == nil {
 		opts.SysProxy = sysproxy.NewSystemManager()
@@ -100,7 +100,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.engine = singbox.NewEngine(func(level, msg string) {
 		d.appendLog(level, "sing-box", msg)
 	})
-	d.appendLog("info", "daemon", "VThrone Core Daemon initialized")
+	d.appendLog("info", "daemon", "Veyra Core Daemon initialized")
 	return d, nil
 }
 

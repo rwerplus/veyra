@@ -2,7 +2,13 @@ node_modules/
 build/
 dist/
 coverage/
+.aistudio/
 .DS_Store
 *.log
+*.db
+*.db-wal
+*.db-shm
+*.sock
+ipc.token
 .env*
 !.env.example

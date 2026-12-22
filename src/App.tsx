@@ -221,7 +221,7 @@ export default function App() {
             <Shield className="w-4 h-4" />
           </div>
           <div>
-            <div className="text-sm font-bold leading-tight">VThrone</div>
+            <div className="text-sm font-bold leading-tight">Veyra</div>
             <div className={`text-[11px] leading-tight ${mutedText}`}>Pure-Go Viva + sing-box Desktop Preview</div>
           </div>
           <span
@@ -335,7 +335,7 @@ export default function App() {
                           {activeProfile.protocol}
                         </span>
                       )}
-                      <span className={`text-xs ${mutedText}`}>Built binary: ./dist/vthrone (33 MB)</span>
+                      <span className={`text-xs ${mutedText}`}>Built binary: ./dist/veyra (33 MB)</span>
                     </div>
                     <h1 className="text-2xl font-bold tracking-tight">{activeProfile?.name ?? 'Ready to Connect'}</h1>
                     <p className={`text-xs font-mono ${mutedText}`}>
@@ -430,10 +430,10 @@ export default function App() {
                 <h2 className="text-sm font-semibold">Native Go Binary & Cross-Platform Commands</h2>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                   {[
-                    { label: 'Run Native Desktop GUI', cmd: './dist/vthrone' },
+                    { label: 'Run Native Desktop GUI', cmd: './dist/veyra' },
                     { label: 'Run All Tests (-race)', cmd: 'go test -race -p 1 ./... ' },
-                    { label: 'Build Windows Native EXE', cmd: 'GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/vthrone.exe ./cmd/vthrone' },
-                    { label: 'CLI Status & Import', cmd: './dist/vthrone ctl status && ./dist/vthrone ctl list' },
+                    { label: 'Build Windows Native EXE', cmd: 'GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/veyra.exe ./cmd/veyra' },
+                    { label: 'CLI Status & Import', cmd: './dist/veyra ctl status && ./dist/veyra ctl list' },
                   ].map((item) => (
                     <div key={item.label} className={`rounded-xl border p-3 flex items-center justify-between gap-3 ${subtle}`}>
                       <div className="min-w-0">
@@ -634,7 +634,7 @@ export default function App() {
           {page === 'logs' && (
             <div className={`rounded-xl border p-4 font-mono text-xs space-y-2 ${card}`}>
               {[
-                { ts: '05:02:11', lvl: 'INFO', src: 'daemon', msg: 'VThrone Core Daemon initialized (isolated process, Bearer IPC active)' },
+                { ts: '05:02:11', lvl: 'INFO', src: 'daemon', msg: 'Veyra Core Daemon initialized (isolated process, Bearer IPC active)' },
                 { ts: '05:02:12', lvl: 'INFO', src: 'sing-box', msg: `inbound/mixed[mixed-in]: tcp server started at 127.0.0.1:${mixedPort}` },
                 { ts: '05:02:12', lvl: 'INFO', src: 'sysproxy', msg: `system proxy applied (${sysProxy ? 'enabled' : 'disabled'})` },
                 { ts: '05:02:15', lvl: 'INFO', src: 'gui', msg: 'visibility-aware telemetry stream subscribed (interval=1000ms)' },
@@ -678,7 +678,7 @@ export default function App() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs pt-2">
                 <div className={`p-3 rounded-lg border ${subtle}`}>
                   <div className={`font-semibold ${mutedText}`}>Windows Primary Transport</div>
-                  <div className="font-mono mt-0.5">\\.\pipe\vthrone-daemon + WinINET Live Refresh</div>
+                  <div className="font-mono mt-0.5">\\.\pipe\veyra-daemon + WinINET Live Refresh</div>
                 </div>
                 <div className={`p-3 rounded-lg border ${subtle}`}>
                   <div className={`font-semibold ${mutedText}`}>macOS / Linux Unified Transport</div>

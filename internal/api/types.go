@@ -1,6 +1,6 @@
 package api
 
-import "vthrone/internal/storage"
+import "veyra/internal/storage"
 
 type RuntimeStatus struct {
 	Running         bool   `json:"running"`

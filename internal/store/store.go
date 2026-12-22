@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"vthrone/internal/api"
-	"vthrone/internal/storage"
+	"veyra/internal/api"
+	"veyra/internal/storage"
 )
 
 const (

@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"vthrone/internal/api"
+	"veyra/internal/api"
 )
 
 func Run(ctx context.Context, args []string, stdout io.Writer) error {
@@ -21,7 +21,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 	ep := api.DefaultEndpoint("")
 	token, err := api.ReadToken(ep.TokenPath)
 	if err != nil {
-		return fmt.Errorf("cannot read daemon IPC token (%s): %w (is `vthrone daemon` running?)", ep.TokenPath, err)
+		return fmt.Errorf("cannot read daemon IPC token (%s): %w (is `veyra daemon` running?)", ep.TokenPath, err)
 	}
 	client := api.NewClient(ep.Address, token)
 	defer client.Close()
@@ -46,7 +46,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	case "start":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: vthrone ctl start <profile_id>")
+			return fmt.Errorf("usage: veyra ctl start <profile_id>")
 		}
 		id, err := strconv.ParseInt(args[1], 10, 64)
 		if err != nil || id <= 0 {
@@ -62,11 +62,11 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 		if err := client.StopCore(ctx); err != nil {
 			return err
 		}
-		_, _ = fmt.Fprintln(stdout, "Stopped VThrone core and restored system proxy.")
+		_, _ = fmt.Fprintln(stdout, "Stopped Veyra core and restored system proxy.")
 		return nil
 	case "import":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: vthrone ctl import <uri-or-file>")
+			return fmt.Errorf("usage: veyra ctl import <uri-or-file>")
 		}
 		raw := strings.Join(args[1:], "\n")
 		if info, err := os.Stat(args[1]); err == nil && !info.IsDir() {
@@ -85,7 +85,7 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	case "proxy":
 		if len(args) < 2 {
-			return fmt.Errorf("usage: vthrone ctl proxy <on|off>")
+			return fmt.Errorf("usage: veyra ctl proxy <on|off>")
 		}
 		on := strings.EqualFold(args[1], "on") || args[1] == "1" || strings.EqualFold(args[1], "true")
 		st, err := client.SetProxyMode(ctx, api.ProxyModeReq{SystemProxy: &on})
@@ -101,5 +101,5 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 }
 
 func printUsage(w io.Writer) {
-	_, _ = fmt.Fprintln(w, "Usage: vthrone ctl <status|list|start <id>|stop|import <uri|file>|proxy <on|off>>")
+	_, _ = fmt.Fprintln(w, "Usage: veyra ctl <status|list|start <id>|stop|import <uri|file>|proxy <on|off>>")
 }

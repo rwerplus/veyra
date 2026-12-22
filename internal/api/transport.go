@@ -18,22 +18,22 @@ type Endpoint struct {
 }
 
 func DefaultDataDir() string {
-	if custom := strings.TrimSpace(os.Getenv("VTHRONE_DATA_DIR")); custom != "" {
+	if custom := strings.TrimSpace(os.Getenv("VEYRA_DATA_DIR")); custom != "" {
 		return custom
 	}
 	if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
-		return filepath.Join(cfgDir, "vthrone")
+		return filepath.Join(cfgDir, "veyra")
 	}
-	return filepath.Join(os.TempDir(), "vthrone")
+	return filepath.Join(os.TempDir(), "veyra")
 }
 
 func DefaultEndpoint(dataDir string) Endpoint {
 	if dataDir == "" {
 		dataDir = DefaultDataDir()
 	}
-	addr := filepath.Join(dataDir, "vthrone.sock")
+	addr := filepath.Join(dataDir, "veyra.sock")
 	if runtime.GOOS == "windows" {
-		addr = `\\.\pipe\vthrone-daemon`
+		addr = `\\.\pipe\veyra-daemon`
 	}
 	return Endpoint{
 		Address:   addr,

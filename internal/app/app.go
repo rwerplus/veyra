@@ -11,9 +11,9 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 
-	"vthrone/internal/api"
-	"vthrone/internal/store"
-	"vthrone/internal/ui/layout"
+	"veyra/internal/api"
+	"veyra/internal/store"
+	"veyra/internal/ui/layout"
 )
 
 // RunGUI launches the GPU-native Viva desktop application connected to the isolated
@@ -63,7 +63,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 
 		// Native System Tray (Windows / macOS / Linux)
 		statusItem, _ := application.AddStatusItem(vivaapp.StatusItemConfig{
-			Tooltip: "VThrone — Pure-Go Sing-Box Workstation",
+			Tooltip: "Veyra — Pure-Go Sing-Box Workstation",
 			Icon: vivaapp.StatusIcon{
 				Size: 32,
 				RGBA: trayIconOff,
@@ -80,13 +80,13 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 				return []vivaapp.MenuItem{
 					{
 						ID:       "header",
-						Title:    "VThrone Core — " + trayStatusLine(snap),
+						Title:    "Veyra Core — " + trayStatusLine(snap),
 						Disabled: true,
 					},
 					{Separator: true},
 					{
 						ID:       "show",
-						Title:    "Show VThrone",
+						Title:    "Show Veyra",
 						OnSelect: showWindow,
 					},
 					{
@@ -116,7 +116,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 					{Separator: true},
 					{
 						ID:    "quit",
-						Title: "Quit VThrone",
+						Title: "Quit Veyra",
 						OnSelect: func() {
 							winMu.Lock()
 							quitting = true
@@ -136,7 +136,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		w, err := desktop.OpenWindow(
 			application,
 			vivaapp.Config{
-				Title:       "VThrone",
+				Title:       "Veyra",
 				Width:       1180,
 				Height:      760,
 				MinWidth:    920,
@@ -157,7 +157,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 							iconBytes = trayIconRun
 						}
 						statusItem.SetIcon(vivaapp.StatusIcon{Size: 32, RGBA: iconBytes})
-						statusItem.SetTooltip("VThrone — " + trayStatusLine(snap))
+						statusItem.SetTooltip("Veyra — " + trayStatusLine(snap))
 					}
 				},
 				OnCloseRequest: func(allow func()) {
@@ -189,7 +189,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 			},
 		)
 		if err != nil {
-			return fmt.Errorf("open vthrone window: %w", err)
+			return fmt.Errorf("open veyra window: %w", err)
 		}
 
 		winMu.Lock()
@@ -206,7 +206,7 @@ func trayStatusLine(snap store.Snapshot) string {
 	return "Standby"
 }
 
-// buildTrayIconRGBA procedurally renders a crisp 32x32 anti-aliased VThrone shield emblem
+// buildTrayIconRGBA procedurally renders a crisp 32x32 anti-aliased Veyra shield emblem
 // in straight RGBA8 so Windows, macOS, and Linux tray bars look sharp at high DPI.
 func buildTrayIconRGBA(connected bool) []byte {
 	const size = 32

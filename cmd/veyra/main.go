@@ -11,17 +11,17 @@ import (
 	"syscall"
 	"time"
 
-	"vthrone/internal/api"
-	vapp "vthrone/internal/app"
-	"vthrone/internal/ctl"
-	"vthrone/internal/daemon"
+	"veyra/internal/api"
+	vapp "veyra/internal/app"
+	"veyra/internal/ctl"
+	"veyra/internal/daemon"
 )
 
 const version = "0.1.0-m1"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintf(os.Stderr, "vthrone: %v\n", err)
+		fmt.Fprintf(os.Stderr, "veyra: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -33,7 +33,7 @@ func run(args []string) error {
 			printHelp()
 			return nil
 		case "-v", "--version", "version":
-			fmt.Printf("vthrone %s (pure-go viva + sing-box)\n", version)
+			fmt.Printf("veyra %s (pure-go viva + sing-box)\n", version)
 			return nil
 		case "daemon":
 			return runDaemon()
@@ -47,15 +47,15 @@ func run(args []string) error {
 }
 
 func printHelp() {
-	fmt.Println(`VThrone — Pure-Go GPU-Native Sing-Box Desktop Workstation
+	fmt.Println(`Veyra — Pure-Go GPU-Native Sing-Box Desktop Workstation
 
 Usage:
-  vthrone              Launch the GPU-native desktop GUI (auto-starts isolated Core Daemon)
-  vthrone daemon       Run the isolated Core Daemon (sing-box + SQLite + authenticated local IPC)
-  vthrone ctl <cmd>    Control the running Core Daemon from CLI:
+  veyra              Launch the GPU-native desktop GUI (auto-starts isolated Core Daemon)
+  veyra daemon       Run the isolated Core Daemon (sing-box + SQLite + authenticated local IPC)
+  veyra ctl <cmd>    Control the running Core Daemon from CLI:
                          status | list | start <id> | stop | import <uri|file> | proxy <on|off>
-  vthrone version      Print version information
-  vthrone --help       Show this help message`)
+  veyra version      Print version information
+  veyra --help       Show this help message`)
 }
 
 func runDaemon() error {
@@ -95,8 +95,8 @@ func runDesktop() error {
 	return vapp.RunGUI(ctx, client)
 }
 
-// ensureDaemonClient connects to an existing VThrone Core Daemon over local IPC,
-// or spawns an isolated `vthrone daemon` child process if none is running.
+// ensureDaemonClient connects to an existing Veyra Core Daemon over local IPC,
+// or spawns an isolated `veyra daemon` child process if none is running.
 func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exec.Cmd, error) {
 	if c, ok := tryConnectDaemon(ctx, ep); ok {
 		return c, nil, nil
@@ -110,7 +110,7 @@ func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exe
 	cmd.Stdout = nil
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("spawn isolated vthrone daemon: %w", err)
+		return nil, nil, fmt.Errorf("spawn isolated veyra daemon: %w", err)
 	}
 
 	deadline := time.Now().Add(8 * time.Second)
@@ -126,7 +126,7 @@ func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exe
 	}
 
 	stopOwnedDaemon(cmd)
-	return nil, nil, errors.New("timed out waiting for isolated vthrone daemon IPC readiness")
+	return nil, nil, errors.New("timed out waiting for isolated veyra daemon IPC readiness")
 }
 
 func tryConnectDaemon(ctx context.Context, ep api.Endpoint) (*api.Client, bool) {

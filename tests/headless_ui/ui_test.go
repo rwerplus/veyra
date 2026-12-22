@@ -12,11 +12,11 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/desktop"
 
-	"vthrone/internal/api"
-	"vthrone/internal/daemon"
-	"vthrone/internal/platform/sysproxy"
-	"vthrone/internal/store"
-	"vthrone/internal/ui/layout"
+	"veyra/internal/api"
+	"veyra/internal/daemon"
+	"veyra/internal/platform/sysproxy"
+	"veyra/internal/store"
+	"veyra/internal/ui/layout"
 )
 
 type testHarness struct {
@@ -34,7 +34,7 @@ func newHarness(t *testing.T) *testHarness {
 
 	tmpDir := t.TempDir()
 	ep := api.Endpoint{
-		Address:   filepath.Join(tmpDir, "vthrone-ui.sock"),
+		Address:   filepath.Join(tmpDir, "veyra-ui.sock"),
 		TokenPath: filepath.Join(tmpDir, "ipc.token"),
 		DataDir:   tmpDir,
 	}
@@ -42,7 +42,7 @@ func newHarness(t *testing.T) *testHarness {
 	ctx, cancel := context.WithCancel(context.Background())
 	d, err := daemon.New(ctx, daemon.Options{
 		Endpoint:  ep,
-		DBPath:    filepath.Join(tmpDir, "vthrone.db"),
+		DBPath:    filepath.Join(tmpDir, "veyra.db"),
 		SysProxy:  sysproxy.NewMemoryManager(),
 		StatsTick: 120 * time.Millisecond,
 	})
@@ -81,7 +81,7 @@ func newHarness(t *testing.T) *testHarness {
 		Theme: &wb.Theme,
 	})
 	cfg := desktop.Configure(page, vivaapp.Config{
-		Title:  "VThrone Headless Test",
+		Title:  "Veyra Headless Test",
 		Width:  1180,
 		Height: 760,
 		OnMinimize: func(minimized bool) {
@@ -165,8 +165,8 @@ func (h *testHarness) hasText(substr string) bool {
 func TestDashboardStartupAndThemeSwitch(t *testing.T) {
 	h := newHarness(t)
 
-	if !h.hasText("VThrone") {
-		t.Fatalf("expected VThrone brand header on dashboard")
+	if !h.hasText("Veyra") {
+		t.Fatalf("expected Veyra brand header on dashboard")
 	}
 	if !h.hasText("Live Throughput") {
 		t.Fatalf("expected Live Throughput chart section on dashboard")

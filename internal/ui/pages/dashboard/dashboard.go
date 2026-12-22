@@ -9,10 +9,10 @@ import (
 	"github.com/vivaui/viva/ui"
 	"github.com/vivaui/viva/ui/chart"
 
-	"vthrone/internal/storage"
-	"vthrone/internal/store"
-	vcomp "vthrone/internal/ui/components"
-	"vthrone/internal/ui/theme"
+	"veyra/internal/storage"
+	"veyra/internal/store"
+	vcomp "veyra/internal/ui/components"
+	"veyra/internal/ui/theme"
 )
 
 // Actions defines callbacks triggered from the Dashboard view.
@@ -33,7 +33,7 @@ type State struct {
 	AllowLANVal  bool
 }
 
-// View renders the main VThrone Dashboard page.
+// View renders the main Veyra Dashboard page.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	st := snap.Status
 

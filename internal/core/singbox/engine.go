@@ -16,7 +16,7 @@ import (
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 
-	"vthrone/internal/core/builder"
+	"veyra/internal/core/builder"
 )
 
 // TrafficStats represents a point-in-time snapshot of core throughput and totals.

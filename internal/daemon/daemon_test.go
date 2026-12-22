@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"vthrone/internal/api"
-	"vthrone/internal/platform/sysproxy"
+	"veyra/internal/api"
+	"veyra/internal/platform/sysproxy"
 )
 
 func pickFreePort(t *testing.T) int {
@@ -30,7 +30,7 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	memProxy := sysproxy.NewMemoryManager()
 	d, err := New(ctx, Options{
 		Endpoint:  ep,
-		DBPath:    filepath.Join(tmpDir, "vthrone.db"),
+		DBPath:    filepath.Join(tmpDir, "veyra.db"),
 		SysProxy:  memProxy,
 		StatsTick: 40 * time.Millisecond,
 	})

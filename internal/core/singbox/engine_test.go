@@ -5,9 +5,9 @@ import (
 	"net"
 	"testing"
 
-	"vthrone/internal/core/builder"
-	"vthrone/internal/parser"
-	"vthrone/internal/storage"
+	"veyra/internal/core/builder"
+	"veyra/internal/parser"
+	"veyra/internal/storage"
 )
 
 func pickFreePort(t *testing.T) int {

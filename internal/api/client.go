@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"time"
 
-	"vthrone/internal/storage"
+	"veyra/internal/storage"
 )
 
 type Client struct {
@@ -61,7 +61,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 		}
 		body = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://vthrone.ipc"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, "http://veyra.ipc"+path, body)
 	if err != nil {
 		return err
 	}
@@ -208,7 +208,7 @@ func (c *Client) SubscribeEvents(ctx context.Context, sub EventSubReq) (<-chan D
 	if sub.StatsIntervalMs > 0 {
 		q.Set("interval_ms", strconv.Itoa(sub.StatsIntervalMs))
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://vthrone.ipc/v1/events?"+q.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://veyra.ipc/v1/events?"+q.Encode(), nil)
 	if err != nil {
 		return nil, err
 	}

@@ -18,7 +18,7 @@ const (
 	ModeSystem Mode = "system"
 )
 
-// Tokens defines the unified VThrone design system across Windows, macOS, and Linux.
+// Tokens defines the unified Veyra design system across Windows, macOS, and Linux.
 // Inspired by Linear, Raycast, and Clash Verge Rev: high-contrast typography, subtle
 // 1px hairlines, and crisp semantic states.
 type Tokens struct {
@@ -69,7 +69,7 @@ type Tokens struct {
 	Ring    gfx.Color
 }
 
-// Resolve builds both the Viva ui.Theme and extended VThrone design tokens.
+// Resolve builds both the Viva ui.Theme and extended Veyra design tokens.
 func Resolve(mode string, systemDark bool) (ui.Theme, Tokens) {
 	isDark := true
 	switch strings.ToLower(strings.TrimSpace(mode)) {

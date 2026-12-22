@@ -29,7 +29,7 @@ export default defineConfig(() => {
       },
     ],
     build: {
-      // Preserve compiled Go binary ./dist/vthrone alongside Vite preview assets.
+      // Preserve compiled Go binary ./dist/veyra alongside Vite preview assets.
       emptyOutDir: false,
     },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery

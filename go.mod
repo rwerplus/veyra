@@ -1,4 +1,4 @@
-module vthrone
+module veyra
 
 go 1.26.0
 

@@ -10,8 +10,8 @@ import (
 	"github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
 
-	"vthrone/internal/parser"
-	"vthrone/internal/storage"
+	"veyra/internal/parser"
+	"veyra/internal/storage"
 )
 
 // BuildInput bundles all domain entities needed to compile a sing-box configuration.
