@@ -21,6 +21,7 @@ type Actions struct {
 	OnSetTheme     func(mode string)
 	OnSetAccent    func(accentID string)
 	OnUpdatePage   func()
+	OnBackupPage   func()
 	OnToggleTUN    func(bool)
 	TUNPending     bool
 }
@@ -32,6 +33,8 @@ type State struct {
 	Tab                                                         string
 	TestURL, TestConcurrency, TestTimeout, SubAgent, SubTimeout string
 
+	AdBlockLoaded                                     bool
+	AdBlockText, AdBlockError                         string
 	LANLoaded, LANReveal, LANConfirm                  bool
 	LANAddress, LANPort, LANUser, LANSecret, LANError string
 	AutoSysProxySwitch                                bool
@@ -55,12 +58,25 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	if state.Tab == "" {
 		state.Tab = "appearance"
 	}
-	ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
-		for _, tab := range []struct{ id, label string }{{"appearance", "外观"}, {"general", "常规"}, {"connection", "连接"}, {"test", "测试"}, {"subscription", "订阅"}, {"update", "更新"}, {"logs", "日志"}, {"diagnostics", "诊断"}} {
-			vcomp.ModeChoice(tab.label, state.Tab == tab.id, false, t, func() { state.Tab = tab.id })
-		}
-	})
+	tabs := []struct{ id, label string }{{"appearance", "外观"}, {"general", "常规"}, {"connection", "连接"}, {"test", "测试"}, {"subscription", "订阅"}, {"update", "更新"}, {"logs", "日志"}, {"diagnostics", "诊断"}, {"backup", "备份"}}
+	count := len(tabs)
+	if storage.NormalizeTextScale(s.TextScalePercent) >= 140 {
+		count = 5
+	}
+	for start := 0; start < len(tabs); start += count {
+		ui.Row().FillWidth().Gap(6).Items(ui.Center).Children(func() {
+			for _, tab := range tabs[start:min(start+count, len(tabs))] {
+				vcomp.ModeChoice(tab.label, state.Tab == tab.id, false, t, func() { state.Tab = tab.id })
+			}
+		})
+	}
+
 	switch state.Tab {
+	case "backup":
+		if act.OnBackupPage != nil {
+			act.OnBackupPage()
+		}
+		return
 	case "update":
 		if act.OnUpdatePage != nil {
 			act.OnUpdatePage()
@@ -259,6 +275,7 @@ func renderConnection(state *State, s storage.GlobalSettings, snap store.Snapsho
 	)
 
 	renderLAN(state, s, snap, t, act)
+	renderAdBlock(state, s, snap, t, act)
 	vcomp.SectionCard("网络接管", "", t, nil, func() {
 		st := snap.Status
 		vcomp.SettingsRow("TUN 模式", "实验性；启动内嵌核心后有权限才可启用", t, func() {

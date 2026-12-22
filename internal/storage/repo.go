@@ -692,6 +692,15 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
 	NormalizeLAN(&s)
+	if domains, err := NormalizeAdBlockDomains(s.AdBlockDomains); err == nil {
+		s.AdBlockDomains = domains
+		if len(domains) == 0 {
+			s.AdBlockEnabled = false
+		}
+	} else {
+		s.AdBlockDomains = nil
+		s.AdBlockEnabled = false
+	}
 	if ip, err := netip.ParseAddr(s.MixedListenAddr); err != nil || !ip.IsLoopback() || ip.Zone() != "" {
 		s.MixedListenAddr = "127.0.0.1"
 	}
@@ -702,6 +711,14 @@ func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	if err := ValidateLAN(s); err != nil {
 		return err
 	}
+	domains, err := NormalizeAdBlockDomains(s.AdBlockDomains)
+	if err != nil {
+		return err
+	}
+	if s.AdBlockEnabled && len(domains) == 0 {
+		return fmt.Errorf("启用广告域名过滤前至少添加一个域名")
+	}
+	s.AdBlockDomains = domains
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
 	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {

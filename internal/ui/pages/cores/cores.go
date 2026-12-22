@@ -64,12 +64,13 @@ func (s *State) run(action string, b Backend, redraw func(), fn func(context.Con
 	}
 	s.Pending = action
 	s.Message = ""
+	ch := s.result
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		r := fn(ctx)
 		r.action = action
-		s.result <- r
+		ch <- r
 		if redraw != nil {
 			redraw()
 		}

@@ -87,6 +87,15 @@ func Build(in BuildInput) ([]byte, error) {
 		}
 	}
 
+	if in.Settings.AdBlockEnabled {
+		domains, err := storage.NormalizeAdBlockDomains(in.Settings.AdBlockDomains)
+		if err != nil || len(domains) == 0 {
+			return nil, fmt.Errorf("广告域名过滤需要有效的域名列表")
+		}
+		base := routeObj["rules"].([]any)
+		block := map[string]any{"domain_suffix": domains, "action": "reject"}
+		routeObj["rules"] = append(append([]any{base[0]}, block), base[1:]...)
+	}
 	inbounds := []any{map[string]any{"type": "mixed", "tag": "mixed-in", "listen": listenAddr, "listen_port": listenPort}}
 	if in.Settings.AllowLAN {
 		inbounds = append(inbounds, map[string]any{

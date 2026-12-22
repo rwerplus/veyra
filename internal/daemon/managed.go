@@ -191,6 +191,10 @@ func (d *Daemon) handleManagedConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
+	if err := d.ensureBackupRecovered(r.Context()); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
 	saved, err := d.readNativeConfig(req.Kind)
 	if err != nil {
 		writeError(w, 500, err.Error())
@@ -228,6 +232,10 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
 	ctx := r.Context()
+	if err := d.ensureBackupRecovered(ctx); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
 	if d.engine.Running() || d.tunSession != nil {
 		writeError(w, 409, "请先断开内嵌 sing-box 并核实 TUN 路由恢复，再启动独立内核")
 		return
@@ -251,8 +259,8 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
-	if settings.AllowLAN {
-		writeError(w, 409, "独立内核不使用 Veyra 的局域网认证监听；请先停止核心并关闭该设置")
+	if settings.AllowLAN || settings.AdBlockEnabled {
+		writeError(w, 409, "独立内核不使用 Veyra 内嵌的局域网及广告域名设置；请在连接设置关闭后启动，并在原生配置中定义相应功能")
 		return
 	}
 	// Do not strand OS traffic during replacement; no auto system proxy is

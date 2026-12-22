@@ -14,6 +14,7 @@ import (
 	"veyra/internal/storage"
 	"veyra/internal/store"
 	vcomp "veyra/internal/ui/components"
+	backuppage "veyra/internal/ui/pages/backup"
 	"veyra/internal/ui/pages/connections"
 	"veyra/internal/ui/pages/cores"
 	"veyra/internal/ui/pages/logs"
@@ -65,6 +66,7 @@ type Workbench struct {
 	SettingsState      settings.State
 	CoresState         cores.State
 	AppUpdateState     update.State
+	BackupState        backuppage.State
 	AppUpdateBackend   update.Backend
 	PoliciesState      policies.State
 	PolicyPending      bool
@@ -96,12 +98,24 @@ func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDar
 		modeResult:       make(chan error, 1),
 		nativeRuleResult: make(chan error, 1),
 	}
+	wb.BackupState.OnRestored = wb.resetConfigurationForms
 	initSettings := st.Snapshot().Settings
 	wb.syncTheme(initSettings)
 
 	return wb
 }
 
+// A restore replaces persisted configuration. Old unsaved form state
+// cannot be allowed to overwrite restored entries or native core drafts.
+func (wb *Workbench) resetConfigurationForms() {
+	wb.ProfilesState = profiles.State{}
+	wb.SubscriptionsState = subscriptions.State{}
+	wb.RoutingState = routing.State{}
+	wb.ConnectionsState = connections.State{}
+	wb.PoliciesState = policies.State{}
+	wb.CoresState = cores.State{}
+	wb.SettingsState = settings.State{Tab: "backup"}
+}
 func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 	sysDark := true
 	if wb.SystemDark != nil {
@@ -536,6 +550,7 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnSetTheme:     wb.setThemeMode,
 			OnSetAccent:    wb.setAccentColor,
 			OnUpdatePage:   func() { update.View(&wb.AppUpdateState, wb.AppUpdateBackend, t, wb.RequestRedraw) },
+			OnBackupPage:   func() { backuppage.View(&wb.BackupState, wb.Store, snap, t, wb.RequestRedraw) },
 			OnToggleTUN:    wb.requestTUN,
 			TUNPending:     wb.TUNPending,
 		})

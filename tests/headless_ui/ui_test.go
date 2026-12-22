@@ -604,3 +604,26 @@ func TestVisibilityAwareIdleSubscription(t *testing.T) {
 		t.Fatalf("expected foreground telemetry stream to resume on restore, got %+v", snapRestored.LastSubReq)
 	}
 }
+
+func TestBackupEntryRequiresExplicitPassphrase(t *testing.T) {
+	h := newHarness(t)
+	h.clickLabel(t, "系统设置")
+	h.clickLabel(t, "备份")
+	h.clickLabel(t, "备份与恢复")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := h.driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if hit, ok := h.findHit(t, "新建加密备份"); ok && !hit.Disabled {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	h.clickLabel(t, "新建加密备份")
+	if hit, ok := h.findHit(t, "创建备份"); !ok || !hit.Disabled {
+		t.Fatal("backup must require explicit matching passphrase")
+	}
+	h.clickLabel(t, "返回")
+	h.clickLabel(t, "关闭")
+}

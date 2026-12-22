@@ -28,6 +28,7 @@ SERVER_WRAPPER=""
 CAPTURE_WRAPPER=""
 SERVER_PID=""
 CAPTURE_PID=""
+CAPTURE_PIDFILE="$WORK/capture.pid"
 CLEANUP_ERRORS=0
 # All privileged commands below are restricted to this runner and the two
 # namespaces created by this test; no host route, sysctl or proxy is modified.
@@ -66,7 +67,7 @@ cleanup() {
   set +e
   # Stop each known process before deleting its namespace. Names are unique and
   # any residual PIDs are enumerated only from our disposable namespaces.
-  if [[ -z "$CAPTURE_PID" && -f "$WORK/capture.pid" ]]; then read -r CAPTURE_PID < "$WORK/capture.pid"; fi
+  if [[ -z "$CAPTURE_PID" && -s "$CAPTURE_PIDFILE" ]]; then read -r CAPTURE_PID < "$CAPTURE_PIDFILE"; fi
   if [[ -z "$SERVER_PID" && -f "$WORK/server.pid" ]]; then read -r SERVER_PID < "$WORK/server.pid"; fi
   stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
   stop_job "$FIXTURE" "$SERVER_PID" "$SERVER_WRAPPER" TERM
@@ -199,17 +200,30 @@ if sudo -n ip netns exec "$CLIENT" timeout 3 bash -c 'exec 3<>/dev/tcp/192.0.2.1
 fi
 [[ "$(jq -er '.marker_replies' "$WORK/fixture-stats.json")" == 0 ]]
 
-# Start the physical capture AFTER the deliberate no-TUN direct probe.
-sudo -n ip netns exec "$CLIENT" sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$WORK/capture.pid" \
-  env LC_ALL=C tcpdump -Z root --immediate-mode -n -i c0 -U -w "$WORK/capture.pcap" > "$WORK/capture.log" 2>&1 &
-CAPTURE_WRAPPER=$!
-for _ in $(seq 1 80); do
-  grep -q 'listening on' "$WORK/capture.log" && break
-  kill -0 "$CAPTURE_WRAPPER" 2>/dev/null || { cat "$WORK/capture.log"; exit 1; }
-  sleep 0.1
-done
-grep -q 'listening on' "$WORK/capture.log" && [[ -s "$WORK/capture.pid" ]] || { echo 'Packet capture not ready.'; exit 1; }
-read -r CAPTURE_PID < "$WORK/capture.pid"
+# A fresh unique PID file per capture avoids second-capture races. Read
+# the actual namespace child only when both the packet writer and namespace
+# process are confirmed; never trust a stale or empty PID file.
+start_capture() {
+  local prefix="$1" candidate=""
+  CAPTURE_PIDFILE="$WORK/$prefix.pid"
+  sudo -n ip netns exec "$CLIENT" sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$CAPTURE_PIDFILE" \
+    env LC_ALL=C tcpdump -Z root --immediate-mode -n -i c0 -U -w "$WORK/$prefix.pcap" > "$WORK/$prefix.log" 2>&1 &
+  CAPTURE_WRAPPER=$!
+  for _ in $(seq 1 100); do
+    if [[ -s "$CAPTURE_PIDFILE" ]] && read -r candidate < "$CAPTURE_PIDFILE" && namespace_pid "$CLIENT" "$candidate" && grep -q 'listening on' "$WORK/$prefix.log"; then
+      CAPTURE_PID="$candidate"
+      note "Capture $prefix ready."
+      return 0
+    fi
+    if ! kill -0 "$CAPTURE_WRAPPER" 2>/dev/null; then break; fi
+    sleep 0.1
+  done
+  if [[ -s "$CAPTURE_PIDFILE" ]]; then read -r CAPTURE_PID < "$CAPTURE_PIDFILE" || true; fi
+  cat "$WORK/$prefix.log" >&2 || true
+  echo "Capture $prefix not ready or namespace PID not confirmed." >&2
+  return 1
+}
+start_capture capture
 
 run_case() {
   local name="$1" ca="$2" proxy="$3" test_name="${4:-TestIsolatedTUNRealRouteAndDNS}"
@@ -289,7 +303,7 @@ note 'Inspect physical veth capture for real proxy traffic and absence of bypass
 # Immediate-mode capture avoids the libpcap buffering race on the fast negative connection; allow the writer to drain before SIGINT.
 sleep 0.3
 stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
-rm -f -- "$WORK/capture.pid"
+rm -f -- "$CAPTURE_PIDFILE"
 CAPTURE_PID=""
 CAPTURE_WRAPPER=""
 # Require tcpdump itself to have completed and retained all packets; inability
@@ -314,16 +328,7 @@ sudo -n tcpdump -nn -r "$WORK/capture.pcap" 'host 192.0.2.12 and tcp port 41081'
 # unrelated DNS through the physical interface.
 [[ "$(stats '.bootstrap_queries')" == 0 ]]
 note 'Positive hostname node: encrypted direct bootstrap limited to proxy DNS, normal application DNS still proxied.'
-sudo -n ip netns exec "$CLIENT" sh -c 'echo $$ > "$1"; shift; exec "$@"' sh "$WORK/capture.pid" \
-  env LC_ALL=C tcpdump -Z root --immediate-mode -n -i c0 -U -w "$WORK/bootstrap-capture.pcap" > "$WORK/bootstrap-capture.log" 2>&1 &
-CAPTURE_WRAPPER=$!
-for _ in $(seq 1 80); do
-  grep -q 'listening on' "$WORK/bootstrap-capture.log" && break
-  kill -0 "$CAPTURE_WRAPPER" 2>/dev/null || { cat "$WORK/bootstrap-capture.log"; exit 1; }
-  sleep 0.1
-done
-grep -q 'listening on' "$WORK/bootstrap-capture.log" && [[ -s "$WORK/capture.pid" ]] || { echo 'Bootstrap packet capture not ready.'; exit 1; }
-read -r CAPTURE_PID < "$WORK/capture.pid"
+start_capture bootstrap-capture
 run_case bootstrap "$WORK/ca.pem" 192.0.2.10 TestIsolatedTUNHostnameBootstrap
 grep -Eq '^--- PASS: TestIsolatedTUNHostnameBootstrap ' "$WORK/bootstrap.log"
 assert_clean
@@ -334,7 +339,7 @@ assert_clean
 [[ "$(stats '.direct_doh')" == 0 ]]
 sleep 0.3
 stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
-rm -f -- "$WORK/capture.pid"
+rm -f -- "$CAPTURE_PIDFILE"
 CAPTURE_PID=""
 CAPTURE_WRAPPER=""
 grep -Eq '^0 packets dropped by kernel$' "$WORK/bootstrap-capture.log" || { echo 'Bootstrap capture completeness not verified.'; exit 1; }

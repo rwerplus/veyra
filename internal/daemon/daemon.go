@@ -153,12 +153,22 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.token = token
 	d.listener = ln
+	// Recover interrupted local encrypted backup restoration before accepting any IPC.
+	if err := d.recoverBackupRestore(ctx); err != nil {
+		_ = ln.Close()
+		_ = d.repo.Close()
+		return fmt.Errorf("recover backup restore: %w", err)
+	}
 
 	runCtx, cancel := context.WithCancel(ctx)
 	d.cancel = cancel
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/status", d.handleStatus)
+	mux.HandleFunc("/v1/backup/list", d.handleBackupList)
+	mux.HandleFunc("/v1/backup/create", d.handleBackupCreate)
+	mux.HandleFunc("/v1/backup/preview", d.handleBackupPreview)
+	mux.HandleFunc("/v1/backup/restore", d.handleBackupRestore)
 	mux.HandleFunc("/v1/cores", d.handleManagedCatalog)
 	mux.HandleFunc("/v1/cores/check", d.handleManagedCheck)
 	mux.HandleFunc("/v1/cores/install", d.handleManagedInstall)
@@ -441,6 +451,10 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
+	if err := d.ensureBackupRecovered(r.Context()); err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -1221,6 +1235,10 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if blocked := storage.MatchAdBlock(settings, target); blocked != "" {
+		writeJSON(w, 200, api.TestRuleResp{Target: target, MatchedRule: "广告域名过滤 " + blocked, Action: "block", Reason: "命中本地域名黑名单"})
+		return
+	}
 	if builder.IsRuleMode(rp) {
 		if matched := builder.MatchPolicyMetadata(policy, target, req.DestinationIP, req.ProcessName, req.ProcessPath); matched != nil {
 			writeJSON(w, http.StatusOK, api.TestRuleResp{Target: target, MatchedRule: "自定义覆写 " + matched.Value, Action: matched.Target, Reason: "精确条件匹配"})
@@ -1652,6 +1670,12 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, "订阅 User-Agent 必须是 1–256 字符且不含控制字符")
 			return
 		}
+		if domains, e := storage.NormalizeAdBlockDomains(s.AdBlockDomains); e != nil || (s.AdBlockEnabled && len(domains) == 0) {
+			writeError(w, 400, "广告域名过滤需要有效域名列表")
+			return
+		} else {
+			s.AdBlockDomains = domains
+		}
 		if _, err := builder.SafeListenAddr(s); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
@@ -1668,8 +1692,8 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
 				old.AllowLAN != s.AllowLAN || old.LANListenAddr != s.LANListenAddr || old.LANPort != s.LANPort ||
-				old.LANUsername != s.LANUsername || old.LANPassword != s.LANPassword {
-				writeError(w, 409, "请停止核心并恢复路由后再修改监听、局域网共享或 TUN 协议栈")
+				old.LANUsername != s.LANUsername || old.LANPassword != s.LANPassword || old.AdBlockEnabled != s.AdBlockEnabled || strings.Join(old.AdBlockDomains, "\n") != strings.Join(s.AdBlockDomains, "\n") {
+				writeError(w, 409, "请停止核心并恢复路由后再修改网络监听、TUN 或广告域名过滤")
 				return
 			}
 		}

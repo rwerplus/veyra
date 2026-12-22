@@ -132,6 +132,7 @@ type GlobalSettings struct {
 	DNSLeakProtect         bool     `json:"dns_leak_protect"`
 	StrictRoute            bool     `json:"strict_route"`
 	AdBlockEnabled         bool     `json:"ad_block_enabled"`
+	AdBlockDomains         []string `json:"ad_block_domains"`
 	TLSFragmentEnabled     bool     `json:"tls_fragment_enabled"`
 	TLSFragmentRange       string   `json:"tls_fragment_range"`
 }
@@ -165,7 +166,7 @@ func DefaultSettings() GlobalSettings {
 		TUNStack:               "mixed",
 		DNSLeakProtect:         false,
 		StrictRoute:            false,
-		AdBlockEnabled:         true,
+		AdBlockEnabled:         false,
 		TLSFragmentEnabled:     false,
 		TLSFragmentRange:       "10-30",
 		SystemProxyBypass: []string{
