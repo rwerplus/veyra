@@ -432,7 +432,7 @@ type trackedPacketConn struct {
 	closed  atomic.Bool
 }
 
-func (c *trackedPacketConn) PacketConnHandshakeSuccess(outbound N.PacketConn) error {
+func (c *trackedPacketConn) PacketConnHandshakeSuccess(outbound net.PacketConn) error {
 	return N.ReportPacketConnHandshakeSuccess(c.PacketConn, outbound)
 }
 func (c *trackedPacketConn) HandshakeFailure(err error) error {
@@ -468,4 +468,12 @@ func (c *trackedPacketConn) Close() error {
 	return c.PacketConn.Close()
 }
 
-var _ option.Options
+// Assert the optional handshake interfaces against the pinned sing API.
+// PacketConnHandshakeSuccess takes net.PacketConn, not sing's PacketConn.
+var (
+	_ N.ConnHandshakeSuccess       = (*trackedConn)(nil)
+	_ N.HandshakeFailure           = (*trackedConn)(nil)
+	_ N.PacketConnHandshakeSuccess = (*trackedPacketConn)(nil)
+	_ N.HandshakeFailure           = (*trackedPacketConn)(nil)
+	_ option.Options
+)

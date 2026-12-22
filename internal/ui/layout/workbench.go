@@ -170,7 +170,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 				brandRow = brandRow.Justify(ui.Center)
 			}
 			brandRow.Children(func() {
-				ui.Image(brand.Sidebar()).Size(32, 32).Shrink(0)
+				ui.Image(brand.SidebarFor(brand.FromConnection(st.Running, st.ActiveLatencyMs), snap.Settings.ColorfulLogo)).Size(32, 32).Shrink(0)
 				if !wb.SidebarCollapsed {
 					ui.Text("Veyra").FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightBold).Color(t.TextPrimary)
 				}

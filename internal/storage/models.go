@@ -103,6 +103,7 @@ type GlobalSettings struct {
 	ThemeMode             string   `json:"theme_mode"` // "system" | "light" | "dark"
 	AccentColor           string   `json:"accent_color"`
 	TextScalePercent      int      `json:"text_scale_percent"`
+	ColorfulLogo          bool     `json:"colorful_logo"`
 	ExpertMode            bool     `json:"expert_mode"`
 	LogLevel              string   `json:"log_level"` // "debug" | "info" | "warn" | "error"
 	ActiveGroupID         int64    `json:"active_group_id"`
@@ -128,6 +129,7 @@ func DefaultSettings() GlobalSettings {
 		ThemeMode:             "dark",
 		AccentColor:           "cyan",
 		TextScalePercent:      120,
+		ColorfulLogo:          true,
 		ExpertMode:            false,
 		LogLevel:              "info",
 		ActiveGroupID:         1,

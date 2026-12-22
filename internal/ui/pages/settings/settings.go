@@ -84,6 +84,15 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					})
 				})
 				vcomp.HairlineH(t)
+				vcomp.SettingsRow("炫彩 Logo", "同步窗口、侧栏与托盘", t, func() {
+					colorful := s.ColorfulLogo
+					if vcomp.Switch(&colorful, "炫彩 Logo", t) && act.OnSaveSettings != nil {
+						next := s
+						next.ColorfulLogo = colorful
+						act.OnSaveSettings(next)
+					}
+				})
+				vcomp.HairlineH(t)
 
 				ui.Column().FillWidth().Gap(8).Children(func() {
 					ui.Text("主题强调色（6 款预设）").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightMedium).Color(t.TextPrimary)

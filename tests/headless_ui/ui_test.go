@@ -358,6 +358,24 @@ func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
 	}
 }
 
+func TestColorfulLogoSwitchPersists(t *testing.T) {
+	h := newHarness(t)
+	h.clickLabel(t, "系统设置")
+	if !h.store.Snapshot().Settings.ColorfulLogo {
+		t.Fatal("default colorful logo not enabled")
+	}
+	h.clickLabel(t, "炫彩 Logo")
+	saved, err := h.client.GetSettings(context.Background())
+	if err != nil || saved.ColorfulLogo {
+		t.Fatalf("logo toggle not persisted: %+v %v", saved, err)
+	}
+	h.clickLabel(t, "炫彩 Logo")
+	saved, err = h.client.GetSettings(context.Background())
+	if err != nil || !saved.ColorfulLogo {
+		t.Fatalf("logo toggle restore failed: %+v %v", saved, err)
+	}
+}
+
 func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 	h := newHarness(t)
 	// Minimum supported content window, at maximum user-adjustable text size.

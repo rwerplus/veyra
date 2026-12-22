@@ -53,6 +53,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		initial := st.Snapshot()
 		lastTray := brand.FromConnection(initial.Status.Running, initial.Status.ActiveLatencyMs)
 		lastDark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
+		lastColorful := initial.Settings.ColorfulLogo
 		showWindow := func() {
 			winMu.Lock()
 			w := mainWin
@@ -67,7 +68,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		// Native System Tray (Windows / macOS / Linux) with Chinese menu
 		statusItem, _ := application.AddStatusItem(vivaapp.StatusItemConfig{
 			Tooltip: "Veyra — 跨平台代理工作台",
-			Icon:    brand.TrayIcon(lastTray, lastDark),
+			Icon:    brand.TrayIconFor(lastTray, lastDark, lastColorful),
 			OnClick: func(_ vivaapp.StatusClick) {
 				showWindow()
 			},
@@ -143,7 +144,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 				MinHeight: 640,
 				// Use native system chrome instead of the custom shadow/frame.
 				WindowMode: vivaapp.WindowTitled,
-				Icon:       brand.AppIcon(),
+				Icon:       brand.AppIconFor(lastTray, lastColorful),
 				Class:      "veyra",
 				ClearColor: vivaapp.Color{
 					Red: float64(wb.Tokens.BgCanvas.Red), Green: float64(wb.Tokens.BgCanvas.Green),
@@ -158,16 +159,25 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 					st.SetVisible(true)
 				},
 				OnWake: func() {
+					snap := st.Snapshot()
+					tray := brand.FromConnection(snap.Status.Running, snap.Status.ActiveLatencyMs)
+					dark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
+					colorful := snap.Settings.ColorfulLogo
+					if tray != lastTray || colorful != lastColorful {
+						winMu.Lock()
+						win := mainWin
+						winMu.Unlock()
+						if win != nil {
+							_ = win.SetIcon(brand.AppIconFor(tray, colorful))
+						}
+					}
 					if statusItem != nil {
-						snap := st.Snapshot()
-						tray := brand.FromConnection(snap.Status.Running, snap.Status.ActiveLatencyMs)
-						dark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
-						if tray != lastTray || dark != lastDark {
-							statusItem.SetIcon(brand.TrayIcon(tray, dark))
-							lastTray, lastDark = tray, dark
+						if tray != lastTray || dark != lastDark || colorful != lastColorful {
+							statusItem.SetIcon(brand.TrayIconFor(tray, dark, colorful))
 						}
 						statusItem.SetTooltip("Veyra — " + trayStatusLine(snap))
 					}
+					lastTray, lastDark, lastColorful = tray, dark, colorful
 				},
 				OnCloseRequest: func(allow func()) {
 					winMu.Lock()
