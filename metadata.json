@@ -1,0 +1,6 @@
+{
+  "name": "VThrone",
+  "description": "Pure-Go, GPU-native cross-platform proxy & network management client built on Viva and sing-box.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

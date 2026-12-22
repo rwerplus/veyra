@@ -1,0 +1,375 @@
+package builder
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/sagernet/sing-box/include"
+	"github.com/sagernet/sing-box/option"
+	singjson "github.com/sagernet/sing/common/json"
+
+	"vthrone/internal/parser"
+	"vthrone/internal/storage"
+)
+
+// BuildInput bundles all domain entities needed to compile a sing-box configuration.
+type BuildInput struct {
+	Profile        *storage.Profile
+	RoutingProfile *storage.RoutingProfile
+	RoutingRules   []storage.RoutingRule
+	Settings       storage.GlobalSettings
+}
+
+// Build compiles BuildInput into deterministic, formatted sing-box JSON bytes.
+func Build(in BuildInput) ([]byte, error) {
+	if in.Profile == nil {
+		return nil, fmt.Errorf("builder: profile is required")
+	}
+
+	listenAddr := in.Settings.MixedListenAddr
+	if in.Settings.AllowLAN {
+		listenAddr = "0.0.0.0"
+	}
+	if listenAddr == "" {
+		listenAddr = "127.0.0.1"
+	}
+	listenPort := in.Settings.MixedPort
+	if listenPort <= 0 || listenPort > 65535 {
+		listenPort = 2080
+	}
+	logLevel := in.Settings.LogLevel
+	if logLevel == "" {
+		logLevel = "info"
+	}
+
+	proxyOutbound, err := buildOutbound(in.Profile)
+	if err != nil {
+		return nil, err
+	}
+
+	routeObj := buildRoute(in.RoutingProfile, in.RoutingRules)
+
+	doc := map[string]any{
+		"log": map[string]any{
+			"level":     logLevel,
+			"timestamp": true,
+		},
+		"inbounds": []any{
+			map[string]any{
+				"type":        "mixed",
+				"tag":         "mixed-in",
+				"listen":      listenAddr,
+				"listen_port": listenPort,
+			},
+		},
+		"outbounds": []any{
+			proxyOutbound,
+			map[string]any{
+				"type": "direct",
+				"tag":  "direct",
+			},
+		},
+		"route": routeObj,
+	}
+
+	return json.MarshalIndent(doc, "", "  ")
+}
+
+// ParseAndValidate validates compiled sing-box JSON against the real sing-box option registry.
+func ParseAndValidate(ctx context.Context, rawJSON []byte) (option.Options, error) {
+	regCtx := include.Context(ctx)
+	opts, err := singjson.UnmarshalExtendedContext[option.Options](regCtx, rawJSON)
+	if err != nil {
+		return option.Options{}, fmt.Errorf("sing-box config validation failed: %w", err)
+	}
+	return opts, nil
+}
+
+func buildOutbound(p *storage.Profile) (map[string]any, error) {
+	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
+	if err != nil {
+		return nil, fmt.Errorf("decode profile config: %w", err)
+	}
+
+	proto := strings.ToLower(p.Protocol)
+	switch proto {
+	case "vless":
+		out := map[string]any{
+			"type":        "vless",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+			"uuid":        cfg.UUID,
+		}
+		if cfg.Flow != "" {
+			out["flow"] = cfg.Flow
+		}
+		attachTLS(out, cfg, false)
+		attachTransport(out, cfg)
+		return out, nil
+
+	case "vmess":
+		out := map[string]any{
+			"type":        "vmess",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+			"uuid":        cfg.UUID,
+			"security":    nonEmpty(cfg.Security, "auto"),
+			"alter_id":    cfg.AlterID,
+		}
+		attachTLS(out, cfg, false)
+		attachTransport(out, cfg)
+		return out, nil
+
+	case "ss", "shadowsocks":
+		return map[string]any{
+			"type":        "shadowsocks",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+			"method":      nonEmpty(cfg.Method, "aes-256-gcm"),
+			"password":    cfg.Password,
+		}, nil
+
+	case "trojan":
+		out := map[string]any{
+			"type":        "trojan",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+			"password":    cfg.Password,
+		}
+		attachTLS(out, cfg, true)
+		attachTransport(out, cfg)
+		return out, nil
+
+	case "hy2", "hysteria2":
+		out := map[string]any{
+			"type":        "hysteria2",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+			"password":    cfg.Password,
+		}
+		if cfg.UpMbps > 0 {
+			out["up_mbps"] = cfg.UpMbps
+		}
+		if cfg.DownMbps > 0 {
+			out["down_mbps"] = cfg.DownMbps
+		}
+		if cfg.Obfs != "" {
+			out["obfs"] = map[string]any{
+				"type":     cfg.Obfs,
+				"password": cfg.ObfsPassword,
+			}
+		}
+		attachTLS(out, cfg, true)
+		return out, nil
+
+	case "tuic":
+		out := map[string]any{
+			"type":               "tuic",
+			"tag":                "proxy",
+			"server":             p.Address,
+			"server_port":        p.Port,
+			"uuid":               cfg.UUID,
+			"password":           cfg.Password,
+			"congestion_control": nonEmpty(cfg.CongestionControl, "bbr"),
+			"udp_relay_mode":     nonEmpty(cfg.UDPRelayMode, "native"),
+			"zero_rtt_handshake": cfg.ZeroRTT,
+		}
+		attachTLS(out, cfg, true)
+		return out, nil
+
+	case "socks", "socks5":
+		out := map[string]any{
+			"type":        "socks",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+		}
+		if cfg.Username != "" {
+			out["username"] = cfg.Username
+		}
+		if cfg.Password != "" {
+			out["password"] = cfg.Password
+		}
+		return out, nil
+
+	case "http", "https":
+		out := map[string]any{
+			"type":        "http",
+			"tag":         "proxy",
+			"server":      p.Address,
+			"server_port": p.Port,
+		}
+		if cfg.Username != "" {
+			out["username"] = cfg.Username
+		}
+		if cfg.Password != "" {
+			out["password"] = cfg.Password
+		}
+		attachTLS(out, cfg, false)
+		return out, nil
+
+	default:
+		return nil, fmt.Errorf("builder: unsupported protocol %q", p.Protocol)
+	}
+}
+
+func attachTLS(out map[string]any, cfg parser.NodeConfig, forceTLS bool) {
+	if !cfg.TLS && !cfg.Reality && !forceTLS {
+		return
+	}
+	tlsObj := map[string]any{
+		"enabled": true,
+	}
+	if cfg.SNI != "" {
+		tlsObj["server_name"] = cfg.SNI
+	}
+	if len(cfg.ALPN) > 0 {
+		tlsObj["alpn"] = cfg.ALPN
+	}
+	if cfg.Insecure {
+		tlsObj["insecure"] = true
+	}
+	if cfg.Fingerprint != "" {
+		tlsObj["utls"] = map[string]any{
+			"enabled":     true,
+			"fingerprint": cfg.Fingerprint,
+		}
+	}
+	if cfg.Reality {
+		tlsObj["reality"] = map[string]any{
+			"enabled":    true,
+			"public_key": cfg.RealityPubKey,
+			"short_id":   cfg.RealityShortID,
+		}
+	}
+	out["tls"] = tlsObj
+}
+
+func attachTransport(out map[string]any, cfg parser.NodeConfig) {
+	switch strings.ToLower(cfg.Network) {
+	case "ws":
+		tr := map[string]any{
+			"type": "ws",
+		}
+		if cfg.Path != "" {
+			tr["path"] = cfg.Path
+		}
+		if cfg.Host != "" {
+			tr["headers"] = map[string]any{"Host": cfg.Host}
+		}
+		out["transport"] = tr
+	case "grpc":
+		out["transport"] = map[string]any{
+			"type":         "grpc",
+			"service_name": nonEmpty(cfg.ServiceName, cfg.Path),
+		}
+	case "http", "h2":
+		tr := map[string]any{
+			"type": "http",
+		}
+		if cfg.Host != "" {
+			tr["host"] = []string{cfg.Host}
+		}
+		if cfg.Path != "" {
+			tr["path"] = cfg.Path
+		}
+		out["transport"] = tr
+	case "httpupgrade":
+		tr := map[string]any{
+			"type": "httpupgrade",
+		}
+		if cfg.Host != "" {
+			tr["host"] = cfg.Host
+		}
+		if cfg.Path != "" {
+			tr["path"] = cfg.Path
+		}
+		out["transport"] = tr
+	}
+}
+
+func buildRoute(rp *storage.RoutingProfile, rules []storage.RoutingRule) map[string]any {
+	finalOutbound := "proxy"
+	if rp != nil && rp.FinalOutbound != "" {
+		if rp.FinalOutbound == "direct" || rp.FinalOutbound == "proxy" {
+			finalOutbound = rp.FinalOutbound
+		}
+	}
+
+	compiled := make([]any, 0, len(rules)+1)
+	compiled = append(compiled, map[string]any{
+		"action": "sniff",
+	})
+
+	for _, rule := range rules {
+		if !rule.Enabled {
+			continue
+		}
+		cond, err := rule.ParseConditions()
+		if err != nil {
+			continue
+		}
+		entry := map[string]any{}
+		if len(cond.Domains) > 0 {
+			entry["domain"] = cond.Domains
+		}
+		if len(cond.DomainSuffixes) > 0 {
+			entry["domain_suffix"] = cond.DomainSuffixes
+		}
+		if len(cond.DomainKeywords) > 0 {
+			entry["domain_keyword"] = cond.DomainKeywords
+		}
+		if len(cond.DomainRegexes) > 0 {
+			entry["domain_regex"] = cond.DomainRegexes
+		}
+		if len(cond.IPCIDRs) > 0 {
+			entry["ip_cidr"] = cond.IPCIDRs
+		}
+		if len(cond.Ports) > 0 {
+			entry["port"] = cond.Ports
+		}
+		if len(cond.ProcessNames) > 0 {
+			entry["process_name"] = cond.ProcessNames
+		}
+		if len(cond.ProcessPaths) > 0 {
+			entry["process_path"] = cond.ProcessPaths
+		}
+		if len(entry) == 0 {
+			continue
+		}
+		if rule.Invert {
+			entry["invert"] = true
+		}
+
+		switch strings.ToLower(rule.Action) {
+		case "block", "reject":
+			entry["action"] = "reject"
+		case "direct":
+			entry["action"] = "route"
+			entry["outbound"] = "direct"
+		default:
+			entry["action"] = "route"
+			entry["outbound"] = "proxy"
+		}
+		compiled = append(compiled, entry)
+	}
+
+	return map[string]any{
+		"rules": compiled,
+		"final": finalOutbound,
+	}
+}
+
+func nonEmpty(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
+}

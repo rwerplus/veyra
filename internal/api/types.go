@@ -1,0 +1,91 @@
+package api
+
+import "vthrone/internal/storage"
+
+type RuntimeStatus struct {
+	Running         bool   `json:"running"`
+	ActiveProfileID int64  `json:"active_profile_id"`
+	ActiveName      string `json:"active_name"`
+	ActiveProtocol  string `json:"active_protocol"`
+	ActiveAddress   string `json:"active_address"`
+	ActiveLatencyMs int    `json:"active_latency_ms"`
+	ActiveRoutingID int64  `json:"active_routing_id"`
+	RoutingName     string `json:"routing_name"`
+	SystemProxy     bool   `json:"system_proxy"`
+	TUNEnabled      bool   `json:"tun_enabled"`
+	KillSwitch      bool   `json:"kill_switch"`
+	AllowLAN        bool   `json:"allow_lan"`
+	MixedPort       int    `json:"mixed_port"`
+	CoreType        string `json:"core_type"`
+	StartedAt       int64  `json:"started_at"`
+	UploadBytes     int64  `json:"upload_bytes"`
+	DownloadBytes   int64  `json:"download_bytes"`
+	UploadRateBps   int64  `json:"upload_rate_bps"`
+	DownloadRateBps int64  `json:"download_rate_bps"`
+	ActiveConns     int64  `json:"active_conns"`
+}
+
+type StartProfileReq struct {
+	ProfileID        int64 `json:"profile_id"`
+	RoutingProfileID int64 `json:"routing_profile_id,omitempty"`
+}
+
+type ProxyModeReq struct {
+	SystemProxy *bool `json:"system_proxy,omitempty"`
+	TUNEnabled  *bool `json:"tun_enabled,omitempty"`
+	KillSwitch  *bool `json:"kill_switch,omitempty"`
+	AllowLAN    *bool `json:"allow_lan,omitempty"`
+}
+
+type ImportReq struct {
+	GroupID int64  `json:"group_id"`
+	Content string `json:"content"`
+}
+
+type ImportResult struct {
+	Imported []storage.Profile `json:"imported"`
+	Errors   []string          `json:"errors,omitempty"`
+}
+
+type PreviewRoutingReq struct {
+	ProfileID        int64 `json:"profile_id"`
+	RoutingProfileID int64 `json:"routing_profile_id"`
+}
+
+type PreviewRoutingResp struct {
+	JSON string `json:"json"`
+}
+
+type EventSubReq struct {
+	IncludeTrafficStats bool `json:"include_traffic_stats"`
+	IncludeConnections  bool `json:"include_connections"`
+	IncludeLogs         bool `json:"include_logs"`
+	StatsIntervalMs     int  `json:"stats_interval_ms"`
+}
+
+type LogEntry struct {
+	Timestamp int64  `json:"timestamp"`
+	Level     string `json:"level"`
+	Source    string `json:"source"`
+	Message   string `json:"message"`
+}
+
+type TrafficTick struct {
+	Timestamp       int64 `json:"timestamp"`
+	UploadRateBps   int64 `json:"upload_rate_bps"`
+	DownloadRateBps int64 `json:"download_rate_bps"`
+	UploadBytes     int64 `json:"upload_bytes"`
+	DownloadBytes   int64 `json:"download_bytes"`
+	ActiveConns     int64 `json:"active_conns"`
+}
+
+type DaemonEvent struct {
+	Type    string         `json:"type"`
+	Status  *RuntimeStatus `json:"status,omitempty"`
+	Traffic *TrafficTick   `json:"traffic,omitempty"`
+	Log     *LogEntry      `json:"log,omitempty"`
+}
+
+type ErrorResp struct {
+	Error string `json:"error"`
+}
