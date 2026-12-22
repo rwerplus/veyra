@@ -68,7 +68,7 @@ export interface Snapshot {
   logs:LogEntry[]; download_series:number[]; upload_series:number[]; visible:boolean; last_error:string;
 }
 const METHODS = new Set([
-  "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","SetVisible","DismissError",
+  "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
   "StartProfile","StopCore","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",

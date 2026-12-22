@@ -151,6 +151,15 @@ func (b *Bridge) Snapshot() Snapshot {
 }
 func (b *Bridge) RefreshAll() error                            { return mutation(b, b.store.RefreshAll) }
 func (b *Bridge) RefreshConnections() error                    { return mutation(b, b.store.RefreshConnections) }
+
+// ListLiveConnections reads the current daemon connection list, never a
+// cached store snapshot. Short timeout prevents an unavailable core from
+// silently presenting old connections or blocking other UI mutations.
+func (b *Bridge) ListLiveConnections() ([]api.ActiveConnection, error) {
+	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Second)
+	defer cancel()
+	return b.client.ListConnections(ctx)
+}
 func (b *Bridge) SetVisible(v bool)                            { b.store.SetVisible(v) }
 func (b *Bridge) DismissError()                                { b.store.DismissError() }
 func (b *Bridge) GetStatus() (*api.RuntimeStatus, error)       { return query(b, b.client.GetStatus) }

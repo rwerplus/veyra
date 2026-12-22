@@ -29,13 +29,14 @@ function fixture(theme="dark",style="modern",scale=120,running=true):Snapshot {
 }
 async function setup(page:Page,state:Snapshot){
  await page.addInitScript((initial)=>{
-  const qa={snapshot:initial,calls:[] as Array<{method:string;args:unknown[]}>,rejectTUN:false,maximized:false}
+  const qa={snapshot:initial,calls:[] as Array<{method:string;args:unknown[]}>,rejectTUN:false,maximized:false,rejectConnections:false}
   const listeners=new Map<string,Set<(...args:unknown[])=>void>>()
   const emit=()=>{for(const f of listeners.get("veyra:state")??[])f(qa.snapshot)}
   const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
   const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
   const bridge:Record<string,(...args:any[])=>Promise<any>>={
    Snapshot:async()=>clone(),RefreshAll:async()=>clone(),SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
+   ListLiveConnections:async()=>{record("ListLiveConnections",[]);if(qa.rejectConnections)throw Error("测试：连接接口失效");return JSON.parse(JSON.stringify(qa.snapshot.connections))},
    FontFamilies:async()=>{record("FontFamilies",[]);return ["Arial","Segoe UI","思源黑体 SC"]},
    SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean})=>{
     record("SetProxyMode",[req]);
@@ -151,4 +152,22 @@ test("custom title bar binds window actions and routes related pages",async({pag
  await page.getByRole("button",{name:"路由策略",exact:true}).click()
  await expect(sub.getByRole("button",{name:"代理组与覆写",exact:true})).toBeVisible()
  await expect(sub.getByRole("button",{name:"路由规则",exact:true})).toBeVisible()
+})
+
+test("connection monitor polls active backend data, clears closed sessions and surfaces errors",async({page})=>{
+ await page.setViewportSize({width:1220,height:780})
+ await setup(page,fixture())
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await expect(page.getByText(/当前没有活跃连接/)).toBeVisible()
+ await page.evaluate(()=>{(window as any).__veyraQA.snapshot.connections=[{id:"live-1",host:"qa.example.invalid:443",domain:"qa.example.invalid",process_name:"browser.exe",network:"tcp",inbound:"mixed-in",outbound:"proxy",rule:"final",upload_bytes:128,download_bytes:256,started_at:1}]})
+ await expect(page.getByText("qa.example.invalid:443",{exact:true})).toBeVisible()
+ await page.evaluate(()=>{(window as any).__veyraQA.snapshot.connections=[]})
+ await expect(page.getByText("qa.example.invalid:443",{exact:true})).toHaveCount(0)
+ await expect(page.getByText(/当前没有活跃连接/)).toBeVisible()
+ await page.evaluate(()=>{(window as any).__veyraQA.rejectConnections=true})
+ await expect(page.getByText(/读取实时连接失败：测试：连接接口失效/)).toBeVisible()
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ const count=await page.evaluate(()=> (window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)
+ await page.waitForTimeout(1300)
+ expect(await page.evaluate(()=> (window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)).toBe(count)
 })
