@@ -445,6 +445,9 @@ func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 
 func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
 	h := newHarness(t)
+	if err := h.driver.Resize(960, 640); err != nil {
+		t.Fatal(err)
+	}
 	h.clickLabel(t, "内核管理")
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -459,9 +462,14 @@ func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
 	if !h.hasText("尚无独立安装版本") {
 		t.Fatal("missing verified empty catalog")
 	}
-	for _, name := range []string{"mihomo", "sing-box", "xray", "检查官方版本"} {
-		if _, ok := h.findHit(t, name); !ok {
+	for _, name := range []string{"mihomo", "sing-box", "xray", "检查官方版本", "可视化代理组", "校验并保存", "启动 / 切换版本"} {
+		hit, ok := h.findHit(t, name)
+		if !ok {
 			t.Fatalf("missing actual core control %s", name)
+		}
+		r := hit.Bounds
+		if r.Width <= 0 || r.Height <= 0 || r.X < -1 || r.Y < -1 || r.X+r.Width > 961 || r.Y+r.Height > 641 {
+			t.Fatalf("core control %q outside 960x640 viewport: %+v", name, r)
 		}
 	}
 	if hit, ok := h.findHit(t, "启动 / 切换版本"); !ok || !hit.Disabled {
@@ -470,6 +478,24 @@ func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
 	if h.store.Snapshot().Status.CoreVersion == "" {
 		t.Fatal("embedded version metadata missing")
 	}
+	h.clickLabel(t, "可视化代理组")
+	for _, name := range []string{"新建代理组", "导入 JSON", "导出 JSON", "写回原生配置草稿"} {
+		hit, ok := h.findHit(t, name)
+		r := hit.Bounds
+		if !ok || r.Width <= 0 || r.Height <= 0 || r.X < -1 || r.Y < -1 || r.X+r.Width > 961 || r.Y+r.Height > 641 {
+			t.Fatalf("group control %q missing or clipped: %+v", name, r)
+		}
+	}
+	h.clickLabel(t, "新建代理组")
+	for _, name := range []string{"select", "新增参数", "确认代理组"} {
+		hit, ok := h.findHit(t, name)
+		r := hit.Bounds
+		if !ok || r.Width <= 0 || r.Height <= 0 || r.X < -1 || r.Y < -1 || r.X+r.Width > 961 || r.Y+r.Height > 641 {
+			t.Fatalf("group editor control %q missing or clipped: %+v", name, r)
+		}
+	}
+	h.clickLabel(t, "取消编辑")
+	h.clickLabel(t, "取消")
 	h.clickLabel(t, "xray")
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {

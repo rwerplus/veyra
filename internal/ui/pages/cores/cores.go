@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 	"veyra/internal/api"
 	"veyra/internal/store"
@@ -128,15 +127,17 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 	s.apply()
 	busy := s.Pending != ""
 	st := snap.Status
-	vcomp.SectionCard("运行状态", "", t, nil, func() {
-		label := st.CoreType + " " + st.CoreVersion
-		if !st.Running {
-			label = "未运行 · 内嵌 sing-box " + s.Catalog.EmbeddedVersion
+	label := st.CoreType + " " + st.CoreVersion
+	if !st.Running {
+		label = "内嵌 sing-box " + s.Catalog.EmbeddedVersion
+	}
+	vcomp.SectionCard("内核版本", "", t, func() {
+		if st.Running {
+			vcomp.StatusPill("运行中 · "+label, t.Success, t.BgSubtle, true)
+		} else {
+			vcomp.StatusPill("未运行 · "+label, t.TextSecondary, t.BgSubtle, true)
 		}
-		ui.Wrap(label).FillWidth().Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-		ui.Text("独立内核安装不代表启用；只允许一个核心运行。").Color(t.TextSecondary)
-	})
-	vcomp.SectionCard("内核版本", "", t, nil, func() {
+	}, func() {
 		ui.Row().Gap(8).Children(func() {
 			for _, kind := range []string{"mihomo", "sing-box", "xray"} {
 				k := kind
@@ -151,15 +152,15 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 				})
 			}
 		})
-		desc := "Mihomo：原生 YAML/JSON、策略组、规则模式与连接统计。"
+		desc := "YAML / JSON · 策略组 · 模式切换 · 连接统计"
 		if s.Kind == "sing-box" {
-			desc = "sing-box：原生 JSON；由外置内核实际提供控制和统计。"
+			desc = "JSON · 模式与统计取决于内核控制接口"
 		}
 		if s.Kind == "xray" {
-			desc = "Xray：原生 JSON 与 SOCKS/HTTP；无 Clash 策略组、三态模式或逐连接统计。"
+			desc = "JSON · 无 Clash 策略组、三态模式或逐连接统计"
 		}
 		ui.Wrap(desc).FillWidth().Color(t.TextSecondary)
-		ui.Wrap("此版独立内核仅开放本机代理；TUN、DNS 防泄漏、脚本覆写及可视化跨内核转换未验收。").FillWidth().Color(t.TextMuted)
+		ui.Wrap("本机代理 · TUN / DNS 防泄漏 / JS 暂未开放").FillWidth().Color(t.TextMuted)
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			if vcomp.Button("检查官方版本").Small().Disabled(busy).Clicked() {
 				kind := s.Kind
@@ -183,7 +184,7 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 				}
 			}
 		})
-		ui.Text("已校验安装的版本（选择旧版即可回退）").Color(t.TextSecondary)
+		ui.Text("已安装版本 · 选择旧版回退").Color(t.TextSecondary)
 		n := 0
 		for _, v := range s.Catalog.Versions {
 			if v.Kind != s.Kind {
@@ -193,7 +194,9 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 			vCopy := v
 			ui.Row().FillWidth().Gap(8).Items(ui.Center).Children(func() {
 				vcomp.ModeChoice(vCopy.Version, s.Version == vCopy.Version, busy, t, func() { s.Version = vCopy.Version })
-				ui.Wrap(vCopy.Path).Grow(1).Color(t.TextMuted)
+				if st.Running && st.CoreExternal && strings.EqualFold(st.CoreType, vCopy.Kind) && st.CoreVersion == vCopy.Version {
+					ui.Text("运行中").Color(t.Success)
+				}
 			})
 		}
 		if n == 0 {
@@ -210,16 +213,17 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 			ui.Wrap(s.Message).FillWidth().Color(fg)
 		}
 	})
-	vcomp.SectionCard("原生配置", "每个内核独立保存。监听端口和控制 API 由 Veyra 接管，独立内核仅本机代理。", t, nil, func() {
-		if !busy && vcomp.Button("重新读取已保存配置").Small().Secondary().Clicked() {
+	vcomp.SectionCard("原生配置", "", t, func() {
+		if vcomp.Button("重新读取已保存配置").Small().Secondary().Disabled(busy).Clicked() {
 			s.load(b, redraw)
 		}
-		if s.Kind == "mihomo" && vcomp.Button("可视化代理组").Secondary().Small().Disabled(busy).Clicked() {
-			s.GroupEditor.begin(s.Draft)
-		}
+	}, func() {
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
+			if s.Kind == "mihomo" && vcomp.Button("可视化代理组").Secondary().Small().Disabled(busy).Clicked() {
+				s.GroupEditor.begin(s.Draft)
+			}
 			ready := s.Version != "" && strings.TrimSpace(s.Draft) != ""
-			if vcomp.Button("校验并保存").Disabled(busy || !ready || s.Draft == s.Saved).Clicked() {
+			if vcomp.Button("校验并保存").Small().Disabled(busy || !ready || s.Draft == s.Saved).Clicked() {
 				req := api.ManagedCoreRequest{Kind: s.Kind, Version: s.Version, Config: s.Draft, ExpectedRevision: s.Revision}
 				s.run("校验并保存", b, redraw, func(ctx context.Context) result {
 					if e := b.SaveNativeCoreConfig(ctx, req); e != nil {
@@ -233,7 +237,7 @@ func View(s *State, b Backend, snap store.Snapshot, t theme.Tokens, redraw func(
 				})
 			}
 			canStart := ready && s.Draft == s.Saved && (!st.Running || st.CoreExternal)
-			if vcomp.Button("启动 / 切换版本").Disabled(busy || !canStart).Clicked() {
+			if vcomp.Button("启动 / 切换版本").Small().Disabled(busy || !canStart).Clicked() {
 				req := api.ManagedCoreRequest{Kind: s.Kind, Version: s.Version}
 				s.run("启动内核", b, redraw, func(ctx context.Context) result { return result{err: b.StartNativeCore(ctx, req)} })
 			}

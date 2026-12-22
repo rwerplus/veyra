@@ -188,7 +188,7 @@ func (g *nativeGroupEditor) render(s *State, t theme.Tokens) {
 			if vcomp.Button("选择 JSON 文件").Small().Secondary().Clicked() {
 				g.readJSON()
 			}
-			ui.TextArea(&g.ImportText, "原生代理组 JSON", "[...]").FillWidth().Height(220)
+			ui.TextArea(&g.ImportText, "原生代理组 JSON", "[...]").FillWidth().Height(130)
 			if vcomp.Button("校验并预览").Secondary().Small().Clicked() {
 				items, e := mihomo.ImportGroupsJSON([]byte(g.ImportText))
 				if e != nil {
@@ -203,7 +203,7 @@ func (g *nativeGroupEditor) render(s *State, t theme.Tokens) {
 			}
 			if g.ImportReady {
 				ui.Text(fmt.Sprintf("将替换为 %d 个代理组：", len(g.ImportPreview))).Weight(gfx.WeightSemibold)
-				ui.Scroll().FillWidth().Height(100).Children(func() {
+				ui.Scroll().FillWidth().Height(80).Children(func() {
 					for _, v := range g.ImportPreview {
 						ui.Wrap(v.Name).FillWidth().Color(t.TextPrimary)
 					}
@@ -226,7 +226,7 @@ func (g *nativeGroupEditor) render(s *State, t theme.Tokens) {
 			}
 		} else if g.Editing != -2 {
 			ui.TextField(&g.Name, "name（代理组名称）", "").FillWidth()
-			ui.Wrap("每个原生字段都独立编辑；值为 JSON（字符串加双引号，数字、布尔、列表和对象保留类型）。").FillWidth().Color(t.TextSecondary)
+			ui.Wrap("JSON 值保留类型，字符串加双引号。").FillWidth().Color(t.TextSecondary)
 			// Fast choices for common Mihomo groups; other native group types
 			// and every present field remain editable without lossy conversion.
 			ui.Row().Gap(6).Children(func() {
@@ -245,7 +245,7 @@ func (g *nativeGroupEditor) render(s *State, t theme.Tokens) {
 					}
 				}
 			})
-			ui.Scroll().FillWidth().Height(320).Children(func() {
+			ui.Scroll().FillWidth().Height(170).Children(func() {
 				for i := 0; i < len(g.Fields); i++ {
 					idx := i
 					ui.Key(fmt.Sprintf("native-group-field-%d", idx))
@@ -301,7 +301,7 @@ func (g *nativeGroupEditor) render(s *State, t theme.Tokens) {
 					g.exportJSON()
 				}
 			})
-			ui.Scroll().FillWidth().Height(330).Children(func() {
+			ui.Scroll().FillWidth().Height(240).Children(func() {
 				if len(g.Groups) == 0 {
 					ui.Text("暂无代理组").Color(t.TextMuted)
 				}
