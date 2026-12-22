@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"fmt"
-	"math"
 	"sync"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/vivaui/viva/ui/desktop"
 
 	"veyra/internal/api"
+	"veyra/internal/brand"
 	"veyra/internal/store"
 	"veyra/internal/ui/layout"
 )
@@ -44,14 +44,15 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 	wb.RequestRedraw = func() { inv.Invalidate() }
 
 	var (
-		winMu       sync.Mutex
-		mainWin     *vivaapp.Window
-		quitting    bool
-		trayIconRun = buildTrayIconRGBA(true)
-		trayIconOff = buildTrayIconRGBA(false)
+		winMu    sync.Mutex
+		mainWin  *vivaapp.Window
+		quitting bool
 	)
 
 	return vivaapp.RunApplication(func(application *vivaapp.Application) error {
+		initial := st.Snapshot()
+		lastTray := brand.FromConnection(initial.Status.Running, initial.Status.ActiveLatencyMs)
+		lastDark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
 		showWindow := func() {
 			winMu.Lock()
 			w := mainWin
@@ -66,10 +67,7 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		// Native System Tray (Windows / macOS / Linux) with Chinese menu
 		statusItem, _ := application.AddStatusItem(vivaapp.StatusItemConfig{
 			Tooltip: "Veyra — 跨平台代理工作台",
-			Icon: vivaapp.StatusIcon{
-				Size: 32,
-				RGBA: trayIconOff,
-			},
+			Icon:    brand.TrayIcon(lastTray, lastDark),
 			OnClick: func(_ vivaapp.StatusClick) {
 				showWindow()
 			},
@@ -145,6 +143,8 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 				MinHeight: 640,
 				// Use native system chrome instead of the custom shadow/frame.
 				WindowMode: vivaapp.WindowTitled,
+				Icon:       brand.AppIcon(),
+				Class:      "veyra",
 				ClearColor: vivaapp.Color{
 					Red: float64(wb.Tokens.BgCanvas.Red), Green: float64(wb.Tokens.BgCanvas.Green),
 					Blue: float64(wb.Tokens.BgCanvas.Blue), Alpha: 1,
@@ -160,11 +160,12 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 				OnWake: func() {
 					if statusItem != nil {
 						snap := st.Snapshot()
-						iconBytes := trayIconOff
-						if snap.Status.Running {
-							iconBytes = trayIconRun
+						tray := brand.FromConnection(snap.Status.Running, snap.Status.ActiveLatencyMs)
+						dark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
+						if tray != lastTray || dark != lastDark {
+							statusItem.SetIcon(brand.TrayIcon(tray, dark))
+							lastTray, lastDark = tray, dark
 						}
-						statusItem.SetIcon(vivaapp.StatusIcon{Size: 32, RGBA: iconBytes})
 						statusItem.SetTooltip("Veyra — " + trayStatusLine(snap))
 					}
 				},
@@ -212,54 +213,4 @@ func trayStatusLine(snap store.Snapshot) string {
 		return fmt.Sprintf("已连接 (%s :%d)", snap.Status.ActiveName, snap.Status.MixedPort)
 	}
 	return "待机中"
-}
-
-// buildTrayIconRGBA procedurally renders a crisp 32x32 anti-aliased Veyra emblem
-// in straight RGBA8 so Windows, macOS, and Linux tray bars look sharp at high DPI.
-func buildTrayIconRGBA(connected bool) []byte {
-	const size = 32
-	buf := make([]byte, size*size*4)
-
-	bgR, bgG, bgB := uint8(34), uint8(211), uint8(238) // Cyber Cyan standby
-	if connected {
-		bgR, bgG, bgB = 16, 185, 129 // Emerald connected
-	}
-
-	cx, cy := 15.5, 15.5
-	radius := 13.0
-
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			dx := float64(x) - cx
-			dy := float64(y) - cy
-			dist := math.Hypot(dx, dy)
-			idx := (y*size + x) * 4
-
-			if dist > radius+1.0 {
-				continue
-			}
-
-			alpha := 1.0
-			if dist > radius {
-				alpha = math.Max(0, 1.0-(dist-radius))
-			}
-
-			r, g, b := bgR, bgG, bgB
-			nx := (float64(x) - cx) / 7.5
-			ny := (float64(y) - cy) / 7.5
-			if ny >= -0.65 && ny <= 0.72 {
-				targetX := math.Abs(nx)
-				lineX := (0.72 - ny) * 0.58
-				if math.Abs(targetX-lineX) < 0.24 {
-					r, g, b = 11, 15, 22
-				}
-			}
-
-			buf[idx+0] = r
-			buf[idx+1] = g
-			buf[idx+2] = b
-			buf[idx+3] = uint8(alpha * 255)
-		}
-	}
-	return buf
 }

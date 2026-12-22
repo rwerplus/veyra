@@ -31,7 +31,21 @@ case "$GOOS" in
   windows)
     ldflags="$ldflags -H=windowsgui"
     [[ "$GOARCH" == amd64 || "$GOARCH" == arm64 ]]
+    # Embed the real Explorer/shortcut icon in the PE resource table.
+    # Pin the official build-only resource tool; it is not a client dependency.
+    go install github.com/tc-hib/go-winres@v0.3.3
+    rsrc="cmd/veyra/veyra_brand_windows_$GOARCH.syso"
+    test ! -e "$rsrc"
+    trap 'rm -f "$rsrc"; rm -rf "$stage"' EXIT
+    go-winres simply --arch "$GOARCH" --manifest none --icon internal/brand/assets/app-512.png --out cmd/veyra/veyra_brand
+    test -s "$rsrc"
     go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/veyra.exe" ./cmd/veyra
+    rm -f "$rsrc"
+    # Verify the compiled executable contains a group icon resource, not just an
+    # application window icon or a separate PNG next to the executable.
+    go-winres extract --dir "$stage/resource-check" "$stage/veyra.exe"
+    jq -e 'has("RT_GROUP_ICON")' "$stage/resource-check/winres.json" >/dev/null
+    rm -rf "$stage/resource-check"
     # Compress-Archive is provided by the native Windows runner (including ARM64).
     # Git Bash paths are converted to native paths explicitly.
     src="$(cygpath -aw "$stage")"
@@ -44,7 +58,17 @@ case "$GOOS" in
   darwin)
     [[ "$GOARCH" == amd64 || "$GOARCH" == arm64 ]]
     bundle="$stage/Veyra.app"
-    mkdir -p "$bundle/Contents/MacOS"
+    mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+    iconset="$stage/Veyra.iconset"
+    mkdir -p "$iconset"
+    for size in 16 32 128 256 512; do
+      sips -z "$size" "$size" internal/brand/assets/app.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
+      double=$((size * 2))
+      sips -z "$double" "$double" internal/brand/assets/app.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/Veyra.icns"
+    test -s "$bundle/Contents/Resources/Veyra.icns"
+    rm -rf "$iconset"
     go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$bundle/Contents/MacOS/veyra" ./cmd/veyra
     "$bundle/Contents/MacOS/veyra" --version | grep -F "veyra $version "
     # Use a valid numeric CFBundleShortVersionString for Apple's bundle metadata.
@@ -60,6 +84,7 @@ case "$GOOS" in
   <key>CFBundleIdentifier</key><string>io.github.rwerplus.veyra</string>
   <key>CFBundleName</key><string>Veyra</string>
   <key>CFBundleDisplayName</key><string>Veyra</string>
+  <key>CFBundleIconFile</key><string>Veyra.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$bundle_version</string>
   <key>CFBundleShortVersionString</key><string>$bundle_version</string>
@@ -79,7 +104,9 @@ PLIST
     [[ "$GOARCH" == amd64 || "$GOARCH" == arm64 ]]
     go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/veyra" ./cmd/veyra
     "$stage/veyra" --version | grep -F "veyra $version "
-    tar -C "$stage" -czf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" veyra licenses
+    cp internal/brand/assets/app-512.png "$stage/veyra.png"
+    cp internal/brand/assets/app-fast.svg "$stage/veyra.svg"
+    tar -C "$stage" -czf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" veyra licenses veyra.png veyra.svg
     tar -tzf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" | grep -Fx veyra
 
     # A standard Debian installer for applications; no postinst script, root
@@ -88,6 +115,8 @@ PLIST
     mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/doc/veyra"
     cp -R "$stage/licenses/." "$root/usr/share/doc/veyra/"
     install -m 755 "$stage/veyra" "$root/usr/bin/veyra"
+    install -D -m 644 "$stage/veyra.png" "$root/usr/share/icons/hicolor/512x512/apps/veyra.png"
+    install -D -m 644 "$stage/veyra.svg" "$root/usr/share/icons/hicolor/scalable/apps/veyra.svg"
     # Debian prereleases sort before their future stable release. Construct the
     # literal tilde instead of using Bash replacement (which expands it to HOME).
     deb_version="$version"
@@ -114,6 +143,8 @@ CONTROL
 Type=Application
 Name=Veyra
 Exec=veyra
+Icon=veyra
+StartupWMClass=veyra
 Terminal=false
 Categories=Network;
 DESKTOP

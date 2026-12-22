@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 
 	"veyra/internal/api"
+	"veyra/internal/brand"
 	"veyra/internal/storage"
 	"veyra/internal/store"
 	vcomp "veyra/internal/ui/components"
@@ -164,13 +165,16 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 		Background(t.BgSidebar).Children(func() {
 		// Top: Brand Header + 7 Prototype Nav Sections
 		ui.Column().FillWidth().Gap(4).Children(func() {
-			if !wb.SidebarCollapsed {
-				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(6).PadX(10).Children(func() {
-					ui.Row().Gap(8).Items(ui.Center).Children(func() {
-						ui.Text("Veyra").FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightBold).Color(t.TextPrimary)
-					})
-				})
+			brandRow := ui.Row().FillWidth().Items(ui.Center).Gap(9).PadY(4).PadX(6)
+			if wb.SidebarCollapsed {
+				brandRow = brandRow.Justify(ui.Center)
 			}
+			brandRow.Children(func() {
+				ui.Image(brand.Sidebar()).Size(32, 32).Shrink(0)
+				if !wb.SidebarCollapsed {
+					ui.Text("Veyra").FontSize(ui.PageTheme().Metrics.ScaledText(15)).Weight(gfx.WeightBold).Color(t.TextPrimary)
+				}
+			})
 
 			vcomp.NavButton("节点列表", theme.IconProfiles, wb.ActivePage == PageProfiles, wb.SidebarCollapsed, len(snap.Profiles), t, func() {
 				wb.ActivePage = PageProfiles
