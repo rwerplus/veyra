@@ -171,16 +171,18 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					})
 				})
 				vcomp.HairlineH(t)
-				vcomp.SettingsRow("界面字体", "中文优先使用本机优质无衬线字体", t, func() {
-					ui.Row().Gap(6).Items(ui.Center).Children(func() {
-						for _, choice := range []struct{ mode, label string }{{"cjk", "中文优先"}, {"system", "系统默认"}} {
-							vcomp.ModeChoice(choice.label, s.UIFontMode == choice.mode || s.UIFontMode == "" && choice.mode == "cjk", false, t, func() {
-								if act.OnSaveSettings != nil {
-									next := s
-									next.UIFontMode = choice.mode
-									act.OnSaveSettings(next)
-								}
-							})
+				vcomp.SettingsRow("界面字体", "默认使用系统字体（在 React 版本可选择已安装字体）", t, func() {
+					label := "系统默认"
+					if s.UIFontMode == "custom" && s.UIFontFamily != "" {
+						label = s.UIFontFamily
+					}
+					ui.Row().Items(ui.Center).Gap(8).Children(func() {
+						ui.Text(label).Color(t.TextPrimary)
+						if vcomp.Button("恢复系统默认").Small().Secondary().Disabled(s.UIFontMode != "custom").Clicked() && act.OnSaveSettings != nil {
+							next := s
+							next.UIFontMode = "system"
+							next.UIFontFamily = ""
+							act.OnSaveSettings(next)
 						}
 					})
 				})

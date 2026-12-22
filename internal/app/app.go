@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
-	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,11 +62,19 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 
 	return vivaapp.RunApplication(func(application *vivaapp.Application) error {
 		initial := st.Snapshot()
-		chineseFont := theme.RecommendedInterfaceFont(runtime.GOOS, vivaapp.FontFamilies())
-		wb.ApplyInterfaceFont = func(mode string) {
-			family := chineseFont
-			if mode == "system" {
-				family = ""
+		families := vivaapp.FontFamilies()
+		wb.ApplyInterfaceFont = func(family string) {
+			if family != "" {
+				found := false
+				for _, name := range families {
+					if name == family {
+						found = true
+						break
+					}
+				}
+				if !found {
+					family = ""
+				}
 			}
 			vivaapp.SetInterfaceFontFamily(family)
 			inv.Invalidate()

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"veyra/internal/api"
-	vapp "veyra/internal/app"
 	"veyra/internal/core/overlayjs"
 	"veyra/internal/ctl"
 	"veyra/internal/daemon"
@@ -37,7 +36,7 @@ func run(args []string) error {
 			printHelp()
 			return nil
 		case "-v", "--version", "version":
-			fmt.Printf("veyra %s (pure-go viva + embedded sing-box %s)\n", version, daemon.EmbeddedVersion())
+			fmt.Printf("veyra %s (%s + embedded sing-box %s)\n", version, guiDescription, daemon.EmbeddedVersion())
 			return nil
 		case "daemon":
 			return runDaemon()
@@ -51,10 +50,10 @@ func run(args []string) error {
 }
 
 func printHelp() {
-	fmt.Println(`Veyra — Pure-Go GPU-Native Sing-Box Desktop Workstation
+	fmt.Println(`Veyra — Desktop Proxy Workstation
 
 Usage:
-  veyra              Launch the GPU-native desktop GUI (auto-starts isolated Core Daemon)
+  veyra              Launch the desktop GUI (auto-starts isolated Core Daemon)
   veyra daemon       Run the isolated Core Daemon (sing-box + SQLite + authenticated local IPC)
   veyra ctl <cmd>    Control the running Core Daemon from CLI:
                          status | list | start <id> | stop | import <uri|file> | proxy <on|off>
@@ -94,14 +93,14 @@ func runDesktop() error {
 		return err
 	}
 	defer client.Close()
-	guiErr := vapp.RunGUI(ctx, client, version, ep.DataDir)
+	guiErr := runGUI(ctx, client, version, ep.DataDir)
 	if childCmd == nil {
 		return guiErr
 	}
 	// An owned daemon must restore the system proxy over authenticated IPC
 	// before we can terminate it. Windows does not support sending Interrupt
 	// to a process in the same way as Unix; forced kill cannot restore settings.
-	cleanupCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	if err := client.StopCore(cleanupCtx); err != nil {
 		// Leave the daemon running instead of intentionally stranding the

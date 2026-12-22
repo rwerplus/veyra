@@ -39,6 +39,9 @@ env:
 
 jobs:
   build:
+    # Develop iteration now uses the dedicated React Windows workflow.
+    # Preserve the legacy matrix for full verification and recovery only.
+    if: github.event_name != 'push' || github.ref != 'refs/heads/develop'
     name: ${{ matrix.os }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  Activity, ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleAlert,
+  Command, Ellipsis, LogOut, GitBranch, Globe2, Layers3, ListFilter, Monitor, Network, PanelLeft, Power, RefreshCw, Router, Server,
+  Settings2, Shield, Terminal, Wrench, HardDriveDownload, DatabaseBackup,
+} from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Switch } from "@/components/ui/switch"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
+import { NodesPage, type RunAction } from "@/pages/nodes"
+import { ManagementPage } from "@/pages/management"
+import { cn } from "@/lib/utils"
+import brandFast from "@/assets/app-512.png"
+import brandNormal from "@/assets/app-normal.png"
+import brandSlow from "@/assets/app-slow.png"
+import brandIdle from "@/assets/app-disconnected.png"
+import brandConnecting from "@/assets/app-connecting.png"
+
+const nav = [
+  {label:"工作台",items:[{id:"nodes",label:"代理节点",icon:Server},{id:"subscriptions",label:"订阅管理",icon: Layers3},{id:"groups",label:"代理组",icon:Network},{id:"rules",label:"路由规则",icon:GitBranch},{id:"overrides",label:"覆写配置",icon:ListFilter}]},
+  {label:"监测与工具",items:[{id:"connections",label:"连接监控",icon:Activity},{id:"logs",label:"运行日志",icon:Terminal},{id:"tools",label:"实用工具",icon:Wrench}]},
+  {label:"系统",items:[{id:"cores",label:"内核管理",icon:Router},{id:"settings",label:"系统设置",icon:Settings2},{id:"updates",label:"客户端更新",icon:HardDriveDownload},{id:"backups",label:"本地备份",icon:DatabaseBackup}]}
+]
+const accents:Record<string,[string,string]> = {
+  cyan:["#087c93","#52c9db"],emerald:["#087a51","#55ce9e"],violet:["#7043c5","#b399f5"],
+  amber:["#98620b","#e8b35a"],rose:["#b43b5b","#ec8da6"],blue:["#315fc6","#83aaf7"]
+}
+const errorText=(error:unknown)=>typeof error==="string"?error:error instanceof Error?error.message:"本地操作未完成"
+function useAppearance(s:Snapshot|null){
+  const [systemDark,setDark]=useState(()=>window.matchMedia("(prefers-color-scheme: dark)").matches)
+  useEffect(()=>{
+    const q=window.matchMedia("(prefers-color-scheme: dark)"), fn=()=>setDark(q.matches)
+    q.addEventListener("change",fn);return()=>q.removeEventListener("change",fn)
+  },[])
+  useEffect(()=>{
+    const settings=s?.settings
+    const dark=settings?.theme_mode==="dark"||(!settings||settings.theme_mode==="system")&&systemDark
+    const el=document.documentElement
+    el.classList.toggle("dark",dark)
+    el.dataset.style=["classic","glass","modern"].includes(settings?.visual_style??"")?settings!.visual_style:"modern"
+    el.dataset.motion=settings?.reduce_motion?"reduced":"normal"
+    el.style.fontSize=`${14*Math.max(1,Math.min(1.5,(settings?.text_scale_percent||100)/100))}px`
+    const accent=(accents[settings?.accent_color||"cyan"]||accents.cyan)[dark?1:0]
+    el.style.setProperty("--brand",accent)
+    // User-selected family is a local installed-font name, never an imported
+    // stylesheet or URL. Quote it as one CSS string; system fallback is fixed.
+    const family=settings?.ui_font_family?.trim()
+    if(settings?.ui_font_mode==="custom" && family && family.length<=160 && !/[\u0000-\u001f\u007f]/.test(family)) {
+      const quoted='"'+family.replaceAll('\\','\\\\').replaceAll('"','\\"')+'"'
+      el.style.setProperty("--interface-font",quoted+", system-ui, sans-serif")
+    }else el.style.removeProperty("--interface-font")
+
+  },[s?.settings.theme_mode,s?.settings.visual_style,s?.settings.reduce_motion,s?.settings.text_scale_percent,s?.settings.accent_color,s?.settings.ui_font_family,s?.settings.ui_font_mode,systemDark])
+}
+function NetworkBar({snapshot,pending,run,selectedId}:{snapshot:Snapshot;pending:string;run:RunAction;selectedId:number}){
+  const s=snapshot.status
+  const verified=snapshot.status_verified===true
+  const [tunConfirm,setTunConfirm]=useState(false)
+  const [modePending,setModePending]=useState("")
+  const hasNodes=snapshot.profiles.length>0
+  const canConnect=verified&&(s.running||s.core_external||hasNodes)
+  const selected=snapshot.profiles.find(p=>p.id===selectedId)||snapshot.profiles.find(p=>p.id===snapshot.settings.active_profile_id)||snapshot.profiles[0]
+  const route=s.running?s.active_routing_id:snapshot.settings.active_routing_id
+  const modes=[{label:"规则",key:"rule",name:"绕过中国大陆"},{label:"全局",key:"global",name:"全局代理"},{label:"直连",key:"direct",name:"直连模式"}]
+  const currentMode=s.core_external?s.core_mode:modes.find(m=>snapshot.routing_profiles.find(p=>p.name===m.name||(m.key==="rule"&&p.name==="规则模式"))?.id===route)?.key
+  const systemReason=!verified?"状态待核实":!s.running&&!s.system_proxy?"请先连接节点":null
+  const tunReason=!verified?"状态待核实":s.tun_state==="restore_failed"?"路由恢复未确认":s.core_external?"独立内核暂不支持":!s.running&&!s.tun_enabled?"请先启动内嵌核心":!s.tun_enabled&&snapshot.settings.allow_lan?"请先关闭局域网共享":null
+  const setMode=async(m:typeof modes[number])=>{
+    setModePending(m.key)
+    try{
+      if(s.core_external){await run("切换代理模式",()=>invoke("SetNativeCoreMode",m.key))}
+      else {const p=snapshot.routing_profiles.find(p=>p.name===m.name||(m.key==="rule"&&p.name==="规则模式"));if(p)await run("切换代理模式",()=>invoke("SelectRouting",p.id))}
+    }finally{setModePending("")}
+  }
+  const connect=()=>void run(s.running||s.core_external?"断开连接":"连接节点",()=>s.running||s.core_external?invoke("StopCore"):invoke("StartProfile",selected?.id||0))
+  const changeTun=(next:boolean)=>{
+    if(next)setTunConfirm(true)
+    else void run("恢复 TUN",()=>invoke("SetProxyMode",{tun_enabled:false}))
+  }
+  return <header className="network-header" aria-label="网络控制台">
+    <div className="connection-line">
+      <div className="connection-signal" data-running={verified&&s.running}><span className="signal-ring"><Power/></span></div>
+      <div className="connection-copy">
+        <div className="flex items-center gap-2 flex-wrap"><strong>{!verified?"状态待核实":s.running?"代理核心运行中":"代理未连接"}</strong><span className={cn("connection-badge",verified&&s.running?"online":"")}>{!verified?"未知":s.running?"运行中":"待机"}</span></div>
+        <span className="connection-detail">{s.running?s.active_name||s.core_type:selected?.name||"请选择或导入代理节点"}</span>
+      </div>
+      <div className="connection-actions">
+        <span className="core-label"><span className={cn("status-dot",verified&&s.running&&"online")}/>{s.core_type||"内核待定"}{s.core_version&&<span className="core-version"> {s.core_version}</span>}</span>
+        <Button className="connect-button" variant={s.running&&verified?"outline":"default"} disabled={!!pending||!canConnect} onClick={connect}><Power/>{s.running||s.core_external?"断开":"连接"}</Button>
+      </div>
+    </div>
+    <div className="network-controls">
+      <div className="mode-control">
+        <span className="control-caption">代理模式</span>
+        <div className="mode-segment" role="group" aria-label="代理模式">
+          {modes.map(m=>{
+            const available=verified&&(s.core_external?s.core_modes_available:snapshot.routing_profiles.some(p=>p.name===m.name||(m.key==="rule"&&p.name==="规则模式")))
+            return <button key={m.key} type="button" aria-pressed={verified&&currentMode===m.key} aria-label={m.label} disabled={!!pending||!available} className={cn(currentMode===m.key&&verified&&"selected",modePending===m.key&&"pending")} onClick={()=>void setMode(m)}>{m.label}</button>
+          })}
+        </div>
+        {!currentMode&&verified&&<span className="control-note">自定义 / 未提供模式</span>}
+      </div>
+      <div className="access-control">
+        <div className="access-icon"><Monitor/></div>
+        <div className="access-text"><label htmlFor="system-proxy">系统代理</label><small>{systemReason||(s.system_proxy?"已接管":"未接管")}</small></div>
+        <Switch id="system-proxy" aria-label="系统代理" checked={s.system_proxy} disabled={!!pending||!!systemReason} onCheckedChange={next=>void run("切换系统代理",()=>invoke("SetProxyMode",{system_proxy:next}))}/>
+      </div>
+      <div className="access-control">
+        <div className="access-icon"><Shield/></div>
+        <div className="access-text"><label htmlFor="tun-mode">TUN 模式</label><small className={cn(s.tun_state==="restore_failed"&&"text-destructive")}>{tunReason||(s.tun_enabled?"已接管":"未接管")}</small></div>
+        {s.tun_state==="restore_failed"&&verified?<Button size="sm" variant="outline" disabled={!!pending} onClick={()=>changeTun(false)}>恢复</Button>:<Switch id="tun-mode" aria-label="TUN 模式" checked={s.tun_enabled} disabled={!!pending||!!tunReason} onCheckedChange={changeTun}/>}
+      </div>
+    </div>
+    <Dialog open={tunConfirm} onOpenChange={setTunConfirm}>
+      <DialogContent><DialogHeader><DialogTitle>启用 TUN 模式</DialogTitle><DialogDescription>TUN 将接管系统网络路由，需要相应权限。Veyra 会核实路由状态；若未成功，不会显示已启用。请确认当前网络允许此操作。</DialogDescription></DialogHeader>
+      <DialogFooter><Button variant="outline" onClick={()=>setTunConfirm(false)}>取消</Button><Button disabled={!!pending} onClick={()=>{setTunConfirm(false);void run("启用 TUN",()=>invoke("SetProxyMode",{tun_enabled:true}))}}>确认启用</Button></DialogFooter></DialogContent>
+    </Dialog>
+  </header>
+}
+function UnavailableNetworkBar(){
+  return <header className="network-header" aria-label="网络控制台">
+    <div className="connection-line">
+      <div className="connection-signal"><span className="signal-ring"><Power/></span></div>
+      <div className="connection-copy"><div className="flex items-center gap-2"><strong>状态待核实</strong><span className="connection-badge">未知</span></div><span className="connection-detail">等待本地守护进程返回状态</span></div>
+      <Button className="connect-button" disabled><Power/>连接</Button>
+    </div>
+    <div className="network-controls">
+      <div className="mode-control"><span className="control-caption">代理模式</span><div className="mode-segment" role="group" aria-label="代理模式">{["规则","全局","直连"].map(label=><button key={label} aria-label={label} type="button" disabled>{label}</button>)}</div></div>
+      <div className="access-control"><div className="access-icon"><Monitor/></div><div className="access-text"><label htmlFor="system-proxy">系统代理</label><small>状态待核实</small></div><Switch id="system-proxy" aria-label="系统代理" disabled/></div>
+      <div className="access-control"><div className="access-icon"><Shield/></div><div className="access-text"><label htmlFor="tun-mode">TUN 模式</label><small>状态待核实</small></div><Switch id="tun-mode" aria-label="TUN 模式" disabled/></div>
+    </div>
+  </header>
+}
+function BrandImage({snapshot,pending}:{snapshot:Snapshot|null;pending:string}){
+  const s=snapshot?.status
+  const verified=snapshot?.status_verified===true
+  const active=verified&&s?.running
+  const latency=s?.active_latency_ms||0
+  const asset=pending==="连接节点"?brandConnecting:!active?brandIdle:latency>0&&latency<120?brandFast:latency>=260?brandSlow:brandNormal
+  return <img src={asset} alt="" className={cn("brand-image",(!verified||snapshot?.settings.colorful_logo===false)&&"monochrome")}/>
+}
+export function App(){
+  const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
+  const [loadError,setLoadError]=useState("")
+  const [notice,setNotice]=useState("")
+  const [pending,setPending]=useState("")
+  const [page,setPage]=useState("nodes")
+  const [collapsed,setCollapsed]=useState(false)
+  const [selectedId,setSelectedId]=useState(0)
+  const inFlight=useRef<Promise<void>|null>(null)
+  const busy=useRef(false)
+  const refresh=useCallback(async()=>{
+    // Coalesce state/traffic notifications. In degraded IPC a newer event
+    // must not continually invalidate a slow failed read and leave an old
+    // verified snapshot showing forever.
+    if(inFlight.current)await inFlight.current
+    if(inFlight.current) return inFlight.current
+    const request=(async()=>{
+      try{
+        const safe=normalizeSnapshot(await invoke<Snapshot>("Snapshot"))
+        setSnapshot(safe);setLoadError("")
+      }catch(e){
+        setLoadError(errorText(e))
+        setSnapshot(prev=>prev?{...prev,status_verified:false,status_error:"无法刷新本地状态"}:null)
+      }
+    })()
+    inFlight.current=request
+    try{await request}finally{if(inFlight.current===request)inFlight.current=null}
+  },[])
+  useEffect(()=>{
+    void refresh()
+    let timer=0
+    const onState=()=>{window.clearTimeout(timer);timer=window.setTimeout(()=>void refresh(),100)}
+    let cleanup=subscribe("veyra:state",onState)
+    const fallback=window.setInterval(()=>{void refresh();if(!window.runtime?.EventsOn){cleanup();cleanup=subscribe("veyra:state",onState)}},3000)
+    return()=>{cleanup();window.clearTimeout(timer);window.clearInterval(fallback)}
+  },[refresh])
+  useAppearance(snapshot)
+  const run:RunAction=async(name,task)=>{
+    if(busy.current)return false
+    busy.current=true;setPending(name);setNotice("")
+    try {await task();await refresh();return true}
+    catch(e){setNotice(errorText(e));await refresh();return false}
+    finally{busy.current=false;setPending("")}
+  }
+  return <div className={cn("app-shell",collapsed&&"collapsed")}>
+    <aside className="sidebar">
+      <div className="brand"><div className="brand-mark"><BrandImage snapshot={snapshot} pending={pending}/></div><div className="brand-copy"><strong>Veyra<span>.</span></strong><small>PROXY WORKSPACE</small></div><Button variant="ghost" size="icon-sm" className="collapse-control" aria-label={collapsed?"展开侧栏":"收起侧栏"} title={collapsed?"展开侧栏":"收起侧栏"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight/>:<PanelLeft/>}</Button></div>
+      <nav className="nav-scroll" aria-label="应用导航">
+        {nav.map(section=><div key={section.label} className="nav-section"><p>{section.label}</p>{section.items.map(item=>{
+          const badge=item.id==="nodes"?snapshot?.profiles.length:item.id==="connections"?snapshot?.status.active_conns:undefined
+          return <button key={item.id} type="button" title={item.label} aria-current={page===item.id?"page":undefined} aria-label={item.label} className={cn("nav-item",page===item.id&&"active")} onClick={()=>setPage(item.id)}><item.icon aria-hidden/><span>{item.label}</span>{badge!==undefined&&badge>0&&<small>{badge}</small>}</button>
+        })}</div>)}
+      </nav>
+      <div className="sidebar-footer"><span className="footer-logo"><Command/></span><div><strong>{snapshot?.app_version||"Veyra"}</strong><small>{snapshot?.status_verified?"本地服务已连接":"等待本地服务"}</small></div><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="应用操作"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start"><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("刷新状态",()=>invoke("RefreshAll"))}}><RefreshCw/>刷新状态</DropdownMenuItem><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("退出 Veyra",()=>invoke("Quit"))}}><LogOut/>退出 Veyra</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+    </aside>
+    <main className="main-shell">
+      <div className="workspace-top"><span><span className="workspace-crumb">工作区</span><ChevronRight className="size-3.5"/><strong>{nav.flatMap(n=>n.items).find(i=>i.id===page)?.label||"代理节点"}</strong></span><span className="local-indicator"><span className={cn("status-dot",snapshot?.status_verified&&"online")}/>{snapshot?.status_verified?"本地 IPC":"状态未知"}</span></div>
+      {snapshot?<NetworkBar snapshot={snapshot} pending={pending} run={run} selectedId={selectedId}/>:<UnavailableNetworkBar/>}
+      {(notice||snapshot?.status_error||loadError)&&<div role="alert" className="alert-banner"><CircleAlert className="size-4 shrink-0"/><span>{notice||snapshot?.status_error||loadError}</span><Button variant="ghost" size="sm" onClick={()=>{setNotice("");void refresh()}}>刷新</Button></div>}
+      {pending&&<div role="status" className="pending-bar"><span/><small>{pending}…</small></div>}
+      <div className="workspace-scroll">
+        {!snapshot?<div className="loading-view"><div className="empty-icon"><Server/></div><h2>正在连接本地服务</h2><p>{loadError||"等待守护进程返回实际状态。"}</p><Button variant="outline" onClick={()=>void refresh()}><RefreshCw/>重试</Button></div>:page==="nodes"?<NodesPage snapshot={snapshot} run={run} pending={!!pending} onNavigate={setPage} selectedId={selectedId||snapshot.status.active_profile_id||snapshot.settings.active_profile_id} setSelectedId={setSelectedId}/>:<div className="management-content"><ManagementPage page={page} snapshot={snapshot} refresh={refresh}/></div>}
+      </div>
+    </main>
+  </div>
+}

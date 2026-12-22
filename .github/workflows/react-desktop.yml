@@ -1,0 +1,140 @@
+name: React desktop Windows acceptance
+
+on:
+  push:
+    branches: [develop]
+    paths:
+      - 'frontend/**'
+      - 'internal/**'
+      - 'cmd/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'scripts/**'
+      - '.github/workflows/react-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: react-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  BUILD_TAGS: with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api,reactui,desktop,production
+  CI_GO_VERSION: '1.26.12'
+  GOVULNCHECK_VERSION: v1.11.0
+
+jobs:
+  windows-x64:
+    name: React Windows x64 (tested preview)
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.CI_GO_VERSION }}
+          cache-dependency-path: go.sum
+      - name: Install exact frontend lock and scan dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-report
+          cd frontend
+          npm ci --ignore-scripts --no-fund --no-audit
+          npm audit --audit-level=moderate --json > ../qa-report/npm-audit.json
+          git diff --exit-code -- package.json package-lock.json
+      - name: Type check and build React UI
+        shell: bash
+        working-directory: frontend
+        run: |
+          npm run typecheck
+          npm run build
+          test -s dist/index.html
+      - name: Real rendered browser UI acceptance with isolated synthetic bridge
+        shell: bash
+        working-directory: frontend
+        run: |
+          npx --no-install playwright install chromium
+          npm run test:e2e
+      - name: Verify Go bridge, core and all regressions
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+          go vet -tags "$BUILD_TAGS" ./...
+          go test -p 1 -tags "$BUILD_TAGS" ./...
+          VEYRA_TEST_EXTERNAL_CORE=1 go test -tags "$BUILD_TAGS" -timeout 15m -run '^TestOfficialCoreRuntime$' -v ./internal/core/external
+          VEYRA_TEST_APP_UPDATE_DOWNLOAD=1 go test -tags "$BUILD_TAGS" -timeout 10m -run '^TestOfficialReleaseDownloadIntegration$' -v ./internal/appupdate
+      - name: Package the validated React desktop client
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: bash scripts/package-desktop.sh "dev-${GITHUB_SHA:0:12}-react"
+      - name: Packaged binary and IPC smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $packages = @(Get-ChildItem -Path dist/release -Filter "*-windows-amd64.zip")
+          if ($packages.Count -ne 1) { throw "Expected exactly one Windows ZIP" }
+          & ./scripts/smoke-windows-package.ps1 -Package $packages[0].FullName -Report qa-report
+          & ./scripts/smoke-react-window.ps1 -Package $packages[0].FullName -Report qa-report
+      - name: Scan exact native React build dependency and reachable vulnerabilities
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          set -euo pipefail
+          mkdir -p qa-report
+          go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+          set +e
+          govulncheck -db https://vuln.go.dev -show verbose -tags "$BUILD_TAGS" -scan symbol ./... 2>&1 | tee qa-report/govulncheck-symbol.txt
+          symbol_status=${PIPESTATUS[0]}
+          govulncheck -C cmd/veyra -db https://vuln.go.dev -show verbose -tags "$BUILD_TAGS" -scan module 2>&1 | tee qa-report/govulncheck-module.txt
+          module_status=${PIPESTATUS[0]}
+          set -e
+          printf 'symbol_exit=%s\nmodule_exit=%s\n' "$symbol_status" "$module_status" | tee qa-report/security-result.txt
+          [[ "$symbol_status" == 0 && "$module_status" == 0 ]]
+          git diff --exit-code -- go.mod go.sum frontend/package-lock.json
+      - name: Upload verified Windows test package
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: veyra-react-windows-amd64
+          path: dist/release/*-windows-amd64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Upload visual and security evidence even on failure
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: qa-react-windows-amd64
+          path: |
+            qa-report/
+            frontend/test-results/
+            frontend/playwright-report/
+          if-no-files-found: warn
+          retention-days: 30

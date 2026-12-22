@@ -1,0 +1,123 @@
+import {expect,test,type Page,type Locator} from "@playwright/test"
+import type {Snapshot} from "../src/bridge"
+
+// ONLY Playwright injects this fixture. The production bundle must use the
+// Wails host bridge and never contain demo state or fallback mock traffic.
+function fixture(theme="dark",style="modern",scale=120,running=true):Snapshot {
+ return {
+  app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true},
+  status:{running,active_profile_id:1,active_name:running?"香港 · 测试节点":"",active_protocol:running?"vless":"",active_address:"192.0.2.10:443",active_latency_ms:38,
+   active_routing_id:1,routing_name:"规则模式",system_proxy:false,tun_enabled:false,tun_state:"off",kill_switch:false,allow_lan:false,mixed_port:2080,core_type:"sing-box",core_version:"1.12.12",core_external:false,
+   core_mode:"rule",core_modes_available:true,core_stats_available:true,core_connection_available:true,started_at:running?Math.floor(Date.now()/1000)-1750:0,upload_bytes:234567,download_bytes:34567890,upload_rate_bps:16530,download_rate_bps:920431,active_conns:4},
+  settings:{mixed_listen_addr:"127.0.0.1",mixed_port:2080,allow_lan:false,lan_listen_addr:"",lan_port:2081,lan_username:"veyra",lan_password:"",
+   theme_mode:theme,visual_style:style,reduce_motion:false,accent_color:"cyan",text_scale_percent:scale,ui_font_mode:"system",ui_font_family:"",colorful_logo:true,expert_mode:false,
+   subscription_user_agent:"Veyra/CI",subscription_timeout_sec:12,test_mode:"url",test_url:"https://example.invalid/generate_204",test_concurrency:8,test_timeout_sec:7,
+   log_level:"info",active_group_id:1,active_profile_id:1,active_routing_id:1,system_proxy_bypass:[],auto_set_system_proxy:false,start_hidden:false,disable_tray:false,skip_delete_confirm:false,minimize_to_tray_on_close:true,tun_stack:"mixed",dns_leak_protect:false,strict_route:false,ad_block_enabled:false,ad_block_domains:[],tls_fragment_enabled:false,tls_fragment_range:""},
+  policy:{revision:1,groups:[],rules:[]},
+  groups:[{id:1,name:"默认分组",type:"basic",sort_order:0,sub_url:"",sub_auto_update_min:0,sub_use_proxy:false,sub_userinfo_raw:"",sub_last_updated_at:0,created_at:0,updated_at:0}],
+  profiles:[
+    {id:1,group_id:1,name:"香港 · 测试节点",protocol:"vless",core_type:"sing-box",address:"192.0.2.10",port:443,config_json:"{}",latency_ms:38,speed_dl_bps:0,speed_ul_bps:0,country_code:"HK",sort_order:0,created_at:0,updated_at:0},
+    {id:2,group_id:1,name:"东京 · 测试节点",protocol:"hy2",core_type:"sing-box",address:"192.0.2.11",port:443,config_json:"{}",latency_ms:72,speed_dl_bps:0,speed_ul_bps:0,country_code:"JP",sort_order:1,created_at:0,updated_at:0}
+  ],
+  routing_profiles:[
+    {id:1,name:"绕过中国大陆",is_preset:true,preset_source_url:"",final_outbound:"proxy",dns_config_json:"{}",created_at:0,updated_at:0},
+    {id:2,name:"全局代理",is_preset:true,preset_source_url:"",final_outbound:"proxy",dns_config_json:"{}",created_at:0,updated_at:0},
+    {id:3,name:"直连模式",is_preset:true,preset_source_url:"",final_outbound:"direct",dns_config_json:"{}",created_at:0,updated_at:0}
+  ],
+  routing_rules:[],connections:[],warp_results:[],service_results:[],logs:[],download_series:[0,30,40,34,72,116,93,108,50,85,125,93,140,190,160],upload_series:[0,8,9,7,10,13,11,15,17,14,21,23,25,20,30],visible:true,last_error:""
+ }
+}
+async function setup(page:Page,state:Snapshot){
+ await page.addInitScript((initial)=>{
+  const qa={snapshot:initial,calls:[] as Array<{method:string;args:unknown[]}>,rejectTUN:false}
+  const listeners=new Map<string,Set<(...args:unknown[])=>void>>()
+  const emit=()=>{for(const f of listeners.get("veyra:state")??[])f(qa.snapshot)}
+  const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
+  const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
+  const bridge:Record<string,(...args:any[])=>Promise<any>>={
+   Snapshot:async()=>clone(),RefreshAll:async()=>clone(),SetVisible:async()=>undefined,
+   FontFamilies:async()=>{record("FontFamilies",[]);return ["Arial","Segoe UI","思源黑体 SC"]},
+   SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean})=>{
+    record("SetProxyMode",[req]);
+    if(req.tun_enabled && qa.rejectTUN)throw Error("测试：TUN 权限不足");
+    if(req.system_proxy!==undefined)qa.snapshot.status.system_proxy=req.system_proxy
+    if(req.tun_enabled!==undefined){qa.snapshot.status.tun_enabled=req.tun_enabled;qa.snapshot.status.tun_state=req.tun_enabled?"active":"off"}
+    emit();return qa.snapshot.status
+   },
+   SelectRouting:async(id:number)=>{record("SelectRouting",[id]);const p=qa.snapshot.routing_profiles.find(v=>v.id===id);if(p){qa.snapshot.settings.active_routing_id=id;qa.snapshot.status.active_routing_id=id;qa.snapshot.status.routing_name=p.name;qa.snapshot.status.core_mode=id===3?"direct":id===2?"global":"rule"}emit();return qa.snapshot.status},
+   ToggleConnection:async()=>{record("ToggleConnection",[]);qa.snapshot.status.running=!qa.snapshot.status.running;emit();return {running:qa.snapshot.status.running}},
+   StartProfile:async(id:number)=>{record("StartProfile",[id]);qa.snapshot.status.running=true;qa.snapshot.status.active_profile_id=id;emit();return qa.snapshot.status},
+   StopCore:async()=>{record("StopCore",[]);qa.snapshot.status.running=false;qa.snapshot.status.tun_enabled=false;qa.snapshot.status.system_proxy=false;emit()},
+   UpdateSettings:async(next:any)=>{record("UpdateSettings",[next]);qa.snapshot.settings=next;emit()},
+   DismissError:async()=>{},
+  }
+  Object.assign(window,{go:{reactshell:{Bridge:bridge}},runtime:{EventsOn:(name:string,fn:(...args:unknown[])=>void)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name)!.add(fn);return()=>listeners.get(name)?.delete(fn)},EventsOff:(name:string)=>listeners.delete(name)},__veyraQA:qa})
+ },state)
+ await page.goto("/")
+}
+async function inViewport(locator:Locator,page:Page){
+ await expect(locator).toBeVisible()
+ const b=await locator.boundingBox()
+ expect(b,"control is laid out").not.toBeNull()
+ const size=page.viewportSize()!
+ expect(b!.x).toBeGreaterThanOrEqual(0)
+ expect(b!.y).toBeGreaterThanOrEqual(0)
+ expect(b!.x+b!.width).toBeLessThanOrEqual(size.width+1)
+ expect(b!.y+b!.height).toBeLessThanOrEqual(size.height+1)
+}
+test("persistent mode controls visible at normal size and minimum max-font size",async({page},info)=>{
+ await page.setViewportSize({width:960,height:640})
+ await setup(page,fixture("dark","modern",150,false))
+ for(const name of ["规则","全局","直连"])await inViewport(page.getByRole("button",{name,exact:true}).first(),page)
+ const tun=page.getByRole("switch",{name:"TUN 模式"}).first()
+ const sys=page.getByRole("switch",{name:"系统代理"}).first()
+ await inViewport(tun,page);await inViewport(sys,page)
+ await expect(tun).toBeDisabled()
+ await page.screenshot({path:info.outputPath("minimum-window-150pct.png"),fullPage:false})
+})
+test("real named bridge actions and failed TUN never fake state",async({page})=>{
+ await page.setViewportSize({width:1220,height:780})
+ await setup(page,fixture())
+ const sys=page.getByRole("switch",{name:"系统代理"}).first()
+ await sys.click()
+ await expect(sys).toHaveAttribute("aria-checked","true")
+ expect(await page.evaluate(()=> (window as any).__veyraQA.calls.some((c:any)=>c.method==="SetProxyMode"&&c.args[0].system_proxy===true))).toBeTruthy()
+ await page.getByRole("button",{name:"全局",exact:true}).first().click()
+ await expect.poll(()=>page.evaluate(()=> (window as any).__veyraQA.calls.some((c:any)=>c.method==="SelectRouting"))).toBeTruthy()
+ await page.evaluate(()=>{(window as any).__veyraQA.rejectTUN=true})
+ const tun=page.getByRole("switch",{name:"TUN 模式"}).first()
+ await expect(tun).toHaveAttribute("aria-checked","false")
+ await tun.click()
+ const confirm=page.getByRole("button",{name:/确认启用|确认开启|继续启用/}).first()
+ await expect(confirm).toBeVisible();await confirm.click()
+ await expect.poll(()=>page.evaluate(()=> (window as any).__veyraQA.calls.some((c:any)=>c.method==="SetProxyMode"&&c.args[0].tun_enabled===true))).toBeTruthy()
+ await expect(tun).toHaveAttribute("aria-checked","false")
+ await expect(page.getByText("测试：TUN 权限不足",{exact:false}).first()).toBeVisible()
+})
+for(const [theme,style] of [["dark","modern"],["light","modern"],["dark","glass"]]){
+ test(`visual reference ${theme} ${style}`,async({page},info)=>{
+  await page.setViewportSize({width:1220,height:780})
+  await setup(page,fixture(theme,style))
+  await inViewport(page.getByRole("switch",{name:"TUN 模式"}).first(),page)
+  await expect(page.getByText("香港 · 测试节点",{exact:true}).first()).toBeVisible()
+  await page.screenshot({path:info.outputPath(`workbench-${theme}-${style}.png`),animations:"disabled",fullPage:false})
+ })
+}
+
+test("installed font selection uses host list and persists full-app scaling",async({page})=>{
+ await page.setViewportSize({width:1220,height:780})
+ await setup(page,fixture("light","modern",120,false))
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await expect(page.getByText(/本机 3 种字体/)).toBeVisible()
+ await page.getByPlaceholder("搜索本机已安装字体").fill("Segoe")
+ const scope=page.getByText("全局字体",{exact:true}).locator("..")
+ await scope.getByRole("combobox").click()
+ await page.getByRole("option",{name:"Segoe UI",exact:true}).click()
+ const slider=page.getByRole("slider").first()
+ await slider.focus()
+ await slider.press("End")
+ await page.getByRole("button",{name:"保存设置",exact:true}).click()
+ await expect.poll(()=>page.evaluate(()=>{const c=(window as any).__veyraQA.calls.filter((x:any)=>x.method==="UpdateSettings").at(-1);return c?.args[0]?.ui_font_family})).toBe("Segoe UI")
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--interface-font"))).toContain("Segoe UI")
+ await expect.poll(()=>page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).fontSize))).toBe(21)
+})

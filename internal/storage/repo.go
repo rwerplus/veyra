@@ -685,9 +685,7 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
 		s.VisualStyle = "modern"
 	}
-	if s.UIFontMode != "system" {
-		s.UIFontMode = "cjk"
-	}
+	NormalizeInterfaceFont(&s)
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
@@ -708,6 +706,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
+	if err := ValidateInterfaceFont(s); err != nil {
+		return err
+	}
 	if err := ValidateLAN(s); err != nil {
 		return err
 	}
@@ -724,9 +725,7 @@ func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
 		s.VisualStyle = "modern"
 	}
-	if s.UIFontMode != "system" {
-		s.UIFontMode = "cjk"
-	}
+	NormalizeInterfaceFont(&s)
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false

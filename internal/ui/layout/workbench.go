@@ -126,13 +126,13 @@ func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 	percent := storage.NormalizeTextScale(settings.TextScalePercent)
 	wb.Theme = wb.Theme.WithTextScale(float32(percent) / 100)
 	wb.Theme.Metrics.ControlHeight = wb.Theme.Metrics.ScaledText(32)
-	mode := settings.UIFontMode
-	if mode != "system" {
-		mode = "cjk"
+	family := ""
+	if settings.UIFontMode == "custom" {
+		family = settings.UIFontFamily
 	}
-	if wb.ApplyInterfaceFont != nil && wb.fontModeApplied != mode {
-		wb.ApplyInterfaceFont(mode)
-		wb.fontModeApplied = mode
+	if wb.ApplyInterfaceFont != nil && wb.fontModeApplied != family {
+		wb.ApplyInterfaceFont(family)
+		wb.fontModeApplied = family
 	}
 }
 

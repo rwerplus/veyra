@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called by the native CI matrix; don't build the React preview.
+# Called only by remote CI. React builds embed the prevalidated frontend/dist.
 set -euo pipefail
 
 version="${1:?missing version}"
@@ -27,6 +27,12 @@ while IFS=$'\t' read -r mod version_dir dir; do
 done < "$stage/modules.tsv"
 rm "$stage/modules.tsv"
 
+if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then
+  test -s frontend/dist/index.html
+  node scripts/collect-frontend-licenses.mjs "$stage/licenses/frontend"
+  cp frontend/SHADCN-LICENSE.txt "$stage/licenses/frontend/shadcn-ui-LICENSE.txt"
+fi
+
 case "$GOOS" in
   windows)
     ldflags="$ldflags -H=windowsgui"
@@ -37,7 +43,10 @@ case "$GOOS" in
     rsrc="cmd/veyra/veyra_brand_windows_$GOARCH.syso"
     test ! -e "$rsrc"
     trap 'rm -f "$rsrc"; rm -rf "$stage"' EXIT
-    go-winres simply --arch "$GOARCH" --manifest none --icon internal/brand/assets/app-512.png --out cmd/veyra/veyra_brand
+    manifest=none
+    if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then manifest=gui; fi
+    # GUI manifest: per-monitor DPI v2, common controls, as-invoker (no UAC elevation).
+    go-winres simply --arch "$GOARCH" --manifest "$manifest" --icon internal/brand/assets/app-512.png --out cmd/veyra/veyra_brand
     test -s "$rsrc"
     go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/veyra.exe" ./cmd/veyra
     rm -f "$rsrc"

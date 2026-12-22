@@ -109,7 +109,8 @@ type GlobalSettings struct {
 	ReduceMotion           bool     `json:"reduce_motion"`
 	AccentColor            string   `json:"accent_color"`
 	TextScalePercent       int      `json:"text_scale_percent"`
-	UIFontMode             string   `json:"ui_font_mode"` // cjk | system
+	UIFontMode             string   `json:"ui_font_mode"` // system | custom
+	UIFontFamily           string   `json:"ui_font_family"`
 	ColorfulLogo           bool     `json:"colorful_logo"`
 	ExpertMode             bool     `json:"expert_mode"`
 	SubscriptionUserAgent  string   `json:"subscription_user_agent"`
@@ -149,7 +150,7 @@ func DefaultSettings() GlobalSettings {
 		VisualStyle:            "modern",
 		AccentColor:            "cyan",
 		TextScalePercent:       120,
-		UIFontMode:             "cjk",
+		UIFontMode:             "system",
 		ColorfulLogo:           true,
 		ExpertMode:             false,
 		LogLevel:               "info",

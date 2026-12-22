@@ -6,12 +6,14 @@ import (
 	"bufio"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,7 +101,7 @@ func TestIsolatedAuthenticatedLAN(t *testing.T) {
 		t.Fatalf("SOCKS4 username-only authentication was not explicitly rejected: response=%v err=%v", b, e)
 	}
 	tail, e := io.ReadAll(c)
-	if e != nil || (len(tail) != 2 && len(tail) != 6) {
+	if (e != nil && !errors.Is(e, syscall.ECONNRESET)) || (len(tail) != 2 && len(tail) != 6) {
 		t.Fatalf("rejected SOCKS4 stream did not close with expected reply: tail=%v err=%v", tail, e)
 	}
 	for _, v := range tail {

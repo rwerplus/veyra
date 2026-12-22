@@ -1662,6 +1662,11 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "invalid settings payload")
 			return
 		}
+		if err := storage.ValidateInterfaceFont(s); err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		storage.NormalizeInterfaceFont(&s)
 		if s.TestURL != "" && !storage.ValidTestURL(s.TestURL) {
 			writeError(w, 400, "URL 测试地址必须为 HTTPS 且不包含凭据")
 			return
