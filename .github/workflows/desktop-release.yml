@@ -6,6 +6,19 @@ on:
     tags: ['v*.*.*-*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_prerelease:
+        description: 'Publish a tested release branch or tag (otherwise CI only)'
+        type: boolean
+        default: false
+      native_qa_sha:
+        description: 'Commit SHA of the package tested on real desktop devices'
+        type: string
+        required: false
+      native_qa_evidence:
+        description: 'Native device test evidence: Windows/macOS/Linux results and reviewed screenshots'
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -19,12 +32,16 @@ env:
   GOTOOLCHAIN: local
   GOFLAGS: -mod=readonly
   BUILD_TAGS: with_quic,with_utls,with_wireguard,with_gvisor
+  GOVULNCHECK_VERSION: v1.11.0
+  # Go 1.26.12 includes security fixes absent from 1.26.0. Maintain as new
+  # security patch releases are issued; go.mod still defines the minimum.
+  CI_GO_VERSION: '1.26.12'
 
 jobs:
   build:
     name: ${{ matrix.os }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +60,7 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.CI_GO_VERSION }}
           cache-dependency-path: go.sum
 
       - name: Install Linux desktop runtime and virtual display
@@ -54,7 +71,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libxcb1 libxcb-cursor0 libxcb-render0 libxcb-xfixes0 libxcb-shape0 \
             libxcb-sync1 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
-            libcairo2 fonts-noto-cjk libvulkan1 mesa-vulkan-drivers xvfb xauth
+            libcairo2 fonts-noto-cjk libvulkan1 mesa-vulkan-drivers xvfb xauth \
+            openbox xdotool imagemagick
 
       - name: Build and test native client
         shell: bash
@@ -78,6 +96,8 @@ jobs:
             export CGO_CFLAGS="-mmacosx-version-min=13.0"
             export CGO_LDFLAGS="-mmacosx-version-min=13.0"
           fi
+
+          go vet -tags "$BUILD_TAGS" ./...
 
           if [[ "$GOOS" == linux ]]; then
             xvfb-run -a go test -p 1 -tags "$BUILD_TAGS" ./...
@@ -110,9 +130,85 @@ jobs:
           retention-days: 14
           compression-level: 0
 
+      - name: Smoke test packaged Windows binary and daemon IPC
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $packages = @(Get-ChildItem -Path dist/release -Filter "*-windows-${{ matrix.arch }}.zip")
+          if ($packages.Count -ne 1) { throw "Expected exactly one Windows ZIP" }
+          & ./scripts/smoke-windows-package.ps1 -Package $packages[0].FullName -Report qa-report
+
+      - name: Smoke test packaged macOS application and daemon IPC
+        if: matrix.os == 'darwin'
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(dist/release/*-macos-${{ matrix.arch }}.dmg)
+          test "${#packages[@]}" = 1
+          test -s "${packages[0]}"
+          bash scripts/smoke-macos-package.sh "${packages[0]}" qa-report
+
+      - name: Smoke test packaged native X11 window
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-report
+          stage="$(mktemp -d)"
+          trap 'rm -rf "$stage"' EXIT
+          packages=(dist/release/*-linux-${{ matrix.arch }}.tar.gz)
+          test "${#packages[@]}" = 1
+          test -s "${packages[0]}"
+          tar -xzf "${packages[0]}" -C "$stage"
+          timeout 120 xvfb-run -a -s '-screen 0 1440x900x24' bash scripts/smoke-linux-desktop.sh "$stage/veyra" qa-report
+
+      - name: Scan exact build configuration for Go vulnerabilities
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          mkdir -p qa-report
+          if [[ "$GOOS" == darwin ]]; then
+            export CGO_CFLAGS="-mmacosx-version-min=13.0"
+            export CGO_LDFLAGS="-mmacosx-version-min=13.0"
+          fi
+          # Install official scanner at an exact version without changing go.mod.
+          go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
+          go version > qa-report/go-version.txt
+          govulncheck -version | tee qa-report/scanner-version.txt
+
+          # The default text format returns failures for findings. JSON/SARIF
+          # output is intentionally not used as an exit-code gate.
+          # Run both scans; report transitively affected modules separately
+          # from vulnerabilities in symbols reachable in this build.
+          set +e
+          govulncheck -db https://vuln.go.dev -tags "$BUILD_TAGS" -scan symbol ./... 2>&1 | tee qa-report/govulncheck-symbol.txt
+          symbol_status=${PIPESTATUS[0]}
+          govulncheck -db https://vuln.go.dev -scan module 2>&1 | tee qa-report/govulncheck-module.txt
+          module_status=${PIPESTATUS[0]}
+          set -e
+          printf 'symbol_exit=%s\nmodule_exit=%s\n' "$symbol_status" "$module_status" | tee qa-report/security-result.txt
+          # Neither an incomplete scan nor any finding can be a passing gate.
+          [[ "$symbol_status" == 0 && "$module_status" == 0 ]]
+          git diff --exit-code -- go.mod go.sum
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qa-${{ matrix.os }}-${{ matrix.arch }}
+          path: qa-report/
+          if-no-files-found: error
+          retention-days: 30
+
   release:
-    name: Publish complete prerelease
-    if: github.event_name == 'push' && (github.ref_type == 'tag' || startsWith(github.ref_name, 'release/v'))
+    name: Publish complete prerelease (explicitly approved)
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_prerelease
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -121,10 +217,26 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       RELEASE_REF_NAME: ${{ github.ref_name }}
+      QA_SHA: ${{ inputs.native_qa_sha }}
+      QA_EVIDENCE: ${{ inputs.native_qa_evidence }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
+      - name: Require native device review for the exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_REF_NAME" == release/v* || "$GITHUB_REF_TYPE" == tag ]]
+          test "$QA_SHA" = "$(git rev-parse HEAD)"
+          test -n "${QA_EVIDENCE//[[:space:]]/}"
+          printf 'Native-device review attested by workflow dispatcher for %s\n' "$QA_SHA"
+          {
+            printf '### Native desktop review attestation\nCommit: %s\n\n' "$QA_SHA"
+            printf '%s\n' "$QA_EVIDENCE"
+            printf '\nThis is a maintainer attestation, not an automatically verified native test.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/download-artifact@v4
         with:
@@ -141,7 +253,7 @@ jobs:
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+([.\-][0-9A-Za-z]+)*$ ]]
           version="${TAG#v}"
           source_sha="$(git rev-parse HEAD)"
-          test "$source_sha" = "$GITHUB_SHA"
+          test "$source_sha" = "$QA_SHA"
 
           expected=(
             "Veyra-$version-windows-amd64.zip"

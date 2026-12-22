@@ -2,9 +2,11 @@ package api
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,7 +35,8 @@ func DefaultEndpoint(dataDir string) Endpoint {
 	}
 	addr := filepath.Join(dataDir, "veyra.sock")
 	if runtime.GOOS == "windows" {
-		addr = `\\.\pipe\veyra-daemon`
+		digest := sha256.Sum256([]byte(strings.ToLower(filepath.Clean(dataDir))))
+		addr = fmt.Sprintf(`\\.\pipe\veyra-daemon-%x`, digest[:12])
 	}
 	return Endpoint{
 		Address:   addr,
@@ -43,7 +46,7 @@ func DefaultEndpoint(dataDir string) Endpoint {
 }
 
 func GenerateAndWriteToken(tokenPath string) (string, error) {
-	if err := os.MkdirAll(filepath.Dir(tokenPath), 0o700); err != nil {
+	if err := PreparePrivateDir(filepath.Dir(tokenPath)); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
 	buf := make([]byte, 32)
@@ -51,18 +54,56 @@ func GenerateAndWriteToken(tokenPath string) (string, error) {
 		return "", fmt.Errorf("generate token: %w", err)
 	}
 	token := hex.EncodeToString(buf)
-	if err := os.WriteFile(tokenPath, []byte(token), 0o600); err != nil {
-		return "", fmt.Errorf("write token file: %w", err)
+	f, err := os.CreateTemp(filepath.Dir(tokenPath), ".ipc-token-*")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if err := SecurePrivateFile(tmp); err != nil {
+		f.Close()
+		return "", err
+	}
+	if _, err := f.WriteString(token); err != nil {
+		f.Close()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, tokenPath); err != nil {
+		return "", fmt.Errorf("replace token file: %w", err)
+	}
+	if err := checkPrivateRegular(tokenPath); err != nil {
+		return "", err
 	}
 	return token, nil
 }
 
 func ReadToken(tokenPath string) (string, error) {
-	b, err := os.ReadFile(tokenPath)
+	if err := checkPrivateRegular(tokenPath); err != nil {
+		return "", err
+	}
+	f, err := os.Open(tokenPath)
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(b)), nil
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 65))
+	if err != nil {
+		return "", err
+	}
+	if len(b) != 64 {
+		return "", fmt.Errorf("invalid IPC token length")
+	}
+	token := strings.TrimSpace(string(b))
+	if len(token) != 64 {
+		return "", fmt.Errorf("invalid IPC token length")
+	}
+	if _, err := hex.DecodeString(token); err != nil {
+		return "", fmt.Errorf("invalid IPC token encoding")
+	}
+	return token, nil
 }
 
 func ConstantTimeTokenMatch(got, expected string) bool {

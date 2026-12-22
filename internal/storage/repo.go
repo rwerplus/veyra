@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"time"
@@ -680,11 +681,25 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	// These features are not implemented by the current engine. Never expose
+	// legacy preference flags as effective security protections.
+	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
+	s.AllowLAN = false
+	if ip, err := netip.ParseAddr(s.MixedListenAddr); err != nil || !ip.IsLoopback() || ip.Zone() != "" {
+		s.MixedListenAddr = "127.0.0.1"
+	}
 	return s, nil
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	// These features are not implemented by the current engine. Never expose
+	// legacy preference flags as effective security protections.
+	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
+	s.AllowLAN = false
+	if ip, err := netip.ParseAddr(s.MixedListenAddr); err != nil || !ip.IsLoopback() || ip.Zone() != "" {
+		s.MixedListenAddr = "127.0.0.1"
+	}
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err

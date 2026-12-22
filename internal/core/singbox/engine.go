@@ -15,6 +15,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
@@ -104,6 +105,9 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 		e.instance = nil
 		e.running = false
 		e.configJSON = nil
+		// Existing streams belong to the old instance. Clear its tracking records
+		// before the new listener starts accepting connections.
+		e.tracker.closeAll()
 	}
 
 	if err := inst.Start(); err != nil {
@@ -289,9 +293,9 @@ func (t *trafficTracker) register(network string, meta adapter.InboundContext, r
 		startedAt:     time.Now().Unix(),
 		closeFn:       closeFn,
 	}
-	t.active.Add(1)
 	t.mu.Lock()
 	t.conns[id] = rec
+	t.active.Add(1)
 	t.mu.Unlock()
 	return rec
 }
@@ -301,11 +305,9 @@ func (t *trafficTracker) unregister(id string) {
 	_, exists := t.conns[id]
 	if exists {
 		delete(t.conns, id)
-	}
-	t.mu.Unlock()
-	if exists {
 		t.active.Add(-1)
 	}
+	t.mu.Unlock()
 }
 
 func (t *trafficTracker) snapshot() []ActiveConnection {
@@ -387,6 +389,17 @@ type trackedConn struct {
 	closed  atomic.Bool
 }
 
+// Preserve the protocol's lazy handshake hooks. Embedding net.Conn alone
+// hides these optional interfaces from sing-box's connection manager.
+func (c *trackedConn) ConnHandshakeSuccess(outbound net.Conn) error {
+	return N.ReportConnHandshakeSuccess(c.Conn, outbound)
+}
+func (c *trackedConn) HandshakeFailure(err error) error {
+	if h, ok := common.Cast[N.HandshakeFailure](c.Conn); ok {
+		return h.HandshakeFailure(err)
+	}
+	return nil
+}
 func (c *trackedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
 	if n > 0 {
@@ -419,6 +432,15 @@ type trackedPacketConn struct {
 	closed  atomic.Bool
 }
 
+func (c *trackedPacketConn) PacketConnHandshakeSuccess(outbound N.PacketConn) error {
+	return N.ReportPacketConnHandshakeSuccess(c.PacketConn, outbound)
+}
+func (c *trackedPacketConn) HandshakeFailure(err error) error {
+	if h, ok := common.Cast[N.HandshakeFailure](c.PacketConn); ok {
+		return h.HandshakeFailure(err)
+	}
+	return nil
+}
 func (c *trackedPacketConn) ReadPacket(buffer *buf.Buffer) (M.Socksaddr, error) {
 	dest, err := c.PacketConn.ReadPacket(buffer)
 	if err == nil && buffer.Len() > 0 {

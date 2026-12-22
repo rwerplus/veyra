@@ -10,6 +10,7 @@ import (
 	"github.com/vivaui/viva/ui"
 	"veyra/internal/core/builder"
 	"veyra/internal/storage"
+	vcomp "veyra/internal/ui/components"
 	"veyra/internal/ui/theme"
 )
 

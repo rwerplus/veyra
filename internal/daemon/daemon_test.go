@@ -28,7 +28,7 @@ func pickFreePort(t *testing.T) int {
 
 func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	ctx := context.Background()
-	tmpDir := t.TempDir()
+	tmpDir := filepath.Join(t.TempDir(), "private")
 	ep := api.DefaultEndpoint(tmpDir)
 	ep.Address = filepath.Join(tmpDir, "test.sock")
 	if runtime.GOOS == "windows" {

@@ -11,10 +11,15 @@ import (
 )
 
 func Listen(address string) (net.Listener, error) {
+	sddl, err := privateSDDL(false)
+	if err != nil {
+		return nil, fmt.Errorf("create named pipe security descriptor: %w", err)
+	}
 	ln, err := winio.ListenPipe(address, &winio.PipeConfig{
-		MessageMode:      false,
-		InputBufferSize:  65536,
-		OutputBufferSize: 65536,
+		SecurityDescriptor: sddl,
+		MessageMode:        false,
+		InputBufferSize:    65536,
+		OutputBufferSize:   65536,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listen named pipe %q: %w", address, err)

@@ -56,15 +56,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		"路由分流方案",
 		"",
 		t,
-		func() {
-			ui.Row().Gap(10).Items(ui.Center).Children(func() {
-				state.AdBlockSwitch = snap.Settings.AdBlockEnabled
-				vcomp.Switch(&state.AdBlockSwitch, "广告拦截", t)
-				if state.AdBlockSwitch != snap.Settings.AdBlockEnabled && act.OnToggleAdBlock != nil {
-					act.OnToggleAdBlock(state.AdBlockSwitch)
-				}
-			})
-		},
+		nil,
 		func() {
 			ui.Row().FillWidth().Gap(12).Children(func() {
 				for _, rp := range snap.RoutingProfiles {
@@ -194,29 +186,6 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			})
 		},
 	)
-
-	// 4. Parallel DNS & Proxy Chain Info Row
-	ui.Row().FillWidth().Gap(14).Children(func() {
-		ui.Column().Grow(1).Gap(8).PadY(14).PadX(16).Radius(12).Background(t.BgCard).Border(1, t.Border).Children(func() {
-			ui.Text("Parallel DNS 并发解析").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-			ui.Text("远程 DoH：https://1.1.1.1/dns-query · 直连 DNS：223.5.5.5").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.TextSecondary)
-			leakText := "DNS 防泄漏保护已开启（sing-box 独立路由分流解析）"
-			if !snap.Settings.DNSLeakProtect {
-				leakText = "DNS 防泄漏保护当前已关闭"
-			}
-			ui.Text(leakText).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
-		})
-
-		ui.Column().Grow(1).Gap(8).PadY(14).PadX(16).Radius(12).Background(t.BgCard).Border(1, t.Border).Children(func() {
-			ui.Text("代理链与出站拓扑").FontSize(ui.PageTheme().Metrics.ScaledText(13)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
-			activeName := "待机节点"
-			if snap.Status.ActiveName != "" {
-				activeName = snap.Status.ActiveName
-			}
-			ui.Text(fmt.Sprintf("本地混合入站 (:%d)  →  规则路由引擎  →  %s", snap.Status.MixedPort, activeName)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Color(t.AccentStrong)
-			ui.Text("支持在节点配置 JSON 中指定 detour 字段实现多跳链式代理。").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
-		})
-	})
 
 	// 5. Add Rule Modal
 	open := state.AddModalOpen

@@ -10,11 +10,11 @@
   - 采用系统原生标题栏和系统窗口按钮；顶部只保留代理模式、连接和主题操作，设置页提供全局字号调节。
 - **主要功能模块（测试版仍在验证中）**
   1. **节点列表**：顶部连接状态主卡 + 实时吞吐面积图、分组筛选、并发 TCP 握手测速、剪贴板/批量 URI 导入、表格/卡片视图切换、右侧滑出式节点编辑器与编译后 `sing-box JSON` 实时预览抽屉。
-  2. **订阅管理**：分组与远程订阅 CRUD、真实 HTTP(S) 订阅拉取与 `subscription-userinfo` 流量配额解析、一键更新全部订阅。
-  3. **路由规则**：内置 `绕过中国大陆 / 全局代理 / 直连模式` 预设方案、广告拦截开关、有序分流规则增删改启停、**实时规则测试器**、Parallel DNS 与代理链拓扑概览。
+  2. **订阅管理**：分组与远程订阅 CRUD、HTTPS 订阅拉取与 `subscription-userinfo` 流量配额解析、一键更新全部订阅。
+  3. **路由规则**：内置 `绕过中国大陆 / 全局代理 / 直连模式` 预设方案、有序分流规则增删改启停、**实时规则测试器**。
   4. **连接监控**：4 项实时 KPI 卡片、1 秒采样实时吞吐趋势图、直接读取 `sing-box ConnectionTracker` 的活跃连接表与单条强制断开、底部实时日志流预览。
   5. **运行日志**：5,000 行环形缓冲区日志查看器，支持级别筛选（`全部 / INFO / WARN / ERROR`）、关键字检索、暂停滚动与清空。
-  6. **实用工具**：并发 **Cloudflare WARP 端点优选**、真实 HTTPS **AI / 流媒体 / DNS 连通性检测**、DPI 抗封锁 TLS 分片预设与一键综合体检。
+  6. **实用工具**：并发 **Cloudflare WARP 端点优选**、真实 HTTPS **AI / 流媒体 / DNS 连通性检测**与一键综合体检。
   7. **系统设置**：6 款主题强调色（赛博青 / 翡翠绿 / 极光紫 / 琥珀橙 / 珊瑚红 / 深海蓝）+ 深色/浅色/跟随系统、本地混合端口、TUN、DNS 与严格路由相关配置入口（高级网络能力尚待完整实现和验证），及关闭最小化到托盘。
 - **严格的 GUI / Core 进程隔离与 0% 闲置占用**
   - 单一多用途二进制（`veyra` 桌面端 / `veyra daemon` 守护进程 / `veyra ctl` CLI 控制端）。
@@ -121,7 +121,7 @@ go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 ## 测试版本与开源许可
 
 - [GitHub Releases](https://github.com/rwerplus/veyra/releases)：Windows、macOS、Linux 的 x64 / ARM64 原生测试包。
-- [自动构建与测试](https://github.com/rwerplus/veyra/actions)：全平台通过后发布预发行版；具体格式和使用限制见 [测试版说明](docs/desktop-test-release.md)。
+- [自动构建与测试](https://github.com/rwerplus/veyra/actions)：分支推送只构建，安全扫描、功能验证及对应版本的真机验收通过后，由维护者手动确认发布。见 [质量门槛](docs/qa-release.md) 和 [测试版说明](docs/desktop-test-release.md)。
 - 代理组支持可视化增删改、JSON 导入预览及导出；连接页支持按应用查看并配置应用、域名和目标地址的分流目标。可编辑的组类型以当前内嵌 sing-box 支持的 selector / urltest 为准，不兼容的 Mihomo 字段只做可视化查看，不会静默转换。
 - 当前测试版尚未实现 TUN / Kill Switch 的实际启用；系统代理、GUI 和其他平台行为仍需在实体设备验证。
 

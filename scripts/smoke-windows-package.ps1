@@ -1,0 +1,49 @@
+# CI only. Actual Windows binary + isolated daemon/IPC, not interactive GUI.
+param(
+    [Parameter(Mandatory)][string]$Package,
+    [Parameter(Mandatory)][string]$Report
+)
+$ErrorActionPreference = "Stop"
+$Report = (New-Item -ItemType Directory -Force -Path $Report).FullName
+$Package = (Resolve-Path -LiteralPath $Package).Path
+$stage = Join-Path ([IO.Path]::GetTempPath()) ("veyra-package-smoke-" + [guid]::NewGuid())
+$daemon = $null
+try {
+    New-Item -ItemType Directory -Path $stage | Out-Null
+    Expand-Archive -LiteralPath $Package -DestinationPath $stage
+    $binary = Join-Path $stage "veyra.exe"
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing packaged veyra.exe" }
+    $env:VEYRA_DATA_DIR = Join-Path $stage "data"
+    function Invoke-Client([string[]]$Arguments, [string]$Name) {
+        $proc = Start-Process -FilePath $binary -ArgumentList $Arguments -PassThru -RedirectStandardOutput (Join-Path $Report "$Name.stdout.txt") -RedirectStandardError (Join-Path $Report "$Name.stderr.txt")
+        if (-not $proc.WaitForExit(15000)) {
+            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+            throw "Packaged CLI timed out: $Name"
+        }
+        return $proc.ExitCode
+    }
+    if ((Invoke-Client @("--version") "version") -ne 0) { throw "Packaged version command failed" }
+    if ((Get-Content -Raw (Join-Path $Report "version.stdout.txt")) -notmatch '^veyra\s+') { throw "Version output missing" }
+    $daemon = Start-Process -FilePath $binary -ArgumentList "daemon" -PassThru -RedirectStandardOutput (Join-Path $Report "daemon.stdout.txt") -RedirectStandardError (Join-Path $Report "daemon.stderr.txt")
+    $ready = $false
+    for ($n=1; $n -le 15; $n++) {
+        if ($daemon.HasExited) { throw "Packaged daemon exited early" }
+        if ((Invoke-Client @("ctl","status") "status") -eq 0) {
+            $status = Get-Content -Raw (Join-Path $Report "status.stdout.txt") | ConvertFrom-Json
+            if ($status.running -ne $false -or $status.system_proxy -ne $false) { throw "Unexpected running or system proxy state" }
+            $ready = $true
+            break
+        }
+        Start-Sleep -Seconds 1
+    }
+    if (-not $ready) { throw "Packaged daemon IPC not ready" }
+    "Packaged Windows executable/version/daemon IPC passed. Interactive UI NOT verified." | Set-Content (Join-Path $Report "package-smoke-result.txt")
+}
+finally {
+    if ($null -ne $daemon -and -not $daemon.HasExited) {
+        # No proxy was started: terminate only the exact isolated CI daemon.
+        Stop-Process -Id $daemon.Id -Force -ErrorAction SilentlyContinue
+        $daemon.WaitForExit(5000) | Out-Null
+    }
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+}

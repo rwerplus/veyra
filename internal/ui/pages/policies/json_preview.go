@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/vivaui/viva/ui"
+	vcomp "veyra/internal/ui/components"
 	"veyra/internal/ui/theme"
 )
 

@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +68,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		&open,
 		"添加订阅或节点分组",
 		ui.ModalSpec{
-			Description: "填写远程订阅地址（支持 Base64 / Clash / 通用 URI 列表）；留空 URL 将创建本地普通分组。",
+			Description: "订阅地址仅支持 HTTPS，留空创建本地分组。",
 			Width:       520,
 		},
 		func() {
@@ -140,7 +141,11 @@ func renderGroupCard(g storage.Group, snap store.Snapshot, t theme.Tokens, act A
 					vcomp.StatusPill(fmt.Sprintf("%d 个节点", nodeCount), t.Success, t.SuccessSoft, false)
 				})
 				if g.SubURL != "" {
-					ui.Text(g.SubURL).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted)
+					label := "订阅地址已隐藏"
+					if u, err := url.Parse(g.SubURL); err == nil && u.Hostname() != "" {
+						label = u.Hostname() + " · 订阅凭据已隐藏"
+					}
+					ui.Text(label).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 				} else {
 					ui.Text("手动导入或自定义创建的本地节点分组").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Color(t.TextMuted)
 				}

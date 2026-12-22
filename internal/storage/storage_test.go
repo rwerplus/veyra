@@ -129,3 +129,19 @@ func TestRoutingSettingsAndIPLists(t *testing.T) {
 		t.Fatalf("expected seeded IP lists, got %d (err=%v)", len(lists), err)
 	}
 }
+
+func TestLegacyUnsafeSettingsMigration(t *testing.T) {
+	ctx := context.Background()
+	r, err := Open(ctx, ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.SetSettingRaw(ctx, globalSettingsKey, `{"allow_lan":true,"mixed_listen_addr":"0.0.0.0","dns_leak_protect":true,"strict_route":true,"tls_fragment_enabled":true}`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := r.LoadSettings(ctx)
+	if err != nil || s.AllowLAN || s.MixedListenAddr != "127.0.0.1" || s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled || s.TextScalePercent != 120 {
+		t.Fatalf("legacy settings not safely normalized: %+v %v", s, err)
+	}
+}

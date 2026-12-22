@@ -84,21 +84,34 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		opts.StatsTick = time.Second
 	}
 
+	if opts.DBPath != ":memory:" {
+		if err := api.PreparePrivateDir(filepath.Dir(opts.DBPath)); err != nil {
+			return nil, fmt.Errorf("daemon prepare private storage: %w", err)
+		}
+		// Establish private file permissions before SQLite creates any credential records.
+		f, err := os.OpenFile(opts.DBPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		if err == nil {
+			if err := f.Close(); err != nil {
+				return nil, err
+			}
+		} else if !os.IsExist(err) {
+			return nil, err
+		}
+		for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+			if err := api.SecurePrivateFile(opts.DBPath + suffix); err != nil {
+				return nil, fmt.Errorf("daemon secure storage: %w", err)
+			}
+		}
+	}
 	repo, err := storage.Open(ctx, opts.DBPath)
 	if err != nil {
 		return nil, fmt.Errorf("daemon open storage: %w", err)
-	}
-	token, err := api.GenerateAndWriteToken(opts.Endpoint.TokenPath)
-	if err != nil {
-		_ = repo.Close()
-		return nil, fmt.Errorf("daemon generate token: %w", err)
 	}
 
 	d := &Daemon{
 		opts:        opts,
 		repo:        repo,
 		sysproxy:    opts.SysProxy,
-		token:       token,
 		logRing:     make([]api.LogEntry, 0, 256),
 		subscribers: make(map[*subscriber]struct{}),
 	}
@@ -115,8 +128,18 @@ func (d *Daemon) Address() string { return d.opts.Endpoint.Address }
 func (d *Daemon) Start(ctx context.Context) error {
 	ln, err := api.Listen(d.opts.Endpoint.Address)
 	if err != nil {
+		_ = d.repo.Close()
 		return err
 	}
+	// Claim the endpoint before rotating the token so a second daemon cannot
+	// invalidate an existing owner's credentials.
+	token, err := api.GenerateAndWriteToken(d.opts.Endpoint.TokenPath)
+	if err != nil {
+		_ = ln.Close()
+		_ = d.repo.Close()
+		return fmt.Errorf("daemon generate token: %w", err)
+	}
+	d.token = token
 	d.listener = ln
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -172,9 +195,6 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		_ = d.srv.Shutdown(ctx)
 	}
 	d.wg.Wait()
-	if d.opts.Endpoint.Address != "" && !strings.HasPrefix(d.opts.Endpoint.Address, `\\.\pipe\`) {
-		_ = os.Remove(d.opts.Endpoint.Address)
-	}
 	return d.repo.Close()
 }
 
@@ -186,6 +206,7 @@ func (d *Daemon) authMiddleware(next http.Handler) http.Handler {
 			writeError(w, http.StatusUnauthorized, "unauthorized IPC request")
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 		next.ServeHTTP(w, r)
 	})
 }
@@ -487,6 +508,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotImplemented, "当前核心尚未接入 TUN 虚拟网卡")
 		return
 	}
+	if req.AllowLAN != nil && *req.AllowLAN {
+		writeError(w, http.StatusNotImplemented, "当前版本仅支持本机代理；未认证的局域网共享已禁用")
+		return
+	}
 	if req.KillSwitch != nil && *req.KillSwitch {
 		writeError(w, http.StatusNotImplemented, "当前核心尚未实现系统级断网保护")
 		return
@@ -499,6 +524,12 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.SystemProxy != nil {
+		if *req.SystemProxy {
+			if _, err := builder.SafeListenAddr(settings); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		if err := d.sysproxy.Apply(sysproxy.Config{
 			Enabled: *req.SystemProxy,
 			Host:    settings.MixedListenAddr,
@@ -524,7 +555,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 
 	if req.AllowLAN != nil {
 		settings.AllowLAN = *req.AllowLAN
-		_ = d.repo.SaveSettings(ctx, settings)
+		if err := d.repo.SaveSettings(ctx, settings); err != nil {
+			writeError(w, http.StatusInternalServerError, "保存局域网设置失败")
+			return
+		}
 		d.appendLog("info", "inbound", fmt.Sprintf("局域网共享已切换为 %v", *req.AllowLAN))
 	}
 
@@ -640,23 +674,28 @@ func (d *Daemon) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	u, err := url.Parse(subURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		writeError(w, http.StatusBadRequest, "无效的订阅 URL（仅支持 http/https）")
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		writeError(w, http.StatusBadRequest, "订阅 URL 必须使用 HTTPS")
 		return
 	}
 
-	httpClient := &http.Client{Timeout: 12 * time.Second}
+	httpClient := &http.Client{Timeout: 12 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || len(via) >= 10 {
+			return fmt.Errorf("不安全或过多的订阅重定向")
+		}
+		return nil
+	}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, subURL, nil)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeError(w, http.StatusBadRequest, "无效的订阅地址")
 		return
 	}
 	req.Header.Set("User-Agent", "Veyra/1.0 sing-box")
 
 	resp, err := httpClient.Do(req)
 	if err != nil {
-		d.appendLog("warn", "sub", fmt.Sprintf("拉取订阅 %q 失败: %v", g.Name, err))
-		writeError(w, http.StatusBadGateway, fmt.Sprintf("拉取订阅失败: %v", err))
+		d.appendLog("warn", "sub", "订阅拉取失败（URL 已隐藏）")
+		writeError(w, http.StatusBadGateway, "订阅拉取失败，请检查网络和订阅地址")
 		return
 	}
 	defer resp.Body.Close()
@@ -1068,9 +1107,6 @@ func evaluateRoutingTarget(rawTarget string, rp *storage.RoutingProfile, rules [
 		if !rule.Enabled {
 			continue
 		}
-		if rule.Action == "block" && !settings.AdBlockEnabled {
-			continue
-		}
 		cond, err := rule.ParseConditions()
 		if err != nil {
 			continue
@@ -1436,6 +1472,14 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		var s storage.GlobalSettings
 		if err := json.NewDecoder(r.Body).Decode(&s); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid settings payload")
+			return
+		}
+		if _, err := builder.SafeListenAddr(s); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled {
+			writeError(w, http.StatusNotImplemented, "当前核心未实现 DNS 防泄漏、严格路由或 TLS 分片，不能启用对应保护")
 			return
 		}
 		if err := d.repo.SaveSettings(ctx, s); err != nil {

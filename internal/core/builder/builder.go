@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"strings"
 
 	"github.com/sagernet/sing-box/include"
@@ -24,18 +25,31 @@ type BuildInput struct {
 	PolicyProfiles []storage.Profile
 }
 
+// SafeListenAddr keeps the unauthenticated mixed proxy strictly local.
+func SafeListenAddr(settings storage.GlobalSettings) (string, error) {
+	if settings.AllowLAN {
+		return "", fmt.Errorf("当前版本不支持未认证的局域网共享")
+	}
+	addr := settings.MixedListenAddr
+	if addr == "" {
+		return "127.0.0.1", nil
+	}
+	ip, err := netip.ParseAddr(addr)
+	if err != nil || ip.Zone() != "" || !ip.IsLoopback() {
+		return "", fmt.Errorf("本地混合代理监听地址必须是 127.0.0.1 或 ::1")
+	}
+	return ip.String(), nil
+}
+
 // Build compiles BuildInput into deterministic, formatted sing-box JSON bytes.
 func Build(in BuildInput) ([]byte, error) {
 	if in.Profile == nil {
 		return nil, fmt.Errorf("builder: profile is required")
 	}
 
-	listenAddr := in.Settings.MixedListenAddr
-	if in.Settings.AllowLAN {
-		listenAddr = "0.0.0.0"
-	}
-	if listenAddr == "" {
-		listenAddr = "127.0.0.1"
+	listenAddr, err := SafeListenAddr(in.Settings)
+	if err != nil {
+		return nil, err
 	}
 	listenPort := in.Settings.MixedPort
 	if listenPort <= 0 || listenPort > 65535 {
@@ -109,6 +123,11 @@ func buildOutbound(p *storage.Profile) (map[string]any, error) {
 		return nil, fmt.Errorf("decode profile config: %w", err)
 	}
 
+	// Imported links may request a certificate-verification bypass. The
+	// beta has no explicit trusted-user approval workflow for that downgrade.
+	if cfg.Insecure {
+		return nil, fmt.Errorf("节点要求跳过 TLS 证书验证；当前安全测试版不允许")
+	}
 	proto := strings.ToLower(p.Protocol)
 	switch proto {
 	case "vless":

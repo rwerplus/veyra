@@ -380,7 +380,6 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnScanWARP:      wb.scanWARP,
 			OnCheckServices: wb.checkServices,
 			OnRunAllChecks:  wb.runAllToolsChecks,
-			OnSaveSettings:  wb.saveSettings,
 		})
 	case PageSettings:
 		settings.View(&wb.SettingsState, snap, t, settings.Actions{

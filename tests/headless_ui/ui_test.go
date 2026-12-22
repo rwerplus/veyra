@@ -35,7 +35,10 @@ type testHarness struct {
 func newHarness(t *testing.T) *testHarness {
 	t.Helper()
 
-	tmpDir := t.TempDir()
+	tmpDir := filepath.Join(t.TempDir(), "private")
+	if err := os.Mkdir(tmpDir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	ep := api.Endpoint{
 		Address:   filepath.Join(tmpDir, "veyra-ui.sock"),
 		TokenPath: filepath.Join(tmpDir, "ipc.token"),
