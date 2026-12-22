@@ -51,6 +51,17 @@ type State struct {
 // active connections table with real disconnect action, and docked live log stream preview.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	st := snap.Status
+	if st.CoreExternal && !st.CoreConnectionAvailable {
+		vcomp.SectionCard("连接监控未提供", st.CoreType+" 当前没有已接入的逐连接控制 API；不会显示虚假的零流量或连接数。", t, nil, nil)
+		return
+	}
+	if st.CoreExternal && !st.CoreStatsAvailable {
+		vcomp.SectionCard("流量统计暂不可用", "当前内核未确认统计数据；请检查核心状态。", t, nil, nil)
+		return
+	}
+	if st.CoreExternal {
+		ui.Wrap("独立内核连接实时读取；分流修改请使用该内核原生配置。").FillWidth().Color(t.TextSecondary)
+	}
 
 	// 1. Four KPI Cards
 	ui.Row().FillWidth().Gap(12).Children(func() {
@@ -146,7 +157,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 								if vcomp.Button(fmt.Sprintf("%s %s · %d", arrow, label, counts[app])).Secondary().Small().Clicked() {
 									state.CollapsedApps[app] = !state.CollapsedApps[app]
 								}
-								if cCopy.ProcessPath != "" && vcomp.Button("应用分流").Ghost().Small().Clicked() && !act.PolicyPending {
+								if !st.CoreExternal && cCopy.ProcessPath != "" && vcomp.Button("应用分流").Ghost().Small().Clicked() && !act.PolicyPending {
 									beginAssignment(state, snap, cCopy, "", "process_path")
 								}
 								if cCopy.ProcessPath != "" {
@@ -173,12 +184,16 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							})
 						})
 						ui.Column().Width(155).Gap(3).Children(func() {
-							ui.Text(policyOutboundName(cCopy.Outbound, snap)).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.Success)
+							outboundName := cCopy.Outbound
+							if !st.CoreExternal {
+								outboundName = policyOutboundName(cCopy.Outbound, snap)
+							}
+							ui.Text(outboundName).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.Success)
 							ui.Text(cCopy.Rule).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Color(t.TextMuted)
 						})
 						ui.Text(fmt.Sprintf("↓%s ↑%s", theme.FormatBytes(cCopy.DownloadBytes), theme.FormatBytes(cCopy.UploadBytes))).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextSecondary).Width(150)
 						ui.Key("route-conn-" + cCopy.ID)
-						if vcomp.Button("分流").Secondary().Small().Clicked() && !act.PolicyPending {
+						if !st.CoreExternal && vcomp.Button("分流").Secondary().Small().Clicked() && !act.PolicyPending {
 							beginAssignment(state, snap, cCopy, "", "")
 						}
 						ui.Key("close-conn-" + cCopy.ID)
@@ -190,6 +205,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						if menu.Item("查看详情").Clicked() {
 							state.Detail = cCopy
 							state.DetailOpen = true
+						}
+						if st.CoreExternal {
+							return
 						}
 						for _, group := range snap.Policy.Groups {
 							g := group
@@ -211,7 +229,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 			})
 		},
 	)
-	renderAssignment(state, snap, t, act)
+	if !st.CoreExternal {
+		renderAssignment(state, snap, t, act)
+	}
 	renderDetail(state, snap, t)
 
 	// 4. Docked Bottom Live Log Stream Preview

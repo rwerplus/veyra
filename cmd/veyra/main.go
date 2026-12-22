@@ -33,7 +33,7 @@ func run(args []string) error {
 			printHelp()
 			return nil
 		case "-v", "--version", "version":
-			fmt.Printf("veyra %s (pure-go viva + sing-box)\n", version)
+			fmt.Printf("veyra %s (pure-go viva + embedded sing-box %s)\n", version, daemon.EmbeddedVersion())
 			return nil
 		case "daemon":
 			return runDaemon()

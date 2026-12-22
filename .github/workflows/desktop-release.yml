@@ -121,6 +121,22 @@ jobs:
             go build -tags "$BUILD_TAGS" -trimpath -o "$RUNNER_TEMP/veyra-ci" ./cmd/veyra
           fi
 
+      - name: Verify official independent cores against real loopback traffic
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          VEYRA_TEST_EXTERNAL_CORE: '1'
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          set -euo pipefail
+          if [[ "$GOOS" == darwin ]]; then
+            export CGO_CFLAGS="-mmacosx-version-min=13.0"
+            export CGO_LDFLAGS="-mmacosx-version-min=13.0"
+          fi
+          go test -tags "$BUILD_TAGS" -timeout 15m -run '^TestOfficialCoreRuntime$' -v ./internal/core/external
+
       - uses: actions/upload-artifact@v4
         if: hashFiles('LICENSE') != ''
         with:

@@ -440,7 +440,7 @@ func (s *Store) StopCore(ctx context.Context) error {
 // ToggleConnection connects the preferred profile if idle, or stops core if running.
 func (s *Store) ToggleConnection(ctx context.Context) (connected bool, name string, err error) {
 	snap := s.Snapshot()
-	if snap.Status.Running {
+	if snap.Status.Running || snap.Status.CoreExternal {
 		return false, snap.Status.ActiveName, s.StopCore(ctx)
 	}
 	targetID := snap.Status.ActiveProfileID

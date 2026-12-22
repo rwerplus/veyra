@@ -443,6 +443,49 @@ func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 	}
 }
 
+func TestManagedCorePageDoesNotFakeInstalledCore(t *testing.T) {
+	h := newHarness(t)
+	h.clickLabel(t, "内核管理")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := h.driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if h.hasText("尚无独立安装版本") && h.wb.CoresState.Pending == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !h.hasText("尚无独立安装版本") {
+		t.Fatal("missing verified empty catalog")
+	}
+	for _, name := range []string{"mihomo", "sing-box", "xray", "检查官方版本"} {
+		if _, ok := h.findHit(t, name); !ok {
+			t.Fatalf("missing actual core control %s", name)
+		}
+	}
+	if hit, ok := h.findHit(t, "启动 / 切换版本"); !ok || !hit.Disabled {
+		t.Fatal("uninstalled core must not be startable")
+	}
+	if h.store.Snapshot().Status.CoreVersion == "" {
+		t.Fatal("embedded version metadata missing")
+	}
+	h.clickLabel(t, "xray")
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := h.driver.Paint(); err != nil {
+			t.Fatal(err)
+		}
+		if h.wb.CoresState.Pending == "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !h.hasText("无 Clash 策略组") {
+		t.Fatal("Xray must expose its actual capability difference")
+	}
+}
+
 func TestVisibilityAwareIdleSubscription(t *testing.T) {
 	h := newHarness(t)
 

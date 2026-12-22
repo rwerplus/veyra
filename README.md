@@ -126,3 +126,7 @@ go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 - 当前测试版尚未实现 TUN / Kill Switch 的实际启用；系统代理、GUI 和其他平台行为仍需在实体设备验证。
 
 Veyra 以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）开源。第三方组件及其各自的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+### 独立多内核开发候选
+
+- 参见 [独立内核与能力边界](docs/multi-core.md)，包括独立 sing-box、Mihomo、Xray 官方版本管理、各自原生配置、实际进程启动和测试要求。当前尚未发布。

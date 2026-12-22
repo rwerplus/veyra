@@ -7,6 +7,7 @@ require (
 	github.com/sagernet/sing v0.7.13
 	github.com/sagernet/sing-box v1.12.12
 	github.com/vivaui/viva v0.7.1
+	gopkg.in/yaml.v3 v3.0.1
 	golang.org/x/sys v0.50.0
 	modernc.org/sqlite v1.64.0
 )

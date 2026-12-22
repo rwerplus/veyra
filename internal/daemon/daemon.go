@@ -20,6 +20,8 @@ import (
 
 	"veyra/internal/api"
 	"veyra/internal/core/builder"
+	"veyra/internal/core/external"
+	"veyra/internal/core/manager"
 	"veyra/internal/core/singbox"
 	"veyra/internal/parser"
 	"veyra/internal/platform/sysproxy"
@@ -44,6 +46,8 @@ type Daemon struct {
 	opts     Options
 	repo     *storage.Repository
 	engine   *singbox.Engine
+	external *external.Supervisor
+	cores    *manager.Manager
 	sysproxy sysproxy.Manager
 	token    string
 
@@ -118,6 +122,8 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	d.engine = singbox.NewEngine(func(level, msg string) {
 		d.appendLog(level, "sing-box", msg)
 	})
+	d.cores = manager.New(filepath.Join(opts.Endpoint.DataDir, "cores"))
+	d.external = external.New(filepath.Join(opts.Endpoint.DataDir, "core-sessions"), d.externalExited)
 	d.appendLog("info", "daemon", "Veyra 核心守护进程已初始化")
 	return d, nil
 }
@@ -147,6 +153,12 @@ func (d *Daemon) Start(ctx context.Context) error {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/status", d.handleStatus)
+	mux.HandleFunc("/v1/cores", d.handleManagedCatalog)
+	mux.HandleFunc("/v1/cores/check", d.handleManagedCheck)
+	mux.HandleFunc("/v1/cores/install", d.handleManagedInstall)
+	mux.HandleFunc("/v1/cores/config", d.handleManagedConfig)
+	mux.HandleFunc("/v1/cores/start", d.handleManagedStart)
+	mux.HandleFunc("/v1/cores/mode", d.handleManagedMode)
 	mux.HandleFunc("/v1/core/start", d.handleStartProfile)
 	mux.HandleFunc("/v1/core/stop", d.handleStopCore)
 	mux.HandleFunc("/v1/proxy/mode", d.handleProxyMode)
@@ -190,7 +202,7 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 		d.cancel()
 	}
 	proxyErr := d.sysproxy.Restore()
-	engineErr := d.engine.Stop()
+	engineErr := errors.Join(d.engine.Stop(), d.external.Stop())
 	var serverErr error
 	if d.srv != nil {
 		serverErr = d.srv.Shutdown(ctx)
@@ -263,6 +275,18 @@ func (d *Daemon) trafficLoop(ctx context.Context) {
 				continue
 			}
 			stats := d.engine.Stats()
+			if native := d.external.State(); native.Kind != "" {
+				if !native.Running || !native.StatsAvailable {
+					continue
+				}
+				readCtx, cancel := context.WithTimeout(ctx, time.Second)
+				var err error
+				stats, err = d.external.Stats(readCtx)
+				cancel()
+				if err != nil {
+					continue
+				}
+			}
 			d.mu.Lock()
 			upDelta := stats.UploadBytes - d.lastUpBytes
 			downDelta := stats.DownloadBytes - d.lastDownBytes
@@ -310,19 +334,32 @@ func (d *Daemon) hasTrafficSubscriber() bool {
 func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	settings, _ := d.repo.LoadSettings(ctx)
 	stats := d.engine.Stats()
+	native := d.external.State()
+	statsOK := true
+	if native.Kind != "" {
+		stats = singbox.TrafficStats{}
+		statsOK = false
+		if native.Running && native.StatsAvailable {
+			readCtx, cancel := context.WithTimeout(ctx, time.Second)
+			var err error
+			stats, err = d.external.Stats(readCtx)
+			cancel()
+			statsOK = err == nil
+		}
+	}
 	proxyCfg := d.sysproxy.Current()
 
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
 	st := api.RuntimeStatus{
-		Running:         d.engine.Running(),
-		SystemProxy:     proxyCfg.Enabled,
-		TUNEnabled:      d.tunEnabled,
-		KillSwitch:      d.killSwitch,
-		AllowLAN:        settings.AllowLAN,
-		MixedPort:       settings.MixedPort,
-		CoreType:        "sing-box",
+		Running:     d.engine.Running(),
+		SystemProxy: proxyCfg.Enabled,
+		TUNEnabled:  d.tunEnabled,
+		KillSwitch:  d.killSwitch,
+		AllowLAN:    settings.AllowLAN,
+		MixedPort:   settings.MixedPort,
+		CoreType:    "sing-box", CoreVersion: EmbeddedVersion(), CoreStatsAvailable: true, CoreConnectionAvailable: true, CoreModesAvailable: true,
 		UploadBytes:     stats.UploadBytes,
 		DownloadBytes:   stats.DownloadBytes,
 		UploadRateBps:   d.upRateBps,
@@ -348,6 +385,32 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 			st.RoutingName = rp.Name
 		}
 	}
+	if native.Kind != "" {
+		st.CoreType = native.Kind
+		st.CoreExternal = true
+		st.CoreVersion = native.Version
+		st.Running = native.Running
+		st.MixedPort = native.Port
+		st.CoreMode = native.Mode
+		st.CoreModesAvailable = native.ModesAvailable
+		st.CoreStatsAvailable = statsOK
+		st.CoreConnectionAvailable = native.StatsAvailable && native.Running
+		st.ActiveProfileID = 0
+		st.ActiveName = native.Kind + " " + native.Version
+		st.ActiveProtocol = ""
+		st.ActiveAddress = ""
+		st.ActiveLatencyMs = 0
+		st.ActiveRoutingID = 0
+		st.RoutingName = native.Mode
+		st.StartedAt = 0
+		if native.Running {
+			st.StartedAt = native.StartedAt.Unix()
+		}
+		if !statsOK {
+			st.UploadRateBps = 0
+			st.DownloadRateBps = 0
+		}
+	}
 	return st
 }
 
@@ -368,6 +431,10 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if d.external.State().Kind != "" {
+		writeError(w, http.StatusConflict, "请先停止独立内核再使用内嵌节点")
 		return
 	}
 	var req api.StartProfileReq
@@ -496,7 +563,7 @@ func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "恢复系统代理失败，核心未停止: "+err.Error())
 		return
 	}
-	if err := d.engine.Stop(); err != nil {
+	if err := errors.Join(d.engine.Stop(), d.external.Stop()); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -540,7 +607,7 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 
 	if req.SystemProxy != nil {
 		if *req.SystemProxy {
-			if !d.engine.Running() {
+			if !d.engine.Running() && !d.external.State().Running {
 				writeError(w, http.StatusConflict, "请先启动代理核心")
 				return
 			}
@@ -551,8 +618,13 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		}
 		var proxyErr error
 		if *req.SystemProxy {
+			host, port := settings.MixedListenAddr, settings.MixedPort
+			if native := d.external.State(); native.Running {
+				host = "127.0.0.1"
+				port = native.Port
+			}
 			proxyErr = d.sysproxy.Apply(sysproxy.Config{
-				Enabled: true, Host: settings.MixedListenAddr, Port: settings.MixedPort,
+				Enabled: true, Host: host, Port: port,
 				Bypass: settings.SystemProxyBypass,
 			})
 		} else {
@@ -1305,6 +1377,14 @@ func (d *Daemon) handleConnections(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		raw := d.engine.Connections()
+		if native := d.external.State(); native.Kind != "" {
+			var err error
+			raw, err = d.external.Connections(r.Context())
+			if err != nil {
+				writeError(w, 501, err.Error())
+				return
+			}
+		}
 		out := make([]api.ActiveConnection, 0, len(raw))
 		for _, c := range raw {
 			out = append(out, api.ActiveConnection{
@@ -1330,7 +1410,16 @@ func (d *Daemon) handleConnections(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "missing connection id")
 			return
 		}
-		closed := d.engine.CloseConnection(id)
+		closed := false
+		if native := d.external.State(); native.Kind != "" {
+			if err := d.external.CloseConnection(r.Context(), id); err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+			closed = true
+		} else {
+			closed = d.engine.CloseConnection(id)
+		}
 		if !closed {
 			writeError(w, http.StatusNotFound, "connection not found")
 			return
@@ -1506,6 +1595,10 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled {
 			writeError(w, http.StatusNotImplemented, "当前核心未实现 DNS 防泄漏、严格路由或 TLS 分片，不能启用对应保护")
+			return
+		}
+		if native := d.external.State(); native.Kind != "" && native.Port != s.MixedPort {
+			writeError(w, 409, "请先停止独立内核再修改代理端口")
 			return
 		}
 		if err := d.repo.SaveSettings(ctx, s); err != nil {

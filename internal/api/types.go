@@ -3,26 +3,32 @@ package api
 import "veyra/internal/storage"
 
 type RuntimeStatus struct {
-	Running         bool   `json:"running"`
-	ActiveProfileID int64  `json:"active_profile_id"`
-	ActiveName      string `json:"active_name"`
-	ActiveProtocol  string `json:"active_protocol"`
-	ActiveAddress   string `json:"active_address"`
-	ActiveLatencyMs int    `json:"active_latency_ms"`
-	ActiveRoutingID int64  `json:"active_routing_id"`
-	RoutingName     string `json:"routing_name"`
-	SystemProxy     bool   `json:"system_proxy"`
-	TUNEnabled      bool   `json:"tun_enabled"`
-	KillSwitch      bool   `json:"kill_switch"`
-	AllowLAN        bool   `json:"allow_lan"`
-	MixedPort       int    `json:"mixed_port"`
-	CoreType        string `json:"core_type"`
-	StartedAt       int64  `json:"started_at"`
-	UploadBytes     int64  `json:"upload_bytes"`
-	DownloadBytes   int64  `json:"download_bytes"`
-	UploadRateBps   int64  `json:"upload_rate_bps"`
-	DownloadRateBps int64  `json:"download_rate_bps"`
-	ActiveConns     int64  `json:"active_conns"`
+	Running                 bool   `json:"running"`
+	ActiveProfileID         int64  `json:"active_profile_id"`
+	ActiveName              string `json:"active_name"`
+	ActiveProtocol          string `json:"active_protocol"`
+	ActiveAddress           string `json:"active_address"`
+	ActiveLatencyMs         int    `json:"active_latency_ms"`
+	ActiveRoutingID         int64  `json:"active_routing_id"`
+	RoutingName             string `json:"routing_name"`
+	SystemProxy             bool   `json:"system_proxy"`
+	TUNEnabled              bool   `json:"tun_enabled"`
+	KillSwitch              bool   `json:"kill_switch"`
+	AllowLAN                bool   `json:"allow_lan"`
+	MixedPort               int    `json:"mixed_port"`
+	CoreType                string `json:"core_type"`
+	CoreVersion             string `json:"core_version"`
+	CoreExternal            bool   `json:"core_external"`
+	CoreMode                string `json:"core_mode"`
+	CoreModesAvailable      bool   `json:"core_modes_available"`
+	CoreStatsAvailable      bool   `json:"core_stats_available"`
+	CoreConnectionAvailable bool   `json:"core_connection_available"`
+	StartedAt               int64  `json:"started_at"`
+	UploadBytes             int64  `json:"upload_bytes"`
+	DownloadBytes           int64  `json:"download_bytes"`
+	UploadRateBps           int64  `json:"upload_rate_bps"`
+	DownloadRateBps         int64  `json:"download_rate_bps"`
+	ActiveConns             int64  `json:"active_conns"`
 }
 
 type StartProfileReq struct {
@@ -152,4 +158,31 @@ type DaemonEvent struct {
 
 type ErrorResp struct {
 	Error string `json:"error"`
+}
+
+// ManagedCoreVersion describes an official, verified immutable installation.
+type ManagedCoreVersion struct {
+	Kind    string `json:"kind"`
+	Version string `json:"version"`
+	Path    string `json:"path"`
+	SHA256  string `json:"sha256"`
+}
+type ManagedCoreCatalog struct {
+	EmbeddedVersion string               `json:"embedded_version"`
+	Versions        []ManagedCoreVersion `json:"versions"`
+}
+type ManagedCoreRelease struct {
+	Kind       string `json:"kind"`
+	Version    string `json:"version"`
+	AssetName  string `json:"asset_name"`
+	ReleaseURL string `json:"release_url"`
+}
+type ManagedCoreRequest struct {
+	Kind    string `json:"kind"`
+	Version string `json:"version"`
+	Config  string `json:"config,omitempty"`
+}
+type ManagedCoreConfig struct {
+	Kind   string `json:"kind"`
+	Config string `json:"config"`
 }

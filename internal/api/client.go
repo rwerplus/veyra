@@ -70,7 +70,15 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.httpClient.Do(req)
+	client := c.httpClient
+	if path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" {
+		// Only these explicit, cancellable user operations may wait for a
+		// package download or candidate validation/rollback.
+		copyClient := *client
+		copyClient.Timeout = 5 * time.Minute
+		client = &copyClient
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -343,4 +351,38 @@ func (c *Client) SavePolicy(ctx context.Context, next storage.PolicyDocument) (s
 	var p storage.PolicyDocument
 	err := c.doJSON(ctx, http.MethodPost, "/v1/policy", next, &p)
 	return p, err
+}
+
+func (c *Client) ManagedCoreCatalog(ctx context.Context) (ManagedCoreCatalog, error) {
+	var out ManagedCoreCatalog
+	err := c.doJSON(ctx, http.MethodGet, "/v1/cores", nil, &out)
+	return out, err
+}
+func (c *Client) CheckCoreRelease(ctx context.Context, kind string) (ManagedCoreRelease, error) {
+	var out ManagedCoreRelease
+	err := c.doJSON(ctx, http.MethodGet, "/v1/cores/check?kind="+url.QueryEscape(kind), nil, &out)
+	return out, err
+}
+func (c *Client) InstallCore(ctx context.Context, req ManagedCoreRequest) (ManagedCoreVersion, error) {
+	var out ManagedCoreVersion
+	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/install", req, &out)
+	return out, err
+}
+func (c *Client) NativeCoreConfig(ctx context.Context, kind string) (ManagedCoreConfig, error) {
+	var out ManagedCoreConfig
+	err := c.doJSON(ctx, http.MethodGet, "/v1/cores/config?kind="+url.QueryEscape(kind), nil, &out)
+	return out, err
+}
+func (c *Client) SaveNativeCoreConfig(ctx context.Context, req ManagedCoreRequest) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/cores/config", req, nil)
+}
+func (c *Client) StartNativeCore(ctx context.Context, req ManagedCoreRequest) (*RuntimeStatus, error) {
+	var out RuntimeStatus
+	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/start", req, &out)
+	return &out, err
+}
+func (c *Client) SetNativeCoreMode(ctx context.Context, mode string) (*RuntimeStatus, error) {
+	var out RuntimeStatus
+	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/mode", map[string]string{"mode": mode}, &out)
+	return &out, err
 }

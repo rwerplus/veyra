@@ -1,0 +1,608 @@
+// Package external supervises official, separately installed network cores.
+package external
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"veyra/internal/api"
+	"veyra/internal/core/drivers/mihomo"
+	"veyra/internal/core/drivers/xray"
+	"veyra/internal/core/manager"
+	"veyra/internal/core/singbox"
+)
+
+type State struct {
+	Kind, Version, Mode                     string
+	Port                                    int
+	Running, StatsAvailable, ModesAvailable bool
+	StartedAt                               time.Time
+}
+type controlled interface {
+	Ready(context.Context) error
+	Stats(context.Context) (int64, int64, int64, error)
+	Connections(context.Context) ([]singbox.ActiveConnection, error)
+	CloseConnection(context.Context, string) error
+	Mode(context.Context, string) error
+	CurrentMode(context.Context) (string, error)
+}
+type session struct {
+	info    manager.Installed
+	state   State
+	raw     []byte
+	dir     string
+	cmd     *exec.Cmd
+	done    chan struct{}
+	control controlled
+}
+type Supervisor struct {
+	mu     sync.Mutex
+	root   string
+	active *session
+	onExit func()
+}
+
+func New(root string, onExit func()) *Supervisor { return &Supervisor{root: root, onExit: onExit} }
+func (s *Supervisor) State() State {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return State{}
+	}
+	st := s.active.state
+	select {
+	case <-s.active.done:
+		st.Running = false
+	default:
+	}
+	return st
+}
+func validKind(kind string) bool { return kind == "sing-box" || kind == "mihomo" || kind == "xray" }
+func commandArgs(kind, path, dir string, check bool) []string {
+	switch kind {
+	case "mihomo":
+		if check {
+			return mihomo.CheckArgs(path, dir)
+		}
+		return mihomo.RunArgs(path, dir)
+	case "xray":
+		if check {
+			return xray.CheckArgs(path, dir)
+		}
+		return xray.RunArgs(path, dir)
+	default:
+		if check {
+			return []string{"check", "-c", path}
+		}
+		return []string{"run", "-c", path}
+	}
+}
+func prepare(kind string, raw []byte, port, controller int, secret string) ([]byte, error) {
+	if len(raw) == 0 || len(raw) > 1<<20 {
+		return nil, errors.New("原生配置为空或超过 1 MiB")
+	}
+	switch kind {
+	case "mihomo":
+		return mihomo.Prepare(raw, port, controller, secret)
+	case "xray":
+		return xray.Prepare(raw, port, controller, secret)
+	case "sing-box":
+		return prepareSing(raw, port, controller, secret)
+	default:
+		return nil, errors.New("不支持的内核")
+	}
+}
+
+// External sing-box accepts a native config (official CLI performs its full
+// version-specific validation). The supervisor owns all ingress and control.
+func prepareSing(raw []byte, port, controller int, secret string) ([]byte, error) {
+	if err := strictJSONObject(raw); err != nil {
+		return nil, err
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, errors.New("sing-box 需要 JSON 对象")
+	}
+	for _, k := range []string{"services", "endpoints", "network_namespaces", "certificate_providers"} {
+		if v, ok := obj[k]; ok && string(v) != "null" && string(v) != "[]" && string(v) != "{}" {
+			return nil, fmt.Errorf("暂不允许外置 sing-box 的 %s", k)
+		}
+	}
+	tag := "mixed-in"
+	if v, ok := obj["inbounds"]; ok {
+		var ins []map[string]json.RawMessage
+		if json.Unmarshal(v, &ins) != nil {
+			return nil, errors.New("inbounds 必须为数组")
+		}
+		for _, i := range ins {
+			var typ string
+			_ = json.Unmarshal(i["type"], &typ)
+			if typ != "mixed" {
+				return nil, errors.New("外置 sing-box 只接管 mixed 入站；TUN 或其他监听未接入")
+			}
+			for field := range i {
+				if field != "type" && field != "tag" && field != "listen" && field != "listen_port" {
+					return nil, fmt.Errorf("暂不支持原 mixed 入站字段 %s；请先调整配置", field)
+				}
+			}
+			if b, ok := i["tag"]; ok {
+				if json.Unmarshal(b, &tag) != nil || tag == "" {
+					return nil, errors.New("无效的 mixed tag")
+				}
+			}
+		}
+		if len(ins) > 1 {
+			return nil, errors.New("只支持一个由 Veyra 管理的 mixed 入站")
+		}
+	}
+	if v, ok := obj["experimental"]; ok && string(v) != "{}" && string(v) != "null" {
+		return nil, errors.New("experimental 由内核管理器接管，请删除原有实验 API/缓存配置")
+	}
+	set := func(k string, v any) { obj[k], _ = json.Marshal(v) }
+	set("inbounds", []any{map[string]any{"type": "mixed", "tag": tag, "listen": "127.0.0.1", "listen_port": port}})
+	set("experimental", map[string]any{"clash_api": map[string]any{"external_controller": net.JoinHostPort("127.0.0.1", strconv.Itoa(controller)), "secret": secret, "default_mode": "rule"}})
+	// Reject external local file paths rather than let an imported document read
+	// or overwrite arbitrary user data. Inline/HTTPS sources are handled natively.
+	var walk func(any) error
+	walk = func(v any) error {
+		switch a := v.(type) {
+		case map[string]any:
+			for k, x := range a {
+				switch k {
+				case "path", "certificate_path", "key_path", "private_key_path", "private_key_file", "log_file", "output", "external_ui":
+					if str, ok := x.(string); x != nil && (!ok || str != "") {
+						return fmt.Errorf("不支持原生配置中的本地路径字段 %s", k)
+					}
+				}
+				if err := walk(x); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, x := range a {
+				if err := walk(x); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	var parsed any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, errors.New("无效 JSON")
+	}
+	if err := walk(parsed); err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(obj, "", "  ")
+}
+
+// Never let inherited CLASH_/XRAY_ overrides, proxy variables or a user
+// home directory supersede the validated private configuration.
+func childEnv(dir string, info manager.Installed) []string {
+	env := []string{"HOME=" + dir, "USERPROFILE=" + dir, "APPDATA=" + dir, "LOCALAPPDATA=" + dir, "XDG_CONFIG_HOME=" + dir, "XDG_DATA_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "TMPDIR=" + dir, "TMP=" + dir, "TEMP=" + dir}
+	for _, e := range os.Environ() {
+		key, _, ok := strings.Cut(e, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(key) {
+		case "SYSTEMROOT", "WINDIR", "LANG", "LC_ALL", "LC_CTYPE":
+			env = append(env, e)
+		}
+	}
+	if info.Kind == "xray" {
+		env = append(env, "XRAY_LOCATION_ASSET="+filepath.Dir(info.Path), "XRAY_JSON_STRICT=true")
+	}
+	return env
+}
+func versionMatches(out, version string) bool {
+	want := strings.TrimPrefix(version, "v")
+	for _, part := range strings.FieldsFunc(out, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("()[],:", r) }) {
+		if strings.TrimPrefix(part, "v") == want {
+			return true
+		}
+	}
+	return false
+}
+func strictJSONObject(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var walk func(int) error
+	walk = func(depth int) error {
+		if depth > 64 {
+			return errors.New("配置嵌套过深")
+		}
+		t, e := dec.Token()
+		if e != nil {
+			return e
+		}
+		d, ok := t.(json.Delim)
+		if !ok {
+			return nil
+		}
+		switch d {
+		case '{':
+			seen := map[string]bool{}
+			for dec.More() {
+				k, e := dec.Token()
+				if e != nil {
+					return e
+				}
+				key, ok := k.(string)
+				if !ok {
+					return errors.New("无效 JSON 键")
+				}
+				lower := strings.ToLower(key)
+				if seen[lower] || lower != key {
+					return fmt.Errorf("重复或非标准 JSON 键 %s", key)
+				}
+				seen[lower] = true
+				if e = walk(depth + 1); e != nil {
+					return e
+				}
+			}
+		case '[':
+			for dec.More() {
+				if e = walk(depth + 1); e != nil {
+					return e
+				}
+			}
+		default:
+			return errors.New("无效 JSON")
+		}
+		_, e = dec.Token()
+		return e
+	}
+	if err := walk(0); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("只允许一个 JSON 文档")
+	}
+	return nil
+}
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, err
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+func portAvailable(port int) error {
+	l, e := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if e != nil {
+		return errors.New("本地代理端口已被占用")
+	}
+	return l.Close()
+}
+
+// Check uses the real installed executable's native config validation command.
+func (s *Supervisor) Check(ctx context.Context, info manager.Installed, raw []byte, port int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tmp, err := s.stage(ctx, info, raw, port)
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp.dir)
+	return nil
+}
+func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []byte, port int) (*session, error) {
+	if !validKind(info.Kind) || !filepath.IsAbs(info.Path) || port < 1024 || port > 65535 {
+		return nil, errors.New("无效的已安装内核或本地端口")
+	}
+	file, err := os.Open(info.Path)
+	if err != nil {
+		return nil, err
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, io.LimitReader(file, 512<<20))
+	closeErr := file.Close()
+	if err != nil || closeErr != nil || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), info.SHA256) {
+		return nil, errors.New("内核文件完整性校验失败")
+	}
+	ctrl, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	if ctrl == port {
+		ctrl, err = freePort()
+		if err != nil || ctrl == port {
+			return nil, errors.New("无法分配管理端口")
+		}
+	}
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return nil, err
+	}
+	secret := hex.EncodeToString(key[:])
+	data, err := prepare(info.Kind, raw, port, ctrl, secret)
+	if err != nil {
+		return nil, err
+	}
+	if err = api.PreparePrivateDir(s.root); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(s.root, "session-")
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	if err = api.PreparePrivateDir(dir); err != nil {
+		return nil, err
+	}
+	path := filepath.Join(dir, "config.json")
+	if info.Kind == "mihomo" {
+		path = filepath.Join(dir, "config.yaml")
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		return nil, err
+	}
+	if err = api.SecurePrivateFile(path); err != nil {
+		return nil, err
+	}
+	versionCtx, cancelVersion := context.WithTimeout(ctx, 5*time.Second)
+	args := []string{"version"}
+	if info.Kind == "mihomo" {
+		args = mihomo.VersionArgs()
+	} else if info.Kind == "xray" {
+		args = xray.VersionArgs()
+	}
+	versionCmd := exec.CommandContext(versionCtx, info.Path, args...)
+	configureCommand(versionCmd)
+	versionCmd.Dir = dir
+	versionCmd.Env = childEnv(dir, info)
+	out, versionErr := versionCmd.CombinedOutput()
+	cancelVersion()
+	if versionErr != nil || len(out) > 16384 || !versionMatches(string(out), info.Version) {
+		return nil, errors.New("真实内核版本未匹配已校验的安装版本")
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+	defer cancel()
+	check := exec.CommandContext(checkCtx, info.Path, commandArgs(info.Kind, path, dir, true)...)
+	configureCommand(check)
+	check.Dir = dir
+	check.Env = childEnv(dir, info)
+	check.Stdout, check.Stderr = io.Discard, io.Discard
+	if err = check.Run(); err != nil {
+		return nil, fmt.Errorf("%s 原生配置校验未通过（%w）", info.Kind, err)
+	}
+	x := &session{info: info, state: State{Kind: info.Kind, Version: info.Version, Port: port}, raw: append([]byte(nil), raw...), dir: dir, done: make(chan struct{})}
+	if info.Kind != "xray" {
+		x.control = mihomo.NewClient(ctrl, secret)
+		x.state.StatsAvailable = true
+		x.state.ModesAvailable = true
+	}
+	x.cmd = exec.Command(info.Path, commandArgs(info.Kind, path, dir, false)...)
+	configureCommand(x.cmd)
+	x.cmd.Dir = dir
+	x.cmd.Env = childEnv(dir, info)
+	x.cmd.Stdout, x.cmd.Stderr = io.Discard, io.Discard
+	ok = true
+	return x, nil
+}
+func waitSOCKS(ctx context.Context, port int) error {
+	c, err := (&net.Dialer{Timeout: 400 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	if _, err = c.Write([]byte{5, 1, 0}); err != nil {
+		return err
+	}
+	var reply [2]byte
+	if _, err = io.ReadFull(c, reply[:]); err != nil {
+		return err
+	}
+	if reply != [2]byte{5, 0} {
+		return errors.New("本机 SOCKS5 握手失败")
+	}
+	return nil
+}
+func (s *Supervisor) launch(ctx context.Context, x *session) error {
+	if err := portAvailable(x.state.Port); err != nil {
+		return err
+	}
+	if err := x.cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = x.cmd.Wait(); close(x.done); go s.exited(x) }()
+	deadline, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	for {
+		select {
+		case <-x.done:
+			return errors.New("内核进程在启动过程中退出")
+		case <-deadline.Done():
+			_ = s.kill(x)
+			return errors.New("未能确认内核本地监听及管理 API 已就绪")
+		default:
+		}
+		if err := waitSOCKS(deadline, x.state.Port); err == nil {
+			if x.control == nil || x.control.Ready(deadline) == nil {
+				select {
+				case <-x.done:
+					return errors.New("核心未持续运行")
+				default:
+				}
+				x.state.Running = true
+				x.state.StartedAt = time.Now()
+				if x.control != nil {
+					mode, err := x.control.CurrentMode(deadline)
+					if err != nil {
+						x.state.ModesAvailable = false
+					} else {
+						x.state.Mode = mode
+					}
+				}
+				return nil
+			}
+		}
+		select {
+		case <-deadline.Done():
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+}
+func (s *Supervisor) kill(x *session) error {
+	if x == nil {
+		return nil
+	}
+	select {
+	case <-x.done:
+		_ = os.RemoveAll(x.dir)
+		return nil
+	default:
+	}
+	if x.cmd.Process == nil {
+		_ = os.RemoveAll(x.dir)
+		return nil
+	}
+	err := x.cmd.Process.Kill()
+	if err != nil && !errors.Is(err, os.ErrProcessDone) {
+		return err
+	}
+	select {
+	case <-x.done:
+		_ = os.RemoveAll(x.dir)
+		return nil
+	case <-time.After(5 * time.Second):
+		return errors.New("未能确认内核进程已终止")
+	}
+}
+func (s *Supervisor) exited(x *session) {
+	s.mu.Lock()
+	unexpected := s.active == x
+	s.mu.Unlock()
+	if unexpected && s.onExit != nil {
+		s.onExit()
+	}
+}
+
+// Start prevalidates candidate before replacing current external core and
+// restores the previous version/config if the new process fails readiness.
+func (s *Supervisor) Start(ctx context.Context, info manager.Installed, raw []byte, port int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next, err := s.stage(ctx, info, raw, port)
+	if err != nil {
+		return err
+	}
+	old := s.active
+	if old != nil {
+		if err = s.kill(old); err != nil {
+			_ = os.RemoveAll(next.dir)
+			return err
+		}
+		s.active = nil
+	}
+	if err = s.launch(ctx, next); err != nil {
+		if stopErr := s.kill(next); stopErr != nil {
+			s.active = next
+			return fmt.Errorf("新内核启动失败且无法确认已停止：%v / %v", err, stopErr)
+		}
+		_ = os.RemoveAll(next.dir)
+		if old != nil {
+			restoreCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+			defer cancel()
+			restored, re := s.stage(restoreCtx, old.info, old.raw, old.state.Port)
+			if re == nil {
+				re = s.launch(restoreCtx, restored)
+			}
+			if re == nil {
+				s.active = restored
+				return fmt.Errorf("新内核启动失败，已恢复原版本：%w", err)
+			}
+			if restored != nil {
+				_ = s.kill(restored)
+				_ = os.RemoveAll(restored.dir)
+			}
+			return fmt.Errorf("新内核启动及回滚失败：%v / %v", err, re)
+		}
+		return err
+	}
+	s.active = next
+	return nil
+}
+func (s *Supervisor) Stop() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.active
+	if err := s.kill(x); err != nil {
+		return err
+	}
+	s.active = nil
+	return nil
+}
+func (s *Supervisor) Stats(ctx context.Context) (singbox.TrafficStats, error) {
+	s.mu.Lock()
+	x := s.active
+	s.mu.Unlock()
+	if x == nil || x.control == nil {
+		return singbox.TrafficStats{}, errors.New("此内核不提供连接统计")
+	}
+	up, down, active, err := x.control.Stats(ctx)
+	return singbox.TrafficStats{UploadBytes: up, DownloadBytes: down, ActiveConns: active}, err
+}
+func (s *Supervisor) Connections(ctx context.Context) ([]singbox.ActiveConnection, error) {
+	s.mu.Lock()
+	x := s.active
+	s.mu.Unlock()
+	if x == nil || x.control == nil {
+		return nil, errors.New("此内核不提供连接列表")
+	}
+	return x.control.Connections(ctx)
+}
+func (s *Supervisor) CloseConnection(ctx context.Context, id string) error {
+	s.mu.Lock()
+	x := s.active
+	s.mu.Unlock()
+	if x == nil || x.control == nil {
+		return errors.New("此内核不支持断开单条连接")
+	}
+	return x.control.CloseConnection(ctx, id)
+}
+func (s *Supervisor) Mode(ctx context.Context, mode string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	x := s.active
+	if x == nil || !x.state.ModesAvailable {
+		return errors.New("当前内核不支持规则/全局/直连切换")
+	}
+	if err := x.control.Mode(ctx, mode); err != nil {
+		return err
+	}
+	actual, err := x.control.CurrentMode(ctx)
+	if err != nil {
+		return err
+	}
+	x.state.Mode = actual
+	if actual != mode {
+		return errors.New("内核未确认所选模式")
+	}
+	return nil
+}

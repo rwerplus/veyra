@@ -15,6 +15,7 @@ import (
 	"veyra/internal/store"
 	vcomp "veyra/internal/ui/components"
 	"veyra/internal/ui/pages/connections"
+	"veyra/internal/ui/pages/cores"
 	"veyra/internal/ui/pages/logs"
 	"veyra/internal/ui/pages/policies"
 	"veyra/internal/ui/pages/profiles"
@@ -37,6 +38,7 @@ const (
 	PageLogs          PageID = "logs"
 	PageTools         PageID = "tools"
 	PageSettings      PageID = "settings"
+	PageCores         PageID = "cores"
 )
 
 // Workbench is the root Veyra desktop UI controller and renderer.
@@ -59,6 +61,7 @@ type Workbench struct {
 	LogsState          logs.State
 	ToolsState         tools.State
 	SettingsState      settings.State
+	CoresState         cores.State
 	PoliciesState      policies.State
 	PolicyPending      bool
 	policyResult       chan error
@@ -201,16 +204,21 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 			vcomp.NavButton("系统设置", theme.IconSettings, wb.ActivePage == PageSettings, wb.SidebarCollapsed, 0, t, func() {
 				wb.ActivePage = PageSettings
 			})
+			vcomp.NavButton("内核管理", theme.IconTools, wb.ActivePage == PageCores, wb.SidebarCollapsed, 0, t, func() { wb.ActivePage = PageCores })
 		})
 
 		// Bottom: Core Status Card + Collapse Toggle (always pinned in viewport)
 		ui.Column().FillWidth().Gap(8).Children(func() {
 			if !wb.SidebarCollapsed {
 				dotColor := t.TextMuted
-				coreLabel := "sing-box 核心 · 已待机"
+				coreName := st.CoreType
+				if coreName == "" {
+					coreName = "sing-box"
+				}
+				coreLabel := coreName + " 核心 · 已待机"
 				if st.Running {
 					dotColor = t.Success
-					coreLabel = "sing-box 核心 · 运行中"
+					coreLabel = coreName + " 核心 · 运行中"
 				}
 				ui.Column().FillWidth().Gap(6).PadY(10).PadX(11).Radius(10).
 					Background(t.BgCard).Border(1, t.Border).Children(func() {
@@ -218,11 +226,19 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 						ui.Row().Size(7, 7).Radius(999).Background(dotColor).Shrink(0)
 						ui.Text(coreLabel).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 					})
-					ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-						ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
-						ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
-					})
-					ui.Text(fmt.Sprintf("混合端口 :%d · 活跃 %d", st.MixedPort, st.ActiveConns)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.TextMuted)
+					if st.CoreExternal && !st.CoreStatsAvailable {
+						ui.Text("统计：此内核未提供").Color(t.TextMuted)
+					} else {
+						ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
+							ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
+							ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
+						})
+					}
+					portLabel := fmt.Sprintf("混合端口 :%d", st.MixedPort)
+					if !st.CoreExternal || st.CoreStatsAvailable {
+						portLabel += fmt.Sprintf(" · 活跃 %d", st.ActiveConns)
+					}
+					ui.Text(portLabel).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.TextMuted)
 				})
 			}
 
@@ -248,23 +264,38 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 
 func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 	st := snap.Status
-	busy := wb.ModePending || wb.PolicyPending
+	busy := wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != ""
 	ui.Row().FillWidth().Shrink(0).PadY(10).PadX(14).Justify(ui.Between).Items(ui.Center).Gap(8).
 		Background(t.BgTopBar).Children(func() {
 		ui.Row().Items(ui.Center).Gap(5).Children(func() {
-			for _, name := range []string{"绕过中国大陆", "全局代理", "直连模式"} {
-				for _, rp := range snap.RoutingProfiles {
-					if rp.Name != name {
-						continue
+			if st.CoreExternal {
+				if st.CoreModesAvailable && st.Running {
+					for _, m := range []struct{ id, label string }{{"rule", "规则"}, {"global", "全局"}, {"direct", "直连"}} {
+						mode := m
+						vcomp.ModeChoice(mode.label, st.CoreMode == mode.id, busy, t, func() {
+							if mode.id != st.CoreMode {
+								wb.selectNativeMode(mode.id)
+							}
+						})
 					}
-					label := map[string]string{"绕过中国大陆": "规则", "全局代理": "全局", "直连模式": "直连"}[name]
-					active := snap.Settings.ActiveRoutingID == rp.ID
-					vcomp.ModeChoice(label, active, busy, t, func() {
-						if !active {
-							wb.selectRouting(rp.ID)
+				} else {
+					ui.Text(st.CoreType + " · 原生规则").Color(t.TextSecondary)
+				}
+			} else {
+				for _, name := range []string{"绕过中国大陆", "全局代理", "直连模式"} {
+					for _, rp := range snap.RoutingProfiles {
+						if rp.Name != name {
+							continue
 						}
-					})
-					break
+						label := map[string]string{"绕过中国大陆": "规则", "全局代理": "全局", "直连模式": "直连"}[name]
+						active := snap.Settings.ActiveRoutingID == rp.ID
+						vcomp.ModeChoice(label, active, busy, t, func() {
+							if !active {
+								wb.selectRouting(rp.ID)
+							}
+						})
+						break
+					}
 				}
 			}
 			if busy {
@@ -283,15 +314,19 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 				}
 			})
 			label := "连接"
-			if st.Running {
+			if st.Running || st.CoreExternal {
 				label = "断开"
 			}
-			b := vcomp.Button(label).Small().Disabled(busy || (!st.Running && len(snap.Profiles) == 0))
-			if st.Running {
+			b := vcomp.Button(label).Small().Disabled(busy || (!st.Running && !st.CoreExternal && len(snap.Profiles) == 0))
+			if st.Running || st.CoreExternal {
 				b = b.Danger()
 			}
 			if b.Clicked() {
-				wb.toggleConnection()
+				if st.CoreExternal {
+					wb.disconnectCore()
+				} else {
+					wb.toggleConnection()
+				}
 			}
 			themeIcon, themeLabel := theme.IconSun, "切换浅色模式"
 			if !t.IsDark {
@@ -320,6 +355,8 @@ func (wb *Workbench) renderPageHeader(snap store.Snapshot, t theme.Tokens) {
 		title = "工具"
 	case PageSettings:
 		title = "设置"
+	case PageCores:
+		title = "内核管理"
 	}
 	ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 		ui.Text(title).FontSize(ui.PageTheme().Metrics.ScaledText(21)).Weight(gfx.WeightBold).Color(t.TextPrimary)
@@ -334,7 +371,17 @@ func (wb *Workbench) renderPageHeader(snap store.Snapshot, t theme.Tokens) {
 }
 
 func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
+	if snap.Status.CoreExternal && (wb.ActivePage == PageProfiles || wb.ActivePage == PagePolicies || wb.ActivePage == PageRouting || wb.ActivePage == PageSubscriptions) {
+		vcomp.SectionCard(snap.Status.CoreType+" 独立内核", "内嵌 sing-box 的节点、代理组和规则不会作用于独立内核。请使用对应的原生配置。", t, nil, func() {
+			if vcomp.Button("打开内核管理").Clicked() {
+				wb.ActivePage = PageCores
+			}
+		})
+		return
+	}
 	switch wb.ActivePage {
+	case PageCores:
+		cores.View(&wb.CoresState, wb.Store, snap, t, wb.RequestRedraw)
 	case PageProfiles:
 		profiles.View(&wb.ProfilesState, snap, t, profiles.Actions{
 			OnImport:          wb.importContent,
@@ -619,6 +666,20 @@ func (wb *Workbench) updateAllSubscriptions() {
 	}
 }
 
+func (wb *Workbench) selectNativeMode(mode string) {
+	if wb.ModePending || wb.PolicyPending || wb.CoresState.Pending != "" {
+		return
+	}
+	wb.ModePending = true
+	go func() {
+		ctx, cancel := wb.actionCtx()
+		defer cancel()
+		wb.modeResult <- wb.Store.SetNativeCoreMode(ctx, mode)
+		if wb.RequestRedraw != nil {
+			wb.RequestRedraw()
+		}
+	}()
+}
 func (wb *Workbench) selectRouting(id int64) {
 	if wb.ModePending || wb.PolicyPending {
 		return

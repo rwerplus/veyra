@@ -195,7 +195,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		nil,
 		func() {
 			ui.Row().FillWidth().Gap(12).Children(func() {
-				vcomp.StatCard("内嵌代理核心", "sing-box 1.12.12", "锁定版本，尚未完成新版兼容性验证", t.Accent, t)
+				vcomp.StatCard("当前核心", snap.Status.CoreType+" "+snap.Status.CoreVersion, "版本管理见「内核管理」", t.Accent, t)
 				vcomp.StatCard("图形界面引擎", "Viva 0.7 GPU", "原生系统窗口", t.Success, t)
 				vcomp.StatCard("运行环境", fmt.Sprintf("%s / %s", runtime.GOOS, runtime.GOARCH), "原生客户端", t.Violet, t)
 			})
