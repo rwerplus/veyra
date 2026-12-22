@@ -28,6 +28,8 @@ hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package" > "$report/dm
 mounted=true
 binary="$mount/Veyra.app/Contents/MacOS/veyra"
 test -x "$binary"
+test -s "$mount/Veyra.app/Contents/Resources/LICENSES.txt"
+grep -Fx 'Veyra-LICENSE' "$mount/Veyra.app/Contents/Resources/LICENSES.txt" >/dev/null
 export VEYRA_DATA_DIR="$stage/data"
 "$binary" --version > "$report/version.txt"
 grep -E '^veyra ' "$report/version.txt"

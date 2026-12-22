@@ -8,4 +8,4 @@ Veyra uses the following components as pinned in `go.mod` / `go.sum`:
 
 Corresponding Veyra source, dependency versions, build procedure and test workflow for a binary release are available in the source archive for its exact GitHub tag at https://github.com/rwerplus/veyra/releases. The source archive includes `go.mod`, `go.sum`, `scripts/package-desktop.sh` and `.github/workflows/desktop-release.yml`. Pinned third-party sources can be retrieved using their public module paths and versions, and remain governed by their respective licenses.
 
-The React preview in this repository is a design aid and is not embedded into the native distributed binary.
+React desktop builds embed the production React interface in Wails/WebView. The exact installed frontend dependency list, the original shadcn/ui license and individual third-party license texts are shipped in the bundled consolidated notice file. Legacy non-React builds use Viva. For each package, the exact corresponding repository commit is identified in LICENSES.txt.

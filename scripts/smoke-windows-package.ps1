@@ -13,6 +13,13 @@ try {
     Expand-Archive -LiteralPath $Package -DestinationPath $stage
     $binary = Join-Path $stage "veyra.exe"
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing packaged veyra.exe" }
+    # Verify the real archive has only the executable and complete notices.
+    $entries = @(Get-ChildItem -LiteralPath $stage -Force)
+    if ($entries.Count -ne 2 -or (Test-Path -LiteralPath (Join-Path $stage "licenses"))) { throw "Unexpected package contents; expected just veyra.exe and LICENSES.txt" }
+    $noticePath = Join-Path $stage "LICENSES.txt"
+    if (-not (Test-Path -LiteralPath $noticePath -PathType Leaf)) { throw "Missing consolidated licenses" }
+    $notice = Get-Content -Raw -Encoding UTF8 -LiteralPath $noticePath
+    if ($notice -notmatch '(?m)^Veyra-LICENSE\r?$' -or $notice -notmatch '(?m)^THIRD_PARTY_NOTICES\.md\r?$' -or $notice -notmatch 'github\.com_sagernet_sing-box@[^/\r\n]+/LICENSE' -or $notice -notmatch 'Exact source: https://github\.com/rwerplus/veyra/tree/[0-9a-f]{40}') { throw "Consolidated licenses omitted mandatory source/notice sections" }
     $env:VEYRA_DATA_DIR = Join-Path $stage "data"
     function Invoke-Client([string[]]$Arguments, [string]$Name) {
         $proc = Start-Process -FilePath $binary -ArgumentList $Arguments -PassThru -RedirectStandardOutput (Join-Path $Report "$Name.stdout.txt") -RedirectStandardError (Join-Path $Report "$Name.stderr.txt")

@@ -33,6 +33,42 @@ if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then
   cp frontend/SHADCN-LICENSE.txt "$stage/licenses/frontend/shadcn-ui-LICENSE.txt"
 fi
 
+# Package every original notice verbatim in one readable file rather than
+# exposing hundreds of dependency directories beside the executable.
+# Collect the complete file list before opening the output; find and cat
+# errors are fatal. Keep module identity and original filenames for attribution.
+source_sha="$(git rev-parse HEAD)"
+[[ "$source_sha" =~ ^[0-9a-f]{40}$ ]]
+notice_list="$stage/notice-paths.nul"
+find "$stage/licenses" -type f -print0 > "$notice_list"
+notice_count=0
+{
+  printf 'Veyra %s — consolidated license and third-party notices\n' "$version"
+  printf 'Exact source: https://github.com/rwerplus/veyra/tree/%s\n' "$source_sha"
+  printf 'Original texts follow without removing copyright or NOTICE content.\n'
+  while IFS= read -r -d '' notice; do
+    relative="${notice#"$stage/licenses/"}"
+    printf '\n================================================================\n'
+    printf '%s\n' "$relative"
+    printf '================================================================\n'
+    cat "$notice"
+    printf '\n'
+    notice_count=$((notice_count + 1))
+  done < "$notice_list"
+  printf '\nConsolidated notice file count: %s\n' "$notice_count"
+} > "$stage/LICENSES.txt"
+[[ "$notice_count" -ge 3 ]]
+test -s "$stage/LICENSES.txt"
+grep -Fx 'Veyra-LICENSE' "$stage/LICENSES.txt" >/dev/null
+grep -Fx 'THIRD_PARTY_NOTICES.md' "$stage/LICENSES.txt" >/dev/null
+if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then
+  grep -Fx 'frontend/shadcn-ui-LICENSE.txt' "$stage/LICENSES.txt" >/dev/null
+  grep -Fx 'frontend/dependencies.json' "$stage/LICENSES.txt" >/dev/null
+fi
+rm "$notice_list"
+# Only our private package staging directory is removed, never source notices.
+rm -rf "$stage/licenses"
+
 case "$GOOS" in
   windows)
     ldflags="$ldflags -H=windowsgui"
@@ -103,6 +139,8 @@ case "$GOOS" in
 </plist>
 PLIST
     plutil -lint "$bundle/Contents/Info.plist"
+    mv "$stage/LICENSES.txt" "$bundle/Contents/Resources/LICENSES.txt"
+    test -s "$bundle/Contents/Resources/LICENSES.txt"
     codesign --force --sign - "$bundle"
     codesign --verify --strict "$bundle"
     ln -s /Applications "$stage/Applications"
@@ -115,14 +153,15 @@ PLIST
     "$stage/veyra" --version | grep -F "veyra $version "
     cp internal/brand/assets/app-512.png "$stage/veyra.png"
     cp internal/brand/assets/app-fast.svg "$stage/veyra.svg"
-    tar -C "$stage" -czf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" veyra licenses veyra.png veyra.svg
+    tar -C "$stage" -czf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" veyra LICENSES.txt veyra.png veyra.svg
     tar -tzf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" | grep -Fx veyra
+    tar -tzf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" | grep -Fx LICENSES.txt
 
     # A standard Debian installer for applications; no postinst script, root
     # service, automatic proxy changes or privileged permissions.
     root="$stage/deb"
     mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/doc/veyra"
-    cp -R "$stage/licenses/." "$root/usr/share/doc/veyra/"
+    install -m 644 "$stage/LICENSES.txt" "$root/usr/share/doc/veyra/LICENSES.txt"
     install -m 755 "$stage/veyra" "$root/usr/bin/veyra"
     install -D -m 644 "$stage/veyra.png" "$root/usr/share/icons/hicolor/512x512/apps/veyra.png"
     install -D -m 644 "$stage/veyra.svg" "$root/usr/share/icons/hicolor/scalable/apps/veyra.svg"
