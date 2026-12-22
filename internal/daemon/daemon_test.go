@@ -7,10 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
-	"strings"
 	"veyra/internal/api"
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
@@ -33,6 +33,16 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	ep.Address = filepath.Join(tmpDir, "test.sock")
 	if runtime.GOOS == "windows" {
 		ep.Address = fmt.Sprintf(`\\.\pipe\veyra-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	} else if runtime.GOOS == "darwin" {
+		// Darwin's Unix socket address limit is shorter than the default
+		// per-test temporary path on GitHub runners. Keep the socket in a
+		// private short directory; the database still uses t.TempDir().
+		socketDir, err := os.MkdirTemp("/tmp", "veyra-ipc-")
+		if err != nil {
+			t.Fatalf("create short IPC directory: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+		ep.Address = filepath.Join(socketDir, "test.sock")
 	}
 
 	memProxy := sysproxy.NewMemoryManager()
