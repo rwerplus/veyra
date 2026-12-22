@@ -88,10 +88,15 @@ PLIST
     mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/doc/veyra"
     cp -R "$stage/licenses/." "$root/usr/share/doc/veyra/"
     install -m 755 "$stage/veyra" "$root/usr/bin/veyra"
+    # Debian prereleases sort before their future stable release. Construct the
+    # literal tilde instead of using Bash replacement (which expands it to HOME).
     deb_version="$version"
-    if [[ "$version" == dev-* ]]; then deb_version="0.0.0~$version"; fi
-    # Debian prereleases sort before their future stable release.
-    deb_version="${deb_version/-/~}"
+    if [[ "$version" == dev-* ]]; then
+      deb_version="0.0.0~dev.${version#dev-}"
+    elif [[ "$version" == *-* ]]; then
+      deb_version="${version%%-*}~${version#*-}"
+    fi
+    dpkg --validate-version "$deb_version"
     cat > "$root/DEBIAN/control" <<CONTROL
 Package: veyra
 Version: $deb_version

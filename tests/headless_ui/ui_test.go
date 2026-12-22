@@ -44,6 +44,15 @@ func newHarness(t *testing.T) *testHarness {
 
 	if runtime.GOOS == "windows" {
 		ep.Address = fmt.Sprintf(`\\.\pipe\veyra-ui-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	} else if runtime.GOOS == "darwin" {
+		// Keep the Unix socket within Darwin's address limit even when
+		// the runner's per-test temporary directory has a long path.
+		socketDir, err := os.MkdirTemp("/tmp", "veyra-ui-")
+		if err != nil {
+			t.Fatalf("create short IPC directory: %v", err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+		ep.Address = filepath.Join(socketDir, "veyra-ui.sock")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d, err := daemon.New(ctx, daemon.Options{
