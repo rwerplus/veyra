@@ -691,7 +691,7 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
-	s.AllowLAN = false
+	NormalizeLAN(&s)
 	if ip, err := netip.ParseAddr(s.MixedListenAddr); err != nil || !ip.IsLoopback() || ip.Zone() != "" {
 		s.MixedListenAddr = "127.0.0.1"
 	}
@@ -699,6 +699,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
+	if err := ValidateLAN(s); err != nil {
+		return err
+	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
 	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
@@ -710,7 +713,7 @@ func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
-	s.AllowLAN = false
+	NormalizeLAN(&s)
 	if ip, err := netip.ParseAddr(s.MixedListenAddr); err != nil || !ip.IsLoopback() || ip.Zone() != "" {
 		s.MixedListenAddr = "127.0.0.1"
 	}

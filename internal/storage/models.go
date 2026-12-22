@@ -100,6 +100,10 @@ type GlobalSettings struct {
 	MixedListenAddr        string   `json:"mixed_listen_addr"`
 	MixedPort              int      `json:"mixed_port"`
 	AllowLAN               bool     `json:"allow_lan"`
+	LANListenAddr          string   `json:"lan_listen_addr"`
+	LANPort                int      `json:"lan_port"`
+	LANUsername            string   `json:"lan_username"`
+	LANPassword            string   `json:"lan_password"`
 	ThemeMode              string   `json:"theme_mode"`   // "system" | "light" | "dark"
 	VisualStyle            string   `json:"visual_style"` // classic | modern | glass
 	ReduceMotion           bool     `json:"reduce_motion"`
@@ -138,6 +142,8 @@ func DefaultSettings() GlobalSettings {
 		MixedListenAddr:        "127.0.0.1",
 		MixedPort:              2080,
 		AllowLAN:               false,
+		LANPort:                2081,
+		LANUsername:            "veyra",
 		ThemeMode:              "dark",
 		VisualStyle:            "modern",
 		AccentColor:            "cyan",

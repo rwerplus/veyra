@@ -32,8 +32,10 @@ type State struct {
 	Tab                                                         string
 	TestURL, TestConcurrency, TestTimeout, SubAgent, SubTimeout string
 
-	AutoSysProxySwitch bool
-	MinToTraySwitch    bool
+	LANLoaded, LANReveal, LANConfirm                  bool
+	LANAddress, LANPort, LANUser, LANSecret, LANError string
+	AutoSysProxySwitch                                bool
+	MinToTraySwitch                                   bool
 }
 
 // View renders the Chinese 系统设置 page with 6 theme accents, appearance mode,
@@ -252,12 +254,11 @@ func renderConnection(state *State, s storage.GlobalSettings, snap store.Snapsho
 						}
 					},
 				)
-				vcomp.HairlineH(t)
-				vcomp.SettingsRow("局域网共享", "暂不支持，避免暴露未经身份验证的代理端口", t, nil)
 			})
 		},
 	)
 
+	renderLAN(state, s, snap, t, act)
 	vcomp.SectionCard("网络接管", "", t, nil, func() {
 		st := snap.Status
 		vcomp.SettingsRow("TUN 模式", "实验性；启动内嵌核心后有权限才可启用", t, func() {

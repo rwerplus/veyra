@@ -241,13 +241,19 @@ func (wb *Workbench) View() {
 }
 
 func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
+	// Preserve every navigable control at the minimum window size while
+	// keeping the user-selected text size. Compact only vertical whitespace.
+	compact := storage.NormalizeTextScale(snap.Settings.TextScalePercent) >= 140
+	if compact {
+		t.NavPaddingY = min(t.NavPaddingY, 6)
+	}
 	width := max(float32(190), ui.PageTheme().Metrics.ScaledText(174))
 	if wb.SidebarCollapsed {
 		width = 66
 	}
 	st := snap.Status
 
-	vcomp.SidebarSurface(ui.Column().Width(width).FillHeight().Shrink(0).PadY(14).PadX(10).Justify(ui.Between), t).Children(func() {
+	vcomp.SidebarSurface(ui.Column().Width(width).FillHeight().Shrink(0).PadY(10).PadX(10).Justify(ui.Between), t).Children(func() {
 		// Top: Brand Header + 7 Prototype Nav Sections
 		ui.Column().FillWidth().Gap(4).Children(func() {
 			brandRow := ui.Row().FillWidth().Items(ui.Center).Gap(9).PadY(4).PadX(6)

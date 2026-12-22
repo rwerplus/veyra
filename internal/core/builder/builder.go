@@ -27,8 +27,8 @@ type BuildInput struct {
 
 // SafeListenAddr keeps the unauthenticated mixed proxy strictly local.
 func SafeListenAddr(settings storage.GlobalSettings) (string, error) {
-	if settings.AllowLAN {
-		return "", fmt.Errorf("当前版本不支持未认证的局域网共享")
+	if err := storage.ValidateLAN(settings); err != nil {
+		return "", err
 	}
 	addr := settings.MixedListenAddr
 	if addr == "" {
@@ -87,19 +87,19 @@ func Build(in BuildInput) ([]byte, error) {
 		}
 	}
 
+	inbounds := []any{map[string]any{"type": "mixed", "tag": "mixed-in", "listen": listenAddr, "listen_port": listenPort}}
+	if in.Settings.AllowLAN {
+		inbounds = append(inbounds, map[string]any{
+			"type": "mixed", "tag": "lan-auth-in", "listen": in.Settings.LANListenAddr, "listen_port": in.Settings.LANPort,
+			"users": []any{map[string]any{"username": in.Settings.LANUsername, "password": in.Settings.LANPassword}},
+		})
+	}
 	doc := map[string]any{
 		"log": map[string]any{
 			"level":     logLevel,
 			"timestamp": true,
 		},
-		"inbounds": []any{
-			map[string]any{
-				"type":        "mixed",
-				"tag":         "mixed-in",
-				"listen":      listenAddr,
-				"listen_port": listenPort,
-			},
-		},
+		"inbounds":  inbounds,
 		"outbounds": outbounds,
 		"route":     routeObj,
 	}

@@ -17,6 +17,7 @@ import (
 	"veyra/internal/api"
 	"veyra/internal/appupdate"
 	"veyra/internal/brand"
+	"veyra/internal/diagnostics"
 	"veyra/internal/store"
 	"veyra/internal/ui/layout"
 	"veyra/internal/ui/theme"
@@ -50,6 +51,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 	var nativeMaterial atomic.Bool
 	wb.MaterialActive = nativeMaterial.Load
 	wb.RequestRedraw = func() { inv.Invalidate() }
+	wb.LogsState.Init(diagnostics.New(client, dataDir, version), wb.RequestRedraw)
 	wb.AppUpdateBackend = appupdate.New(filepath.Join(dataDir, "updates"), version)
 	wb.AppUpdateState.Init(version)
 

@@ -70,7 +70,7 @@ cleanup() {
   if [[ -z "$SERVER_PID" && -f "$WORK/server.pid" ]]; then read -r SERVER_PID < "$WORK/server.pid"; fi
   stop_job "$CLIENT" "$CAPTURE_PID" "$CAPTURE_WRAPPER" INT
   stop_job "$FIXTURE" "$SERVER_PID" "$SERVER_WRAPPER" TERM
-  for f in fixture.log fixture-stats.json capture.log capture.pcap good.log bad-ca.log bad-node.log no-tun.log bootstrap.log bootstrap-capture.log bootstrap-capture.pcap; do
+  for f in fixture.log fixture-stats.json capture.log capture.pcap good.log bad-ca.log bad-node.log no-tun.log bootstrap.log bootstrap-capture.log bootstrap-capture.pcap lan-auth.log; do
     if [[ -f "$WORK/$f" ]]; then sudo -n cp "$WORK/$f" "$REPORT/$f" && sudo -n chown "$(id -u):$(id -g)" "$REPORT/$f" || CLEANUP_ERRORS=1; fi
   done
   for ns in "$CLIENT" "$FIXTURE"; do
@@ -347,4 +347,14 @@ sudo -n tcpdump -nn -r "$WORK/bootstrap-capture.pcap" 'port 53 or (host 192.0.2.
 sudo -n ip -n "$CLIENT" -j addr show > "$REPORT/client-after-addresses.json"
 sudo -n ip -n "$CLIENT" -j -4 route show table all > "$REPORT/client-after-v4.json"
 sudo -n ip -n "$CLIENT" -j -6 route show table all > "$REPORT/client-after-v6.json"
+note 'Authenticated LAN: real HTTP and SOCKS5 marker traffic; unauthenticated/wrong password and SOCKS4 rejected.'
+# Additional private address belongs exclusively to the disposable test namespace.
+# This is never a change to the GitHub runner host network.
+sudo -n ip -n "$CLIENT" addr add 10.77.0.1/32 dev lo
+before_lan_markers="$(stats '.marker_replies')"
+run_case lan-auth "$WORK/ca.pem" 192.0.2.10 TestIsolatedAuthenticatedLAN
+grep -Eq '^--- PASS: TestIsolatedAuthenticatedLAN ' "$WORK/lan-auth.log"
+[[ "$(stats '.marker_replies')" -eq $((before_lan_markers+2)) ]]
+sudo -n ip -n "$CLIENT" addr del 10.77.0.1/32 dev lo
+assert_clean
 note 'PASS: isolated Linux IP/hostname actual TCP/DNS TUN path, scoped encrypted bootstrap, untrusted CA and unavailable proxy rejected, no captured unauthorized DNS/marker bypass, sampled routes restored.'

@@ -9,14 +9,40 @@ import (
 )
 
 func lum(c gfx.Color) float64 {
-	return 0.2126*float64(c.Red) + 0.7152*float64(c.Green) + 0.0722*float64(c.Blue)
+	// Viva v0.7.1 gfx.RGBA divides its display RGB bytes by 255. It
+	// does not apply the sRGB transfer function, despite Color's comment.
+	// WCAG relative luminance requires actual linear-light values.
+	return 0.2126*srgbLinear(c.Red) + 0.7152*srgbLinear(c.Green) + 0.0722*srgbLinear(c.Blue)
+}
+func srgbLinear(channel float32) float64 {
+	v := float64(channel)
+	if v <= 0.04045 {
+		return v / 12.92
+	}
+	return math.Pow((v+0.055)/1.055, 2.4)
 }
 func contrast(a, b gfx.Color) float64 {
-	aa, bb := lum(a), lum(b)
+	return luminanceContrast(lum(a), lum(b))
+}
+func luminanceContrast(aa, bb float64) float64 {
 	return (math.Max(aa, bb) + 0.05) / (math.Min(aa, bb) + 0.05)
 }
 func composite(fg, bg gfx.Color) gfx.Color {
-	return BlendOpaque(bg, fg, fg.Alpha)
+	return fg.Over(bg)
+}
+
+func TestContrastKnownSRGBReferences(t *testing.T) {
+	white, black := gfx.RGB(255, 255, 255), gfx.RGB(0, 0, 0)
+	if got := contrast(white, black); math.Abs(got-21) > 0.001 {
+		t.Fatalf("black/white contrast %f", got)
+	}
+	// #767676 on white meets WCAG AA normal text; #777777 does not.
+	if got := contrast(white, gfx.RGB(118, 118, 118)); got < 4.5 || got > 4.55 {
+		t.Fatalf("#767676 contrast %f", got)
+	}
+	if got := contrast(white, gfx.RGB(119, 119, 119)); got >= 4.5 || got < 4.45 {
+		t.Fatalf("#777777 contrast %f", got)
+	}
 }
 
 func TestStyledThemesKeepAccentAndDenseSurfacesIndependent(t *testing.T) {
@@ -37,7 +63,7 @@ func TestStyledThemesKeepAccentAndDenseSurfacesIndependent(t *testing.T) {
 				t.Fatal("unsupported material produced accidental transparency")
 			}
 			for _, surface := range []gfx.Color{v.BgCanvas, v.BgCard, v.BgCardElevated, v.BgInput} {
-				if surface.Alpha != 1 || contrast(v.TextPrimary, surface) < 4.5 || contrast(v.TextSecondary, surface) < 4.5 {
+				if surface.Alpha != 1 || contrast(v.TextPrimary, surface) < 4.5 || contrast(v.TextSecondary, surface) < 4.5 || contrast(v.TextMuted, surface) < 4.5 {
 					t.Fatalf("unreadable dense surface in %s %s", mode, v.Style)
 				}
 			}
@@ -57,8 +83,22 @@ func TestNativeMaterialOnlyMakesChromeTransparentAfterActivation(t *testing.T) {
 			// Guard contrast even if the OS material unexpectedly varies
 			// between black and white behind the application tint.
 			for _, bg := range []gfx.Color{gfx.RGB(0, 0, 0), gfx.RGB(255, 255, 255)} {
-				if c := contrast(v.TextSecondary, composite(v.BgSidebar, bg)); c < 4.5 {
-					t.Fatalf("insufficient sidebar contrast: %s %s %f", mode, style, c)
+				for _, text := range []gfx.Color{v.TextPrimary, v.TextSecondary, v.TextMuted} {
+					// Check the pinned renderer's normalized channel blend and
+					// a linear-light compositor, including glass's subtle sheen.
+					painted := composite(v.BgSidebar, bg)
+					linear := lum(v.BgSidebar)*float64(v.BgSidebar.Alpha) + lum(bg)*(1-float64(v.BgSidebar.Alpha))
+					if style == "glass" {
+						sheen := v.EdgeHighlight.WithAlpha(0.08)
+						sheened := composite(sheen, painted)
+						linearSheen := lum(sheen)*float64(sheen.Alpha) + linear*(1-float64(sheen.Alpha))
+						if c := math.Min(contrast(text, sheened), luminanceContrast(lum(text), linearSheen)); c < 4.5 {
+							t.Fatalf("insufficient glass sheen contrast: %s %f", mode, c)
+						}
+					}
+					if c := math.Min(contrast(text, painted), luminanceContrast(lum(text), linear)); c < 4.5 {
+						t.Fatalf("insufficient sidebar contrast: %s %s %f", mode, style, c)
+					}
 				}
 			}
 		}

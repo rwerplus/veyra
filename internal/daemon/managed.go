@@ -251,6 +251,10 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, err.Error())
 		return
 	}
+	if settings.AllowLAN {
+		writeError(w, 409, "独立内核不使用 Veyra 的局域网认证监听；请先停止核心并关闭该设置")
+		return
+	}
 	// Do not strand OS traffic during replacement; no auto system proxy is
 	// enabled by selecting or installing a core. Explicit toggle after readiness.
 	if err = d.sysproxy.Restore(); err != nil {

@@ -62,6 +62,9 @@ func (d *Daemon) reconcileTUNFailure(s *managedTUNSession, wasActive bool, err e
 }
 func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.GlobalSettings) error {
 	if on {
+		if settings.AllowLAN {
+			return errors.New("TUN 与局域网共享不能同时启用；请先停止核心并关闭局域网共享")
+		}
 		if d.tunSession != nil {
 			if d.tunVerified() {
 				return nil

@@ -55,6 +55,7 @@ type Daemon struct {
 	activeProfile *storage.Profile
 	activeRouting *storage.RoutingProfile
 	tunEnabled    bool
+	lanVerified   bool
 	tunState      string
 	tunSession    *managedTUNSession // policyMu owned
 	killSwitch    bool
@@ -368,7 +369,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		TUNEnabled:  d.tunEnabled && d.engine.Running(),
 		TUNState:    d.tunState,
 		KillSwitch:  d.killSwitch,
-		AllowLAN:    settings.AllowLAN,
+		AllowLAN:    d.lanVerified && settings.AllowLAN && d.engine.Running(),
 		MixedPort:   settings.MixedPort,
 		CoreType:    "sing-box", CoreVersion: EmbeddedVersion(), CoreStatsAvailable: true, CoreConnectionAvailable: true, CoreModesAvailable: true,
 		UploadBytes:     stats.UploadBytes,
@@ -502,12 +503,21 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	previousRaw := d.engine.CurrentConfig()
+	d.mu.Lock()
+	d.lanVerified = false
+	d.mu.Unlock()
 	var tunRollback func() error
 	hadTUN := d.tunSession != nil
 	if hadTUN {
 		tunRollback, err = d.applyEmbeddedTUN(ctx, rawJSON, directRouting(rp))
 	} else {
 		err = d.engine.Start(context.Background(), rawJSON)
+		if err == nil && settings.AllowLAN {
+			if verifyErr := singbox.VerifyLANListener(ctx, settings); verifyErr != nil {
+				_ = d.engine.Stop()
+				err = verifyErr
+			}
+		}
 	}
 	if err != nil {
 		if hadTUN {
@@ -517,7 +527,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if len(previousRaw) > 0 && !d.engine.Running() {
-			if restoreErr := d.engine.Reload(context.Background(), previousRaw); restoreErr != nil {
+			if restoreErr := d.restoreEmbeddedWithLAN(previousRaw, settings); restoreErr != nil {
 				d.emitStatus(ctx)
 				d.appendLog("error", "core", "启动失败且原配置恢复失败，请检查系统代理")
 				writeError(w, http.StatusInternalServerError, "启动失败且原配置恢复失败，请检查系统代理")
@@ -540,7 +550,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		if tunRollback != nil {
 			restoreErr = tunRollback()
 		} else if len(previousRaw) > 0 {
-			restoreErr = d.engine.Reload(context.Background(), previousRaw)
+			restoreErr = d.restoreEmbeddedWithLAN(previousRaw, settings)
 		} else {
 			restoreErr = d.engine.Stop()
 		}
@@ -556,6 +566,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	d.activeProfile = profile
 	d.activeRouting = rp
+	d.lanVerified = settings.AllowLAN
 	d.mu.Unlock()
 
 	if settings.AutoSetSystemProxy && !req.PreserveProxyMode {
@@ -621,8 +632,8 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请独立切换 TUN 模式")
 		return
 	}
-	if req.AllowLAN != nil && *req.AllowLAN {
-		writeError(w, http.StatusNotImplemented, "当前版本仅支持本机代理；未认证的局域网共享已禁用")
+	if req.AllowLAN != nil {
+		writeError(w, http.StatusBadRequest, "请停止核心，在连接设置配置并确认带认证的局域网共享")
 		return
 	}
 	if req.KillSwitch != nil && *req.KillSwitch {
@@ -688,15 +699,6 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		d.appendLog("info", "guard", fmt.Sprintf("断网保护状态变更为 %v", *req.KillSwitch))
 	}
 	d.mu.Unlock()
-
-	if req.AllowLAN != nil {
-		settings.AllowLAN = *req.AllowLAN
-		if err := d.repo.SaveSettings(ctx, settings); err != nil {
-			writeError(w, http.StatusInternalServerError, "保存局域网设置失败")
-			return
-		}
-		d.appendLog("info", "inbound", fmt.Sprintf("局域网共享已切换为 %v", *req.AllowLAN))
-	}
 
 	d.emitStatus(ctx)
 	writeJSON(w, http.StatusOK, d.currentStatus(ctx))
@@ -1658,14 +1660,16 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotImplemented, "当前核心未实现 DNS 防泄漏、严格路由或 TLS 分片，不能启用对应保护")
 			return
 		}
-		if d.engine.Running() {
+		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {
 			old, e := d.repo.LoadSettings(ctx)
 			if e != nil {
 				writeError(w, http.StatusInternalServerError, "读取当前设置失败")
 				return
 			}
-			if old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack {
-				writeError(w, 409, "请先停止核心再修改监听端口或 TUN 协议栈")
+			if old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
+				old.AllowLAN != s.AllowLAN || old.LANListenAddr != s.LANListenAddr || old.LANPort != s.LANPort ||
+				old.LANUsername != s.LANUsername || old.LANPassword != s.LANPassword {
+				writeError(w, 409, "请停止核心并恢复路由后再修改监听、局域网共享或 TUN 协议栈")
 				return
 			}
 		}

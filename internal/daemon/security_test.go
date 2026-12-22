@@ -37,12 +37,20 @@ func TestUnauthenticatedIPCRejected(t *testing.T) {
 }
 func TestUnsupportedProtectionsAndLANFailClosed(t *testing.T) {
 	d := &Daemon{}
-	for _, payload := range []string{`{"allow_lan":true}`, `{"kill_switch":true}`} {
+	for _, payload := range []string{`{"kill_switch":true}`} {
 		rec := httptest.NewRecorder()
 		d.handleProxyMode(rec, httptest.NewRequest(http.MethodPost, "/v1/proxy/mode", strings.NewReader(payload)))
 		if rec.Code != http.StatusNotImplemented {
 			t.Fatalf("unsupported protection accepted: %s (%d)", payload, rec.Code)
 		}
+	}
+}
+func TestUnconfiguredLANQuickToggleRejected(t *testing.T) {
+	d := &Daemon{}
+	rec := httptest.NewRecorder()
+	d.handleProxyMode(rec, httptest.NewRequest(http.MethodPost, "/v1/proxy/mode", strings.NewReader(`{"allow_lan":true}`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatal("unconfigured LAN quick toggle accepted")
 	}
 }
 func TestSettingsRejectPublicMixedBind(t *testing.T) {

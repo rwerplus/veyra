@@ -32,6 +32,8 @@ func decode(t *testing.T, b []byte) map[string]any {
 }
 func TestDualStackNativeConfigAndProtectedBootstrap(t *testing.T) {
 	opts := DefaultOptions()
+	// Independent fixed encrypted resolver for node hostname bootstrap.
+	opts.Bootstrap = Resolver{IP: "9.9.9.9", ServerName: "dns.quad9.net", Path: "/dns-query"}
 	raw, err := Build(context.Background(), []byte(embeddedFixture), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -65,8 +67,14 @@ func TestDualStackNativeConfigAndProtectedBootstrap(t *testing.T) {
 		t.Fatal("unexpected DNS default/fallback")
 	}
 	normal, bootstrap := servers[0].(map[string]any), servers[1].(map[string]any)
-	if normal["type"] != "https" || normal["detour"] != "proxy" || bootstrap["type"] != "https" || bootstrap["detour"] != "direct" {
+	if normal["type"] != "https" || normal["detour"] != "proxy" || bootstrap["type"] != "https" {
 		t.Fatal("DNS routing is not explicit and encrypted")
+	}
+	if _, exists := bootstrap["detour"]; exists {
+		t.Fatal("sing-box 1.12 rejects detours to an empty direct outbound; bootstrap must use its bound native direct dialer")
+	}
+	if bootstrap["server"] != opts.Bootstrap.IP || bootstrap["path"] != opts.Bootstrap.Path || bootstrap["tls"].(map[string]any)["server_name"] != opts.Bootstrap.ServerName {
+		t.Fatal("bootstrap did not preserve its separate fixed IP and TLS verification identity")
 	}
 	for _, s := range []map[string]any{normal, bootstrap} {
 		if s["tls"].(map[string]any)["insecure"] != false || s["tls"].(map[string]any)["enabled"] != true {
@@ -92,8 +100,12 @@ func TestIPOnlyAndDirectModeNativeDNS(t *testing.T) {
 	}
 	dns := decode(t, data)["dns"].(map[string]any)
 	servers := dns["servers"].([]any)
-	if len(servers) != 1 || servers[0].(map[string]any)["detour"] != "direct" {
-		t.Fatal("direct mode should explicitly use encrypted direct DNS, without a redundant bootstrap")
+	if len(servers) != 1 {
+		t.Fatal("direct mode should use encrypted direct DNS, without a redundant bootstrap")
+	}
+	server := servers[0].(map[string]any)
+	if _, exists := server["detour"]; exists || server["type"] != "https" || server["tls"].(map[string]any)["insecure"] != false {
+		t.Fatal("direct mode must use the pinned native direct DNS dialer, not an empty direct outbound, with preserved TLS verification")
 	}
 }
 func TestTUNRejectsUnsafeOrAmbiguousConfigs(t *testing.T) {

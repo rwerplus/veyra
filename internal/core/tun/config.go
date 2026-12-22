@@ -119,7 +119,17 @@ func validDomain(s string) bool {
 	return true
 }
 func dnsServer(tag string, r Resolver, detour string) map[string]any {
-	return map[string]any{"type": "https", "tag": tag, "server": r.IP, "server_port": 443, "path": r.Path, "detour": detour, "tls": map[string]any{"enabled": true, "server_name": r.ServerName, "insecure": false}}
+	server := map[string]any{"type": "https", "tag": tag, "server": r.IP, "server_port": 443, "path": r.Path, "tls": map[string]any{"enabled": true, "server_name": r.ServerName, "insecure": false}}
+	// New-style sing-box DNS (1.12) rejects detours to an empty direct
+	// outbound (common/dialer/detour.go). Omitting detour selects the
+	// native direct dialer; common/dialer/default.go applies the route
+	// auto-detect interface bind to its TCP/UDP sockets. Because this
+	// endpoint is always a validated fixed IP, no system DNS lookup is
+	// involved. Ordinary application DoH still detours explicitly to proxy.
+	if detour != "" {
+		server["detour"] = detour
+	}
+	return server
 }
 
 // Build augments only the trusted embedded builder output. It does not
@@ -258,11 +268,11 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 	route["default_domain_resolver"] = map[string]any{"server": DNSTag}
 	detour := "proxy"
 	if opts.DirectDNS {
-		detour = "direct"
+		detour = "" // Native direct DNS dialer, bound to the detected physical interface.
 	}
 	servers := []any{dnsServer(DNSTag, opts.DNS, detour)}
 	if needsBootstrap {
-		servers = append(servers, dnsServer(BootstrapTag, opts.Bootstrap, "direct"))
+		servers = append(servers, dnsServer(BootstrapTag, opts.Bootstrap, ""))
 	}
 	doc["dns"] = map[string]any{"servers": servers, "final": DNSTag, "reverse_mapping": true}
 	tun := map[string]any{

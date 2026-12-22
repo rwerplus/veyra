@@ -88,7 +88,8 @@ func MaterialStatus(style string, active bool) string {
 	return "不透明"
 }
 
-// BlendOpaque combines two linear-RGB colors into a solid color. Selected
+// BlendOpaque interpolates the normalized display RGB channels used by Viva.
+// Selected
 // pills and table cells are opaque; contrast does not depend on wallpaper.
 func BlendOpaque(a, b gfx.Color, amount float32) gfx.Color {
 	if amount < 0 {
@@ -146,10 +147,10 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.BorderSubtle = gfx.RGB(47, 55, 67)
 			t.BorderStrong = gfx.RGB(89, 101, 119)
 			t.ShellBorder = gfx.RGBA(255, 255, 255, 0.30)
-			t.EdgeHighlight = gfx.RGBA(255, 255, 255, 0.17)
+			t.EdgeHighlight = gfx.RGBA(104, 120, 142, 0.17)
 			t.TextPrimary = gfx.RGB(244, 247, 252)
 			t.TextSecondary = gfx.RGB(228, 235, 245)
-			t.TextMuted = gfx.RGB(157, 172, 192)
+			t.TextMuted = gfx.RGB(202, 215, 232)
 			t.Hover = gfx.RGB(46, 55, 69)
 			t.Pressed = gfx.RGB(57, 66, 81)
 			t.NavSelected = BlendOpaque(gfx.RGB(55, 66, 82), t.Accent, 0.12)
@@ -157,10 +158,10 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.NavSelectedBorder = gfx.RGBA(255, 255, 255, 0.45)
 			if t.MaterialActive {
 				t.BgRoot = gfx.Color{}
-				t.BgSidebar = t.BgSidebar.WithAlpha(0.90)
-				t.BgTopBar = t.BgTopBar.WithAlpha(0.92)
+				t.BgSidebar = t.BgSidebar.WithAlpha(0.93)
+				t.BgTopBar = t.BgTopBar.WithAlpha(0.94)
 				t.BgTitlebar = t.BgTopBar
-				t.BgStatusBar = t.BgStatusBar.WithAlpha(0.91)
+				t.BgStatusBar = t.BgStatusBar.WithAlpha(0.94)
 			}
 		} else {
 			t.BgRoot = gfx.RGB(229, 222, 211)
@@ -182,7 +183,7 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.EdgeHighlight = gfx.RGBA(255, 255, 255, 0.64)
 			t.TextPrimary = gfx.RGB(30, 38, 50)
 			t.TextSecondary = gfx.RGB(60, 71, 87)
-			t.TextMuted = gfx.RGB(88, 98, 111)
+			t.TextMuted = gfx.RGB(73, 83, 97)
 			t.Hover = gfx.RGB(235, 231, 224)
 			t.Pressed = gfx.RGB(226, 220, 211)
 			t.NavSelected = gfx.RGB(255, 255, 255)
@@ -190,7 +191,7 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.NavSelectedBorder = gfx.RGB(255, 255, 255)
 			if t.MaterialActive {
 				t.BgRoot = gfx.Color{}
-				t.BgSidebar = t.BgSidebar.WithAlpha(0.85)
+				t.BgSidebar = t.BgSidebar.WithAlpha(0.88)
 				t.BgTopBar = t.BgTopBar.WithAlpha(0.89)
 				t.BgTitlebar = t.BgTopBar
 				t.BgStatusBar = t.BgStatusBar.WithAlpha(0.91)
@@ -225,8 +226,8 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.BorderSubtle = gfx.RGB(46, 59, 77)
 			t.BorderStrong = gfx.RGB(84, 101, 125)
 			t.TextPrimary = gfx.RGB(244, 248, 254)
-			t.TextSecondary = gfx.RGB(184, 200, 222)
-			t.TextMuted = gfx.RGB(147, 165, 188)
+			t.TextSecondary = gfx.RGB(214, 227, 243)
+			t.TextMuted = gfx.RGB(189, 205, 226)
 			t.Hover = gfx.RGB(43, 57, 77)
 			t.Pressed = gfx.RGB(54, 70, 91)
 			t.ShellBorder = gfx.RGB(57, 71, 90)
@@ -249,7 +250,7 @@ func applyStyle(base ui.Theme, t Tokens, style Style, active, reduceMotion bool)
 			t.BorderStrong = gfx.RGB(184, 201, 222)
 			t.TextPrimary = gfx.RGB(21, 36, 57)
 			t.TextSecondary = gfx.RGB(57, 76, 99)
-			t.TextMuted = gfx.RGB(81, 99, 120)
+			t.TextMuted = gfx.RGB(70, 87, 107)
 			t.Hover = gfx.RGB(222, 233, 247)
 			t.Pressed = gfx.RGB(207, 221, 240)
 			t.ShellBorder = gfx.RGB(206, 219, 236)

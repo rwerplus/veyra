@@ -827,7 +827,6 @@ func (s *Store) UpdateSettings(ctx context.Context, next storage.GlobalSettings)
 	}
 	s.mu.Lock()
 	s.settings = next
-	s.status.AllowLAN = next.AllowLAN
 	s.status.MixedPort = next.MixedPort
 	for _, rp := range s.routingProfiles {
 		if rp.ID == next.ActiveRoutingID {
