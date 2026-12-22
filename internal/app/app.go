@@ -42,6 +42,8 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 		},
 	)
 
+	wb.RequestRedraw = func() { inv.Invalidate() }
+
 	var (
 		winMu       sync.Mutex
 		mainWin     *vivaapp.Window

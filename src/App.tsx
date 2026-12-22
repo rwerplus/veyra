@@ -2,521 +2,202 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
+import React, { useEffect, useRef, useState } from 'react';
+import { Activity, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleHelp, Code2, Copy, Globe, Layers, Moon, MoreHorizontal, Plus, Power, Search, Server, Settings, Shield, Split, Sun, Terminal, Trash2, Wrench, X, Zap } from 'lucide-react';
 
-import React, { useMemo, useState } from 'react';
-import {
-  Activity,
-  ChevronRight,
-  Cpu,
-  Globe,
-  Layers,
-  Minus,
-  Moon,
-  Palette,
-  Play,
-  Plus,
-  RefreshCw,
-  Search,
-  Server,
-  Settings,
-  Shield,
-  Split,
-  Square,
-  Sun,
-  Terminal,
-  Wrench,
-  X,
-  Zap,
-} from 'lucide-react';
-
-type NavKey = 'profiles' | 'subscriptions' | 'routing' | 'connections' | 'logs' | 'tools' | 'settings';
-
-interface AccentPreset {
-  id: string;
-  name: string;
-  hex: string;
-}
-
-const ACCENTS: AccentPreset[] = [
-  { id: 'cyan', name: '赛博青', hex: '#22D3EE' },
-  { id: 'emerald', name: '翡翠绿', hex: '#10B981' },
-  { id: 'violet', name: '极光紫', hex: '#8B5CF6' },
-  { id: 'amber', name: '琥珀橙', hex: '#F59E0B' },
-  { id: 'rose', name: '珊瑚红', hex: '#F43F5E' },
-  { id: 'blue', name: '深海蓝', hex: '#3B82F6' },
+type Page = 'profiles' | 'connections' | 'routing' | 'overrides' | 'subscriptions' | 'logs' | 'tools' | 'settings';
+type Mode = 'rule' | 'global' | 'direct';
+type NodeItem = { id: number; name: string; protocol: string; address: string; group: string; latency: number };
+type Rule = { host: string; group: string };
+type Connection = { id: string; host: string; protocol: string; network: string; up: string; down: string; duration: string };
+const MODES: { id: Mode; label: string }[] = [{id:'rule',label:'规则'},{id:'global',label:'全局'},{id:'direct',label:'直连'}];
+const GROUPS = ['主力专线','流媒体','开发服务'];
+const DESTINATIONS = [...GROUPS,'直连','拦截'];
+const NODES: NodeItem[] = [
+  {id:1,name:'香港 IEPL 专线 01',protocol:'VLESS',address:'hk-01.example.com:443',group:'主力专线',latency:38},
+  {id:2,name:'日本东京 BGP 02',protocol:'HY2',address:'jp-02.example.com:8443',group:'主力专线',latency:62},
+  {id:3,name:'新加坡优化 03',protocol:'TROJAN',address:'sg-03.example.com:443',group:'流媒体',latency:74},
+  {id:4,name:'美国硅谷原生 04',protocol:'TUIC',address:'us-04.example.com:443',group:'开发服务',latency:148},
 ];
-
-interface NodeItem {
-  id: number;
-  name: string;
-  protocol: string;
-  address: string;
-  group: string;
-  latency: number;
-}
-
-const INITIAL_NODES: NodeItem[] = [
-  { id: 1, name: '香港 IEPL 专线 01', protocol: 'VLESS', address: 'hk-01.veyra.node:443', group: '主力专线', latency: 38 },
-  { id: 2, name: '日本东京 BGP 02', protocol: 'HY2', address: 'jp-02.veyra.node:8443', group: '主力专线', latency: 62 },
-  { id: 3, name: '新加坡优化 03', protocol: 'TROJAN', address: 'sg-03.veyra.node:443', group: '主力专线', latency: 74 },
-  { id: 4, name: '美国硅谷原生 04', protocol: 'TUIC', address: 'us-04.veyra.node:443', group: '流媒体', latency: 148 },
+const CONNECTIONS: Connection[] = [
+  {id:'c1',host:'api.github.com',protocol:'HTTPS',network:'TCP',up:'8.4 KB',down:'142 KB',duration:'00:25'},
+  {id:'c2',host:'chatgpt.com',protocol:'HTTPS',network:'TCP',up:'12.1 KB',down:'264 KB',duration:'01:18'},
+  {id:'c3',host:'www.youtube.com',protocol:'QUIC',network:'UDP',up:'24 KB',down:'2.8 MB',duration:'02:49'},
+  {id:'c4',host:'192.0.2.15',protocol:'HTTPS',network:'TCP',up:'1.2 KB',down:'32 KB',duration:'00:08'},
 ];
-
-export default function App() {
-  const [nav, setNav] = useState<NavKey>('profiles');
-  const [dark, setDark] = useState(true);
-  const [accentIdx, setAccentIdx] = useState(0);
-  const [connected, setConnected] = useState(true);
-  const [activeNodeId, setActiveNodeId] = useState(1);
-  const [sysProxy, setSysProxy] = useState(true);
-  const [tunMode, setTunMode] = useState(false);
-  const [killSwitch, setKillSwitch] = useState(false);
-  const [allowLan, setAllowLan] = useState(false);
-  const [cmdOpen, setCmdOpen] = useState(false);
-  const [ruleTarget, setRuleTarget] = useState('chatgpt.com');
-  const [ruleResult, setRuleResult] = useState<{ rule: string; action: string }>({
-    rule: 'AI 与海外开发服务代理',
-    action: '代理',
+const DEFAULT_RULES: Rule[] = [{host:'api.github.com',group:'开发服务'},{host:'www.youtube.com',group:'流媒体'}];
+const DEFAULT_SELECTION: Record<string,number> = {'主力专线':1,'流媒体':3,'开发服务':4};
+const ACCENTS = ['#8b5cf6','#0ea5a4','#3b82f6','#16a34a','#d97706','#e11d48'];
+const NAV: {id:Page;label:string;icon:React.ElementType}[] = [
+  {id:'profiles',label:'代理',icon:Server},{id:'connections',label:'连接',icon:Activity},{id:'routing',label:'规则',icon:Split},{id:'overrides',label:'覆写',icon:Code2},{id:'subscriptions',label:'订阅',icon:Layers},{id:'logs',label:'日志',icon:Terminal},{id:'tools',label:'工具',icon:Wrench},{id:'settings',label:'设置',icon:Settings},
+];
+const STORAGE_KEY = 'veyra-preview-v2';
+type Saved = { mode:Mode; globalGroup:string; selections:Record<string,number>; rules:Rule[]; dark:boolean; accent:number };
+const DEFAULTS:Saved = {mode:'rule',globalGroup:GROUPS[0],selections:DEFAULT_SELECTION,rules:DEFAULT_RULES,dark:false,accent:0};
+function loadSaved():Saved {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    if (!raw || !MODES.some(m=>m.id===raw.mode) || !GROUPS.includes(raw.globalGroup) || !Array.isArray(raw.rules)) return DEFAULTS;
+    const rules = validateRules(raw.rules);
+    const selections = Object.fromEntries(GROUPS.map(g=>[g,NODES.some(n=>n.id===raw.selections?.[g] && n.group===g)?raw.selections[g]:DEFAULT_SELECTION[g]]));
+    return {mode:raw.mode,globalGroup:raw.globalGroup,rules,selections,dark:raw.dark===true,accent:Number.isInteger(raw.accent)&&ACCENTS[raw.accent]?raw.accent:0};
+  } catch {return DEFAULTS;}
+}
+function normalizeHost(input:string):string { return input.trim().toLowerCase().replace(/\.$/,''); }
+function validateRules(value:unknown):Rule[] {
+  if(!Array.isArray(value)) throw Error('覆写必须是 JSON 数组');
+  const seen=new Set<string>();
+  return value.map((v,index)=>{
+    if(!v || typeof v!=='object' || typeof v.host!=='string' || typeof v.group!=='string' || Object.keys(v).some(k=>!['host','group'].includes(k))) throw Error(`第 ${index+1} 条需要 host 和 group`);
+    const host=normalizeHost(v.host);
+    if(!host || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(host)) throw Error(`第 ${index+1} 条主机格式无效（仅精确域名或 IPv4）`);
+    if(/^\d+(?:\.\d+){3}$/.test(host) && host.split('.').some(n=>Number(n)>255)) throw Error(`第 ${index+1} 条 IP 无效`);
+    if(!DESTINATIONS.includes(v.group)) throw Error(`第 ${index+1} 条目标分组不存在`);
+    if(seen.has(host)) throw Error(`重复目标：${host}`);
+    seen.add(host);
+    return {host,group:v.group};
   });
-  const [selectedPreset, setSelectedPreset] = useState<'bypass' | 'global' | 'direct'>('bypass');
-
-  const accent = ACCENTS[accentIdx];
-  const activeNode = useMemo(
-    () => INITIAL_NODES.find((n) => n.id === activeNodeId) ?? INITIAL_NODES[0],
-    [activeNodeId]
-  );
-
-  const runRuleTest = () => {
-    const t = ruleTarget.trim().toLowerCase();
-    if (!t) return;
-    if (t.startsWith('192.168.') || t.startsWith('10.') || t.startsWith('127.')) {
-      setRuleResult({ rule: '局域网与私有地址直连', action: '直连' });
-    } else if (t.includes('doubleclick') || t.includes('adservice')) {
-      setRuleResult({ rule: '广告与追踪域名拦截', action: '拦截' });
-    } else if (t.endsWith('.cn') || t.includes('qq.com') || t.includes('baidu.com')) {
-      setRuleResult({ rule: '国内常见服务直连', action: '直连' });
-    } else {
-      setRuleResult({ rule: 'AI 与海外开发服务代理', action: '代理' });
-    }
-  };
-
-  const navItems: { key: NavKey; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { key: 'profiles', label: '节点列表', icon: <Server className="w-4 h-4" />, badge: INITIAL_NODES.length },
-    { key: 'subscriptions', label: '订阅管理', icon: <Layers className="w-4 h-4" />, badge: 2 },
-    { key: 'routing', label: '路由规则', icon: <Split className="w-4 h-4" />, badge: 4 },
-    { key: 'connections', label: '连接监控', icon: <Activity className="w-4 h-4" />, badge: connected ? 12 : 0 },
-    { key: 'logs', label: '运行日志', icon: <Terminal className="w-4 h-4" /> },
-    { key: 'tools', label: '实用工具', icon: <Wrench className="w-4 h-4" /> },
-    { key: 'settings', label: '系统设置', icon: <Settings className="w-4 h-4" /> },
-  ];
-
-  const surfaceCanvas = dark ? 'bg-[#0E1015] text-slate-100' : 'bg-[#F5F7FA] text-slate-900';
-  const surfaceChrome = dark ? 'bg-[#12151C] border-[#242A38]' : 'bg-white border-slate-200';
-  const surfaceSide = dark ? 'bg-[#101319] border-[#242A38]' : 'bg-white border-slate-200';
-  const surfaceCard = dark ? 'bg-[#14171F] border-[#242A38]' : 'bg-white border-slate-200';
-
-  return (
-    <div className={`min-h-screen w-full flex flex-col select-none ${surfaceCanvas}`}>
-      {/* Custom Frameless 38px Titlebar */}
-      <header className={`h-[38px] px-3 flex items-center justify-between border-b shrink-0 ${surfaceChrome}`}>
-        <div className="flex items-center gap-2">
-          <span
-            className="w-5 h-5 rounded-md flex items-center justify-center text-[11px] font-bold"
-            style={{ backgroundColor: accent.hex, color: '#0B0F16' }}
-          >
-            V
-          </span>
-          <span className="text-xs font-bold tracking-tight">Veyra</span>
-          <span className="text-[11px] text-slate-500">· 跨平台代理工作台 (无边框桌面预览)</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span
-            className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
-            style={{
-              backgroundColor: connected ? 'rgba(16,185,129,0.16)' : 'rgba(100,116,139,0.16)',
-              color: connected ? '#10B981' : '#94A3B8',
-            }}
-          >
-            <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: connected ? '#10B981' : '#94A3B8' }} />
-            {connected ? `运行中 · ${activeNode.name}` : 'sing-box 核心待机'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setDark((v) => !v)}
-            className="p-1.5 rounded-md hover:bg-white/10 text-slate-400 hover:text-slate-100 transition"
-            title="切换深色/浅色模式"
-          >
-            {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
-          </button>
-          <div className="w-px h-3.5 bg-slate-700/50 mx-1" />
-          <span className="p-1.5 text-slate-400 hover:bg-white/10 rounded"><Minus className="w-3.5 h-3.5" /></span>
-          <span className="p-1.5 text-slate-400 hover:bg-white/10 rounded"><Square className="w-3 h-3" /></span>
-          <span className="p-1.5 text-slate-400 hover:bg-rose-500 hover:text-white rounded"><X className="w-3.5 h-3.5" /></span>
-        </div>
-      </header>
-
-      {/* Main Split Workspace */}
-      <div className="flex flex-1 min-h-0">
-        {/* Left 222px Sidebar */}
-        <aside className={`w-[222px] border-r flex flex-col justify-between p-2.5 shrink-0 ${surfaceSide}`}>
-          <div className="space-y-1">
-            <div className="flex items-center justify-between px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              <span>工作区导航</span>
-              <span className="font-mono">v1.0.0</span>
-            </div>
-            {navItems.map((item) => {
-              const active = nav === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => setNav(item.key)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[13px] font-medium transition ${
-                    active ? '' : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                  }`}
-                  style={
-                    active
-                      ? { backgroundColor: `${accent.hex}22`, color: accent.hex }
-                      : undefined
-                  }
-                >
-                  <span className="flex items-center gap-2.5">
-                    {item.icon}
-                    {item.label}
-                  </span>
-                  {item.badge !== undefined && item.badge > 0 && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white/5 text-slate-400 font-mono">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Bottom Core Status Card */}
-          <div className={`p-3 rounded-xl border space-y-1.5 ${surfaceCard}`}>
-            <div className="flex items-center gap-2 text-[11px] font-semibold">
-              <span className="w-2 h-2 rounded-full" style={{ backgroundColor: connected ? '#10B981' : '#64748B' }} />
-              <span>{connected ? 'sing-box 核心 · 运行中' : 'sing-box 核心 · 已待机'}</span>
-            </div>
-            <div className="flex items-center justify-between text-[11px] font-mono">
-              <span style={{ color: accent.hex }}>↓ {connected ? '14.2 MB/s' : '0 B/s'}</span>
-              <span className="text-violet-400">↑ {connected ? '1.8 MB/s' : '0 B/s'}</span>
-            </div>
-            <div className="text-[10px] font-mono text-slate-500">混合端口 :2080 · 纯 Go 无 WebView</div>
-          </div>
-        </aside>
-
-        {/* Right Column: Persistent Top Action Bar + Page Canvas */}
-        <div className="flex-1 flex flex-col min-w-0">
-          {/* 54px Persistent Top Action Bar */}
-          <div className={`h-[54px] px-5 border-b flex items-center justify-between gap-3 shrink-0 ${surfaceChrome}`}>
-            <button
-              onClick={() => setCmdOpen(true)}
-              className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg border text-xs text-slate-400 hover:text-slate-200 transition ${
-                dark ? 'bg-[#0B0D12] border-[#242A38]' : 'bg-slate-50 border-slate-200'
-              }`}
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span>搜索节点、规则或快捷指令...</span>
-              <kbd className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-white/10 text-slate-300">Ctrl K</kbd>
-            </button>
-
-            <div className="flex items-center gap-2 flex-wrap">
-              <TogglePill label="系统代理" active={sysProxy} color={accent.hex} onClick={() => setSysProxy((v) => !v)} dark={dark} />
-              <TogglePill label="TUN 模式" active={tunMode} color={accent.hex} onClick={() => setTunMode((v) => !v)} dark={dark} />
-              <TogglePill label="断网保护" active={killSwitch} color="#F43F5E" onClick={() => setKillSwitch((v) => !v)} dark={dark} />
-              <TogglePill label="局域网共享" active={allowLan} color={accent.hex} onClick={() => setAllowLan((v) => !v)} dark={dark} />
-              <button
-                onClick={() => setAccentIdx((i) => (i + 1) % ACCENTS.length)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${
-                  dark ? 'bg-[#1A1E28] border-[#242A38]' : 'bg-slate-100 border-slate-200'
-                }`}
-                title="切换主题强调色"
-              >
-                <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: accent.hex }} />
-                <Palette className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-            </div>
-          </div>
-
-          {/* Scrollable Page Content */}
-          <main className="flex-1 overflow-y-auto p-6 space-y-5">
-            {nav === 'profiles' && (
-              <>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h1 className="text-lg font-bold">节点列表</h1>
-                    <p className="text-xs text-slate-400">原生桌面程序基于 Viva GPU 引擎 + 内嵌 sing-box 1.12 构建，可直接打包为 Windows .exe</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#242A38] bg-[#1A1E28] text-slate-200 flex items-center gap-1.5">
-                      <Zap className="w-3.5 h-3.5" style={{ color: accent.hex }} />
-                      全部测速
-                    </button>
-                    <button
-                      className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5"
-                      style={{ backgroundColor: accent.hex, color: '#0B0F16' }}
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      导入节点
-                    </button>
-                  </div>
-                </div>
-
-                {/* Hero Card */}
-                <div
-                  className={`p-5 rounded-xl border flex flex-col md:flex-row md:items-center justify-between gap-4 ${surfaceCard}`}
-                  style={connected ? { borderColor: `${accent.hex}66` } : undefined}
-                >
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-400">
-                        {connected ? '已连接' : '待机中'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ backgroundColor: `${accent.hex}22`, color: accent.hex }}>
-                        {activeNode.protocol}
-                      </span>
-                      <span className="text-xs text-slate-400">路由：绕过中国大陆</span>
-                    </div>
-                    <div className="text-xl font-bold">{connected ? activeNode.name : '未连接代理节点'}</div>
-                    <div className="text-xs font-mono text-slate-400">{activeNode.address} · 本地混合端口 :2080</div>
-                  </div>
-                  <button
-                    onClick={() => setConnected((v) => !v)}
-                    className="px-5 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 self-start md:self-center"
-                    style={
-                      connected
-                        ? { backgroundColor: '#F43F5E', color: '#FFFFFF' }
-                        : { backgroundColor: accent.hex, color: '#0B0F16' }
-                    }
-                  >
-                    <Play className="w-4 h-4" />
-                    {connected ? '断开连接' : '一键连接'}
-                  </button>
-                </div>
-
-                {/* Node Table */}
-                <div className={`rounded-xl border overflow-hidden ${surfaceCard}`}>
-                  <div className="grid grid-cols-12 px-4 py-2.5 text-[11px] font-semibold text-slate-500 border-b border-[#242A38]">
-                    <div className="col-span-4">节点名称</div>
-                    <div className="col-span-2">协议</div>
-                    <div className="col-span-3">服务器地址</div>
-                    <div className="col-span-1">延迟</div>
-                    <div className="col-span-2 text-right">操作</div>
-                  </div>
-                  {INITIAL_NODES.map((node) => {
-                    const isAct = connected && activeNodeId === node.id;
-                    return (
-                      <div
-                        key={node.id}
-                        className="grid grid-cols-12 items-center px-4 py-3 text-xs border-b last:border-b-0 border-[#242A38]/60"
-                        style={isAct ? { backgroundColor: `${accent.hex}14` } : undefined}
-                      >
-                        <div className="col-span-4 font-semibold flex items-center gap-2">
-                          <span className="w-2 h-2 rounded-full" style={{ backgroundColor: isAct ? '#10B981' : '#475569' }} />
-                          {node.name}
-                        </div>
-                        <div className="col-span-2">
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-white/5" style={{ color: accent.hex }}>
-                            {node.protocol}
-                          </span>
-                        </div>
-                        <div className="col-span-3 font-mono text-slate-400">{node.address}</div>
-                        <div className="col-span-1 font-mono text-emerald-400">{node.latency} ms</div>
-                        <div className="col-span-2 flex justify-end gap-2">
-                          <button
-                            onClick={() => {
-                              setActiveNodeId(node.id);
-                              setConnected(true);
-                            }}
-                            className="px-2.5 py-1 rounded-md text-[11px] font-semibold"
-                            style={{ backgroundColor: `${accent.hex}22`, color: accent.hex }}
-                          >
-                            {isAct ? '使用中' : '连接'}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-
-            {nav === 'routing' && (
-              <div className="space-y-4">
-                <h1 className="text-lg font-bold">路由规则与实时测试器</h1>
-                <div className="grid grid-cols-3 gap-3">
-                  {[
-                    { id: 'bypass' as const, name: '绕过中国大陆', desc: '国内直连 · 海外走代理' },
-                    { id: 'global' as const, name: '全局代理', desc: '全部流量经由代理节点' },
-                    { id: 'direct' as const, name: '直连模式', desc: '全部流量直接访问目标' },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      onClick={() => setSelectedPreset(p.id)}
-                      className={`p-4 rounded-xl border text-left transition ${surfaceCard}`}
-                      style={selectedPreset === p.id ? { borderColor: accent.hex, backgroundColor: `${accent.hex}16` } : undefined}
-                    >
-                      <div className="text-sm font-semibold">{p.name}</div>
-                      <div className="text-xs text-slate-400 mt-1">{p.desc}</div>
-                    </button>
-                  ))}
-                </div>
-                <div className={`p-4 rounded-xl border space-y-3 ${surfaceCard}`}>
-                  <div className="text-sm font-semibold">实时规则测试器</div>
-                  <div className="flex gap-2">
-                    <input
-                      value={ruleTarget}
-                      onChange={(e) => setRuleTarget(e.target.value)}
-                      className="flex-1 px-3 py-2 rounded-lg text-xs font-mono bg-[#0B0D12] border border-[#242A38] text-slate-100"
-                      placeholder="输入域名或 IP，例如 chatgpt.com"
-                    />
-                    <button
-                      onClick={runRuleTest}
-                      className="px-4 py-2 rounded-lg text-xs font-semibold"
-                      style={{ backgroundColor: accent.hex, color: '#0B0F16' }}
-                    >
-                      测试匹配
-                    </button>
-                  </div>
-                  <div className="flex items-center justify-between p-3 rounded-lg bg-white/5 text-xs">
-                    <span>命中规则：<strong>{ruleResult.rule}</strong></span>
-                    <span className="px-2 py-0.5 rounded font-semibold" style={{ backgroundColor: `${accent.hex}22`, color: accent.hex }}>
-                      {ruleResult.action}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {nav === 'settings' && (
-              <div className="space-y-4">
-                <h1 className="text-lg font-bold">系统设置与 6 款主题色</h1>
-                <div className={`p-5 rounded-xl border space-y-4 ${surfaceCard}`}>
-                  <div className="text-sm font-semibold">主题强调色</div>
-                  <div className="grid grid-cols-3 md:grid-cols-6 gap-2.5">
-                    {ACCENTS.map((a, idx) => (
-                      <button
-                        key={a.id}
-                        onClick={() => setAccentIdx(idx)}
-                        className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg border text-xs font-semibold transition ${
-                          idx === accentIdx ? '' : 'border-[#242A38] bg-white/5'
-                        }`}
-                        style={idx === accentIdx ? { borderColor: a.hex, backgroundColor: `${a.hex}22` } : undefined}
-                      >
-                        <span className="w-3 h-3 rounded-full" style={{ backgroundColor: a.hex }} />
-                        {a.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div className={`p-4 rounded-xl border ${surfaceCard}`}>
-                    <div className="flex items-center gap-2 text-xs text-slate-400"><Cpu className="w-4 h-4" />内嵌核心</div>
-                    <div className="text-base font-bold mt-1">sing-box 1.12</div>
-                  </div>
-                  <div className={`p-4 rounded-xl border ${surfaceCard}`}>
-                    <div className="flex items-center gap-2 text-xs text-slate-400"><Shield className="w-4 h-4" />桌面窗口</div>
-                    <div className="text-base font-bold mt-1">Viva 无边框 GPU 渲染</div>
-                  </div>
-                  <div className={`p-4 rounded-xl border ${surfaceCard}`}>
-                    <div className="flex items-center gap-2 text-xs text-slate-400"><Globe className="w-4 h-4" />打包产物</div>
-                    <div className="text-base font-bold mt-1">dist/veyra.exe (Windows)</div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {(nav === 'subscriptions' || nav === 'connections' || nav === 'logs' || nav === 'tools') && (
-              <div className={`p-6 rounded-xl border space-y-3 ${surfaceCard}`}>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    <RefreshCw className="w-4 h-4" style={{ color: accent.hex }} />
-                    {navItems.find((i) => i.key === nav)?.label}
-                  </h2>
-                  <span className="text-xs text-slate-400 flex items-center gap-1">
-                    完整功能已编译进 Go 原生客户端 <ChevronRight className="w-3.5 h-3.5" />
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  当前页面为浏览器同步预览；所有真实网络操作（HTTP 订阅拉取、并发 TCP 延迟测速、sing-box 活跃连接追踪与强制断开、WARP 端点优选与 AI/流媒体连通性探测）均已在纯 Go 原生桌面程序 <code className="font-mono text-slate-200">dist/veyra.exe</code> 与守护进程中完整实现。
-                </p>
-              </div>
-            )}
-          </main>
-        </div>
-      </div>
-
-      {/* Command Palette Modal */}
-      {cmdOpen && (
-        <div className="fixed inset-0 bg-black/60 flex items-start justify-center pt-24 z-50" onClick={() => setCmdOpen(false)}>
-          <div
-            className={`w-full max-w-md rounded-xl border p-4 space-y-3 ${surfaceCard}`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between text-xs font-semibold">
-              <span>快捷指令面板 (Ctrl+K)</span>
-              <button onClick={() => setCmdOpen(false)} className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
-            </div>
-            <div className="space-y-1">
-              {navItems.map((item) => (
-                <button
-                  key={item.key}
-                  onClick={() => {
-                    setNav(item.key);
-                    setCmdOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs hover:bg-white/10 transition"
-                >
-                  <span className="flex items-center gap-2">{item.icon}前往 {item.label}</span>
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  );
+}
+function effectiveRoute(host:string, state:Saved) {
+  if(state.mode==='direct')return '直连';
+  if(state.mode==='global')return state.globalGroup;
+  return state.rules.find(r=>r.host===normalizeHost(host))?.group ?? state.globalGroup;
+}
+function chipClass(group:string) {return group==='直连'?'neutral':group==='拦截'?'red':'accent';}
+function Button({children,onClick,kind='secondary',title,disabled=false}:{children:React.ReactNode;onClick?:()=>void;kind?:'secondary'|'primary'|'ghost'|'danger';title?:string;disabled?:boolean}) {
+  return <button className={`btn ${kind}`} onClick={onClick} title={title} disabled={disabled}>{children}</button>;
+}
+function Toggle({label,on,change}:{label:string;on:boolean;change:()=>void}) {
+  return <button className={`toggle ${on?'on':''}`} aria-pressed={on} onClick={change}><span>{label}</span><i><b/></i></button>;
 }
 
-function TogglePill({
-  label,
-  active,
-  color,
-  dark,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  color: string;
-  dark: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className="flex items-center gap-2 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition"
-      style={{
-        backgroundColor: active ? `${color}22` : dark ? '#14171F' : '#FFFFFF',
-        borderColor: active ? `${color}80` : dark ? '#242A38' : '#E2E8F0',
-        color: active ? (dark ? '#F8FAFC' : '#0F172A') : '#94A3B8',
-      }}
-    >
-      <span>{label}</span>
-      <span
-        className="w-6 h-3.5 rounded-full p-0.5 flex items-center transition"
-        style={{
-          backgroundColor: active ? color : '#2B3140',
-          justifyContent: active ? 'flex-end' : 'flex-start',
-        }}
-      >
-        <span className="w-2.5 h-2.5 rounded-full bg-white" />
-      </span>
-    </button>
-  );
+export default function App(){
+  const [saved,setSaved]=useState<Saved>(loadSaved);
+  const [page,setPage]=useState<Page>('profiles');
+  const [connected,setConnected]=useState(true);
+  const [sysProxy,setSysProxy]=useState(true);
+  const [tun,setTun]=useState(false);
+  const [lan,setLan]=useState(false);
+  const [group,setGroup]=useState('全部');
+  const [query,setQuery]=useState('');
+  const [connectionRows,setConnectionRows]=useState(CONNECTIONS);
+  const [menu,setMenu]=useState<{row:Connection;x:number;y:number}|null>(null);
+  const [assign,setAssign]=useState<{row:Connection;group:string}|null>(null);
+  const [toast,setToast]=useState('');
+  const [events,setEvents]=useState<string[]>([]);
+  const [draft,setDraft]=useState(()=>JSON.stringify(saved.rules,null,2));
+  const [valid,setValid]=useState('');
+  const [error,setError]=useState('');
+  const [testHost,setTestHost]=useState('api.github.com');
+  const [tested,setTested]=useState<string|null>(null);
+  const [command,setCommand]=useState(false);
+  const [commandQuery,setCommandQuery]=useState('');
+  const menuRef=useRef<HTMLDivElement>(null);
+  const overrideDirty=draft!==JSON.stringify(saved.rules,null,2);
+  const previewRoute=effectiveRoute(tested??testHost,saved);
+  const currentNode = NODES.find(n=>n.id===saved.selections[saved.globalGroup]) ?? NODES[0];
+  useEffect(()=>{try {localStorage.setItem(STORAGE_KEY,JSON.stringify(saved));}catch{}},[saved]);
+  useEffect(()=>{if(!toast)return;const t=setTimeout(()=>setToast(''),2600);return()=>clearTimeout(t);},[toast]);
+  useEffect(()=>{
+    const onKey=(e:KeyboardEvent)=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();setCommand(v=>!v);setCommandQuery('');}
+      if(e.key==='Escape'){setMenu(null);setAssign(null);setCommand(false);}
+    };
+    window.addEventListener('keydown',onKey);
+    return()=>window.removeEventListener('keydown',onKey);
+  },[]);
+  useEffect(()=>{
+    if(!menu)return;
+    const close=(e:MouseEvent)=>{if(!menuRef.current?.contains(e.target as Node))setMenu(null);};
+    window.addEventListener('mousedown',close);
+    return()=>window.removeEventListener('mousedown',close);
+  },[menu]);
+  const notify=(s:string)=>{setToast(s);setEvents(e=>[`${new Date().toLocaleTimeString('zh-CN')}  ${s}`,...e].slice(0,60));};
+  const navigate=(p:Page)=>{setPage(p);setQuery('');setMenu(null);setCommand(false);};
+  const setMode=(mode:Mode)=>{setSaved(s=>({...s,mode})); notify(`已切换为${MODES.find(m=>m.id===mode)?.label}模式（预览）`);};
+  const chooseNode=(node:NodeItem)=>{setSaved(s=>({...s,selections:{...s.selections,[node.group]:node.id}}));notify(`${node.group} · ${node.name}`);};
+  const applyRules=(rules:Rule[])=>{
+    setSaved(s=>({...s,rules}));setDraft(JSON.stringify(rules,null,2));setError('');setValid('');setTested(null);
+  };
+  const validateDraft=()=>{try{const rules=validateRules(JSON.parse(draft));setError('');setValid(`校验通过 · ${rules.length} 条`);return rules;}catch(e){setValid('');setError(e instanceof Error?e.message:'配置无效');return null;}};
+  const saveDraft=()=>{const rules=validateDraft();if(!rules)return;applyRules(rules);notify(`覆写已保存 · ${rules.length} 条（预览）`);};
+  const startAssign=(row:Connection)=>{setMenu(null);setAssign({row,group:saved.rules.find(r=>r.host===row.host)?.group??saved.globalGroup});};
+  const confirmAssign=()=>{
+    if(!assign)return;
+    if(overrideDirty){setToast('请先保存或撤销未保存的覆写');return;}
+    const host=normalizeHost(assign.row.host);const current=saved.rules.findIndex(r=>r.host===host);
+    const rule={host,group:assign.group};
+    const rules=current<0?[rule,...saved.rules]:saved.rules.map((r,i)=>i===current?rule:r);
+    try{applyRules(validateRules(rules));setAssign(null);notify(`${host} → ${rule.group}（规则模式生效）`);}catch(e){setToast((e as Error).message);}
+  };
+  const openMenu=(row:Connection,x:number,y:number)=>setMenu({row,x:Math.max(8,Math.min(x,window.innerWidth-244)),y:Math.max(8,Math.min(y,window.innerHeight-205))});
+  const disconnect=(row:Connection)=>{setMenu(null);setConnectionRows(prev=>prev.filter(c=>c.id!==row.id));notify(`已移除预览连接 ${row.host}`);};
+  const copyHost=async(row:Connection)=>{setMenu(null);try{await navigator.clipboard.writeText(row.host);notify('已复制目标地址');}catch{notify(row.host);}};
+  const nodes=NODES.filter(n=>(group==='全部'||n.group===group)&&(!query||`${n.name} ${n.address} ${n.protocol}`.toLowerCase().includes(query.toLowerCase())));
+  const rows=(connected?connectionRows:[]).filter(c=>`${c.host} ${effectiveRoute(c.host,saved)}`.toLowerCase().includes(query.toLowerCase()));
+  const modeLabel=MODES.find(m=>m.id===saved.mode)?.label;
+  const search=<div className="search-input"><Search size={15}/><input aria-label="搜索" placeholder={page==='connections'?'搜索域名 / 出站':'搜索节点 / 地址'} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="清空搜索" className="icon" onClick={()=>setQuery('')}><X size={13}/></button>}</div>;
+  return <div className={`veyra-shell ${saved.dark?'dark-ui':''}`} style={{'--accent':ACCENTS[saved.accent]} as React.CSSProperties}>
+    <header className="windowbar">
+      <div className="brand"><div className="brandmark">V</div><strong>Veyra</strong><span className="version">交互预览</span></div>
+      <div className="window-tools"><button className="command-trigger" onClick={()=>{setCommand(true);setCommandQuery('');}}><Search size={15}/> 快捷指令 <kbd>Ctrl K</kbd></button><button className="icon" title="切换主题" aria-label="切换主题" onClick={()=>setSaved(s=>({...s,dark:!s.dark}))}>{saved.dark?<Sun size={16}/>:<Moon size={16}/>}</button></div>
+    </header>
+    <div className="workbench">
+      <aside className="sidebar">
+        <div className="side-section">
+          <div className="side-label">工作台</div>
+          {NAV.map(({id,label,icon:Icon},i)=><button key={id} className={`nav-item ${page===id?'selected':''} ${i===4?'nav-divider':''}`} onClick={()=>navigate(id)}><Icon size={18}/><span>{label}</span>{id==='connections'&&connected&&<small>{connectionRows.length}</small>}{id==='overrides'&&overrideDirty&&<i className="dirty-dot"/>}</button>)}
+        </div>
+        <div className="side-footer"><div className="footer-state"><i className={`dot ${connected?'green':''}`}/>{connected?'核心运行中':'核心已停止'}</div><div className="footer-flow"><span><ArrowDown size={13}/> {connected?'14.2 MB/s':'0 B/s'}</span><span><ArrowUp size={13}/> {connected?'1.8 MB/s':'0 B/s'}</span></div><span className="muted">127.0.0.1:2080</span></div>
+      </aside>
+      <div className="content-area">
+        <section className="global-bar" aria-label="全局代理控制">
+          <div className="core-control"><button aria-label={connected?'停止代理':'启动代理'} title={connected?'停止代理':'启动代理'} className={`power ${connected?'running':''}`} onClick={()=>{setConnected(v=>!v);notify(connected?'预览核心已停止':'预览核心已启动');}}><Power size={21}/></button><div><strong>{connected?'已连接':'未连接'}</strong><small>{connected?(saved.mode==='direct'?'直连':currentNode.name):'点击启动'}</small></div></div>
+          <div className="bar-separator"/>
+          <div className="mode-control"><span className="control-label">代理模式</span><div className="segmented" role="group" aria-label="代理模式">{MODES.map(m=><button key={m.id} aria-pressed={saved.mode===m.id} className={saved.mode===m.id?'active':''} onClick={()=>setMode(m.id)}>{m.label}</button>)}</div></div>
+          <div className="top-switches"><Toggle label="系统代理" on={sysProxy} change={()=>setSysProxy(v=>!v)}/><Toggle label="TUN" on={tun} change={()=>setTun(v=>!v)}/></div>
+          <button className="btn ghost toolbar-more" onClick={()=>navigate('settings')} title="更多设置"><MoreHorizontal size={20}/></button>
+        </section>
+        <main className="page-content">
+          {page==='profiles'&&<>
+            <div className="page-head"><div className="heading"><h1>代理</h1><span className="subtle-count">{NODES.length} 个节点 · {GROUPS.length} 个分组</span></div><Button onClick={()=>navigate('subscriptions')}><Plus size={15}/> 管理订阅</Button></div>
+            <section className="group-grid">
+              {GROUPS.map(g=>{const n=NODES.find(n=>n.id===saved.selections[g]);return <button key={g} className={`group-card ${group===g?'focused':''}`} onClick={()=>setGroup(g)}><div className="group-card-top"><Layers size={17}/><strong>{g}</strong>{saved.globalGroup===g&&<span className="chip accent">默认出口</span>}<ChevronRight size={16} className="group-arrow"/></div><div className="group-node"><span className="dot green"/><b>{n?.name??'未选择'}</b></div><div className="group-foot"><span>{NODES.filter(n=>n.group===g).length} 个节点</span><span>{n?.latency??'—'} ms</span></div></button>})}
+            </section>
+            <div className="split-content">
+              <section className="panel table-panel">
+                <div className="panel-toolbar"><div className="tabs">{['全部',...GROUPS].map(g=><button key={g} className={g===group?'active':''} onClick={()=>setGroup(g)}>{g}</button>)}</div>{search}</div>
+                <div className="table-scroll"><table><thead><tr><th>节点</th><th>协议</th><th>延迟</th><th>操作</th></tr></thead><tbody>{nodes.map(n=>{const active=saved.selections[n.group]===n.id;return <tr key={n.id} className={active?'row-active':''} onDoubleClick={()=>chooseNode(n)}><td><div className="node-name"><i className={`dot ${active?'green':''}`}/><div><b>{n.name}</b><small>{n.address}</small></div></div></td><td><span className="chip neutral">{n.protocol}</span></td><td><span className={n.latency<100?'good':'warn'}>{n.latency} ms</span></td><td><Button kind={active?'ghost':'secondary'} onClick={()=>chooseNode(n)}>{active?<><Check size={14}/> 当前</>:'选择'}</Button></td></tr>})}{!nodes.length&&<tr><td colSpan={4} className="empty">没有匹配的节点</td></tr>}</tbody></table></div>
+              </section>
+              <aside className="panel inspector"><div className="panel-title"><Globe size={17}/><strong>当前出口</strong><span className="chip accent">{modeLabel}</span></div><div className="inspector-body"><label>默认代理分组</label><select value={saved.globalGroup} onChange={e=>{const g=e.target.value;setSaved(s=>({...s,globalGroup:g}));notify(`默认出口：${g}`);}}>{GROUPS.map(g=><option key={g}>{g}</option>)}</select><div className="selected-node"><span className="dot green"/><div><b>{currentNode.name}</b><small>{currentNode.protocol} · {currentNode.latency} ms</small></div></div><hr/><div className="quick-link"><span><Code2 size={16}/> 自定义覆写</span><Button kind="ghost" onClick={()=>navigate('overrides')}>{saved.rules.length} 条 <ChevronRight size={15}/></Button></div><div className="quick-link"><span><Activity size={16}/> 活跃连接</span><Button kind="ghost" onClick={()=>navigate('connections')}>{connected?connectionRows.length:0} <ChevronRight size={15}/></Button></div></div></aside>
+            </div>
+          </>}
+          {page==='connections'&&<>
+            <div className="page-head"><div className="heading"><h1>连接</h1><span className="subtle-count">{rows.length} 条活跃连接</span></div>{search}</div>
+            <div className="metrics"><div><ArrowDown size={17}/><small>下载</small><strong>{connected?'14.2 MB/s':'0 B/s'}</strong></div><div><ArrowUp size={17}/><small>上传</small><strong>{connected?'1.8 MB/s':'0 B/s'}</strong></div><div><Activity size={17}/><small>活跃</small><strong>{connected?connectionRows.length:0}</strong></div></div>
+            <section className="panel table-panel"><div className="panel-toolbar"><strong>连接列表</strong><span className="muted">右键可快捷分流</span></div><div className="table-scroll"><table><thead><tr><th>目标</th><th>协议</th><th>匹配分组（预览）</th><th>下载 / 上传</th><th>时长</th><th>操作</th></tr></thead><tbody>{rows.map(c=><tr key={c.id} onContextMenu={e=>{e.preventDefault();openMenu(c,e.clientX,e.clientY);}}><td><b>{c.host}</b><small>{c.network}</small></td><td><span className="chip neutral">{c.protocol}</span></td><td><span className={`chip ${chipClass(effectiveRoute(c.host,saved))}`}>{effectiveRoute(c.host,saved)}</span></td><td>{c.down} / {c.up}</td><td>{c.duration}</td><td><button className="icon" aria-label={`${c.host} 的更多操作`} onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();openMenu(c,rect.right-220,rect.bottom+4);}}><MoreHorizontal size={19}/></button></td></tr>)}{!rows.length&&<tr><td colSpan={6} className="empty">暂无活跃连接</td></tr>}</tbody></table></div></section>
+          </>}
+          {page==='routing'&&<>
+            <div className="page-head"><div className="heading"><h1>规则</h1><span className="subtle-count">{saved.rules.length} 条覆写</span></div><Button kind="primary" onClick={()=>navigate('overrides')}><Code2 size={15}/> 编辑覆写</Button></div>
+            {saved.mode!=='rule'&&<div className="notice"><CircleHelp size={16}/> 当前为{modeLabel}模式，自定义规则仅在规则模式下参与匹配。<Button kind="ghost" onClick={()=>setMode('rule')}>切换规则模式</Button></div>}
+            <section className="panel"><div className="panel-toolbar"><strong>精确目标</strong><span className="muted">从上到下匹配</span></div><div className="table-scroll"><table><thead><tr><th>顺序</th><th>域名 / IP</th><th>出站</th><th>操作</th></tr></thead><tbody>{saved.rules.map((r,i)=><tr key={r.host}><td className="muted">{String(i+1).padStart(2,'0')}</td><td><b>{r.host}</b></td><td><span className={`chip ${chipClass(r.group)}`}>{r.group}</span></td><td><Button kind="ghost" onClick={()=>{if(overrideDirty){notify('请先保存或撤销覆写');return;}applyRules(saved.rules.filter(x=>x.host!==r.host));notify('规则已删除（预览）');}}><Trash2 size={15}/> 删除</Button></td></tr>)}{!saved.rules.length&&<tr><td colSpan={4} className="empty">暂无自定义规则</td></tr>}</tbody></table></div><div className="rule-final"><span>默认出站</span><strong>{saved.globalGroup}</strong></div></section>
+            <section className="panel tester"><div className="panel-title"><Zap size={17}/><strong>匹配测试</strong></div><div className="test-row"><input value={testHost} onChange={e=>{setTestHost(e.target.value);setTested(null);}} placeholder="输入目标域名 / IP"/><Button kind="primary" onClick={()=>{if(testHost.trim())setTested(normalizeHost(testHost));}}>测试</Button></div>{tested&&<div className="rule-final"><span>{tested} · {modeLabel}</span><span className={`chip ${chipClass(previewRoute)}`}>{previewRoute}</span></div>}</section>
+          </>}
+          {page==='overrides'&&<>
+            <div className="page-head"><div className="heading"><h1>自定义覆写</h1><span className={`chip ${overrideDirty?'amber':'neutral'}`}>{overrideDirty?'未保存':'已保存'}</span></div><div className="button-row"><Button onClick={()=>{setDraft(JSON.stringify(saved.rules,null,2));setError('');setValid('');}}>撤销修改</Button><Button onClick={validateDraft}><Shield size={15}/> 校验</Button><Button kind="primary" onClick={saveDraft} disabled={!overrideDirty}><Check size={15}/> 保存覆写</Button></div></div>
+            <div className="editor-grid"><section className="panel editor"><div className="panel-toolbar"><strong><Code2 size={16}/> override.json</strong><span className="muted">JSON · 精确域名 / IPv4</span></div><div className="code-wrap"><div className="line-count" aria-hidden="true">{draft.split('\n').map((_,i)=><div key={i}>{i+1}</div>)}</div><textarea aria-label="覆写 JSON" spellCheck={false} value={draft} onChange={e=>{setDraft(e.target.value);setValid('');setError('');}} onScroll={e=>{const count=e.currentTarget.previousElementSibling as HTMLElement|null;if(count)count.scrollTop=e.currentTarget.scrollTop;}} /></div><div role="status" className={`editor-status ${error?'invalid':''}`}>{error||valid||'保存后更新预览规则；不会修改本机 sing-box 配置'}</div></section><aside className="panel inspector"><div className="panel-title"><Layers size={17}/><strong>可用出站</strong></div><div className="inspector-body">{DESTINATIONS.map(g=><button key={g} className="copy-row" onClick={()=>{navigator.clipboard?.writeText(g).then(()=>notify('已复制 '+g)).catch(()=>notify(g));}}><span className={`dot ${GROUPS.includes(g)?'green':''}`}/>{g}<Copy size={13}/></button>)}<hr/><div className="hint-title">应用范围</div><span className="muted">规则模式 · 新连接按保存的规则匹配。</span><Button onClick={()=>navigate('routing')}>查看规则 <ChevronRight size={15}/></Button></div></aside></div>
+          </>}
+          {page==='subscriptions'&&<><div className="page-head"><div className="heading"><h1>订阅</h1><span className="subtle-count">{GROUPS.length} 个分组</span></div></div><section className="panel"><table><thead><tr><th>分组</th><th>节点</th><th>当前节点</th><th>操作</th></tr></thead><tbody>{GROUPS.map(g=><tr key={g}><td><b>{g}</b></td><td>{NODES.filter(n=>n.group===g).length}</td><td>{NODES.find(n=>n.id===saved.selections[g])?.name}</td><td><Button onClick={()=>{setGroup(g);navigate('profiles');}}>查看节点</Button></td></tr>)}</tbody></table><div className="rule-final muted">真实订阅拉取与导入由原生客户端处理。</div></section></>}
+          {page==='logs'&&<><div className="page-head"><h1>日志</h1><Button onClick={()=>setEvents([])}>清空预览日志</Button></div><section className="panel log-panel">{events.length?events.map((e,i)=><div key={i}>{e}</div>):<div className="empty">暂无操作记录</div>}</section></>}
+          {page==='tools'&&<><div className="page-head"><h1>工具</h1></div><section className="panel inspector"><div className="panel-title"><Zap size={17}/><strong>规则匹配测试</strong></div><div className="inspector-body"><Button kind="primary" onClick={()=>navigate('routing')}>打开测试器 <ChevronRight size={15}/></Button><span className="muted">网络诊断请使用原生客户端。</span></div></section></>}
+          {page==='settings'&&<><div className="page-head"><h1>设置</h1></div><section className="panel settings-panel"><div className="panel-title"><Settings size={17}/><strong>连接设置</strong></div><div className="settings-row"><span>系统代理</span><Toggle label="系统代理" on={sysProxy} change={()=>setSysProxy(v=>!v)}/></div><div className="settings-row"><span>TUN</span><Toggle label="TUN" on={tun} change={()=>setTun(v=>!v)}/></div><div className="settings-row"><span>局域网共享</span><Toggle label="局域网共享" on={lan} change={()=>setLan(v=>!v)}/></div><div className="settings-row"><span>外观</span><Button onClick={()=>setSaved(s=>({...s,dark:!s.dark}))}>{saved.dark?'深色':'浅色'}</Button></div><div className="settings-row"><span>强调色</span><div className="swatches">{ACCENTS.map((a,i)=><button key={a} title={a} aria-label={`主题色 ${i+1}`} aria-pressed={saved.accent===i} style={{background:a}} onClick={()=>setSaved(s=>({...s,accent:i}))}>{saved.accent===i&&<Check size={15}/>}</button>)}</div></div></section></>}
+        </main>
+        <footer className="statusbar"><span><i className={`dot ${connected?'green':''}`}/> {connected?'预览核心在线':'预览核心离线'}</span><span>{modeLabel}模式 · {saved.mode==='direct'?'直连':saved.globalGroup}</span><span className="status-right">示例数据 · 不影响系统网络</span></footer>
+      </div>
+    </div>
+    {menu&&<div ref={menuRef} className="context-menu" role="menu" style={{left:menu.x,top:menu.y}}><div className="menu-label">{menu.row.host}</div><button role="menuitem" onClick={()=>startAssign(menu.row)}><Split size={16}/> 添加 / 修改分流规则 <ChevronRight size={14}/></button><button role="menuitem" onClick={()=>copyHost(menu.row)}><Copy size={16}/> 复制目标</button><button role="menuitem" className="danger-text" onClick={()=>disconnect(menu.row)}><X size={16}/> 断开预览连接</button></div>}
+    {assign&&<div className="overlay" onClick={()=>setAssign(null)}><section className="dialog panel" role="dialog" aria-modal="true" aria-label="分配代理分组" onClick={e=>e.stopPropagation()}><div className="dialog-head"><h2>添加分流规则</h2><button className="icon" aria-label="关闭" onClick={()=>setAssign(null)}><X size={19}/></button></div><div className="dialog-body"><label>精确匹配目标</label><div className="target-box">{assign.row.host}</div><label>选择出站</label><div className="destinations">{DESTINATIONS.map(g=><button key={g} className={assign.group===g?'current':''} onClick={()=>setAssign(a=>a?{...a,group:g}:null)}><span>{g}</span>{assign.group===g&&<Check size={16}/>}</button>)}</div>{saved.mode!=='rule'&&<div className="notice">当前为{modeLabel}模式，规则模式下才会生效。</div>}{overrideDirty&&<div className="notice">覆写编辑器有未保存内容，请先处理。</div>}</div><div className="dialog-footer"><Button onClick={()=>setAssign(null)}>取消</Button><Button kind="primary" onClick={confirmAssign} disabled={overrideDirty}>保存规则</Button></div></section></div>}
+    {command&&<div className="overlay" onClick={()=>setCommand(false)}><section className="dialog panel command-dialog" role="dialog" aria-modal="true" aria-label="快捷指令" onClick={e=>e.stopPropagation()}><div className="search-input"><Search size={17}/><input autoFocus placeholder="搜索页面或模式" value={commandQuery} onChange={e=>setCommandQuery(e.target.value)}/><button className="icon" aria-label="关闭" onClick={()=>setCommand(false)}><X size={18}/></button></div>{NAV.filter(n=>n.label.includes(commandQuery)).map(({id,label,icon:Icon})=><button key={id} className="command-option" onClick={()=>navigate(id)}><Icon size={17}/> {label}<ChevronRight size={15}/></button>)}{MODES.filter(m=>m.label.includes(commandQuery)).map(m=><button key={m.id} className="command-option" onClick={()=>{setMode(m.id);setCommand(false);}}><Split size={17}/> 切换{m.label}模式<ChevronRight size={15}/></button>)}</section></div>}
+    {toast&&<div role="status" className="toast"><Check size={16}/>{toast}<button className="icon" aria-label="关闭提示" onClick={()=>setToast('')}><X size={14}/></button></div>}
+  </div>;
 }

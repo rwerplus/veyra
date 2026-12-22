@@ -26,8 +26,9 @@ type RuntimeStatus struct {
 }
 
 type StartProfileReq struct {
-	ProfileID        int64 `json:"profile_id"`
-	RoutingProfileID int64 `json:"routing_profile_id,omitempty"`
+	ProfileID         int64 `json:"profile_id"`
+	RoutingProfileID  int64 `json:"routing_profile_id,omitempty"`
+	PreserveProxyMode bool  `json:"preserve_proxy_mode,omitempty"`
 }
 
 type ProxyModeReq struct {
@@ -75,6 +76,9 @@ type PreviewRoutingResp struct {
 type TestRuleReq struct {
 	RoutingProfileID int64  `json:"routing_profile_id"`
 	Target           string `json:"target"`
+	DestinationIP    string `json:"destination_ip,omitempty"`
+	ProcessName      string `json:"process_name,omitempty"`
+	ProcessPath      string `json:"process_path,omitempty"`
 }
 
 type TestRuleResp struct {
@@ -88,6 +92,10 @@ type ActiveConnection struct {
 	ID            string `json:"id"`
 	Network       string `json:"network"`
 	Host          string `json:"host"`
+	Domain        string `json:"domain,omitempty"`
+	DestinationIP string `json:"destination_ip,omitempty"`
+	ProcessPath   string `json:"process_path,omitempty"`
+	ProcessName   string `json:"process_name,omitempty"`
 	Inbound       string `json:"inbound"`
 	Outbound      string `json:"outbound"`
 	Rule          string `json:"rule"`

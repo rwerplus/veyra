@@ -17,7 +17,7 @@ import (
 	"veyra/internal/daemon"
 )
 
-const version = "0.1.0-m1"
+var version = "0.1.0-m1"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {

@@ -47,6 +47,7 @@ type Daemon struct {
 	sysproxy sysproxy.Manager
 	token    string
 
+	policyMu      sync.Mutex // serializes start/stop and policy application
 	mu            sync.RWMutex
 	activeProfile *storage.Profile
 	activeRouting *storage.RoutingProfile
@@ -133,6 +134,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/profiles/import", d.handleImport)
 	mux.HandleFunc("/v1/profiles/ping", d.handlePingProfiles)
 	mux.HandleFunc("/v1/routing", d.handleRouting)
+	mux.HandleFunc("/v1/policy", d.handlePolicy)
 	mux.HandleFunc("/v1/routing/rules", d.handleRoutingRules)
 	mux.HandleFunc("/v1/routing/test", d.handleTestRule)
 	mux.HandleFunc("/v1/routing/preview", d.handlePreviewRouting)
@@ -315,7 +317,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		st.ActiveAddress = fmt.Sprintf("%s:%d", d.activeProfile.Address, d.activeProfile.Port)
 		st.ActiveLatencyMs = d.activeProfile.LatencyMs
 	}
-	if d.activeRouting != nil {
+	if st.Running && d.activeRouting != nil {
 		st.ActiveRoutingID = d.activeRouting.ID
 		st.RoutingName = d.activeRouting.Name
 	} else {
@@ -340,6 +342,8 @@ func (d *Daemon) handleStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -376,20 +380,56 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	policy, allProfiles, err := d.readPolicyInput(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	rawJSON, err := builder.Build(builder.BuildInput{
 		Profile:        profile,
 		RoutingProfile: rp,
 		RoutingRules:   rules,
 		Settings:       settings,
+		Policy:         policy,
+		PolicyProfiles: allProfiles,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 
+	previousRaw := d.engine.CurrentConfig()
 	if err := d.engine.Start(context.Background(), rawJSON); err != nil {
+		if len(previousRaw) > 0 && !d.engine.Running() {
+			if restoreErr := d.engine.Reload(context.Background(), previousRaw); restoreErr != nil {
+				d.emitStatus(ctx)
+				writeError(w, http.StatusInternalServerError, fmt.Sprintf("启动失败且原配置恢复失败：%v / %v", err, restoreErr))
+				return
+			}
+		}
 		d.appendLog("error", "core", fmt.Sprintf("启动节点 %s 失败: %v", profile.Name, err))
+		d.emitStatus(ctx)
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	settings.ActiveProfileID = profile.ID
+	if rp != nil {
+		settings.ActiveRoutingID = rp.ID
+	}
+	if err := d.repo.SaveSettings(ctx, settings); err != nil {
+		var restoreErr error
+		if len(previousRaw) > 0 {
+			restoreErr = d.engine.Reload(context.Background(), previousRaw)
+		} else {
+			restoreErr = d.engine.Stop()
+		}
+		d.emitStatus(ctx)
+		if restoreErr != nil {
+			writeError(w, http.StatusInternalServerError, "保存失败且恢复失败: "+restoreErr.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "保存失败，运行配置已恢复: "+err.Error())
 		return
 	}
 
@@ -398,13 +438,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	d.activeRouting = rp
 	d.mu.Unlock()
 
-	settings.ActiveProfileID = profile.ID
-	if rp != nil {
-		settings.ActiveRoutingID = rp.ID
-	}
-	_ = d.repo.SaveSettings(ctx, settings)
-
-	if settings.AutoSetSystemProxy {
+	if settings.AutoSetSystemProxy && !req.PreserveProxyMode {
 		_ = d.sysproxy.Apply(sysproxy.Config{
 			Enabled: true,
 			Host:    settings.MixedListenAddr,
@@ -419,6 +453,8 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -434,6 +470,8 @@ func (d *Daemon) handleStopCore(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -441,6 +479,16 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	var req api.ProxyModeReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	// The current engine has only a mixed inbound. Reject unsupported
+	// protection instead of acknowledging a boolean that does not enforce it.
+	if req.TUNEnabled != nil && *req.TUNEnabled {
+		writeError(w, http.StatusNotImplemented, "当前核心尚未接入 TUN 虚拟网卡")
+		return
+	}
+	if req.KillSwitch != nil && *req.KillSwitch {
+		writeError(w, http.StatusNotImplemented, "当前核心尚未实现系统级断网保护")
 		return
 	}
 	ctx := r.Context()
@@ -485,6 +533,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		d.policyMu.Lock()
+		defer d.policyMu.Unlock()
+	}
 	ctx := r.Context()
 	switch r.Method {
 	case http.MethodGet:
@@ -534,6 +586,22 @@ func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
 		if len(groups) <= 1 {
 			writeError(w, http.StatusBadRequest, "至少保留一个节点分组")
 			return
+		}
+		protected, err := d.protectedProfileIDs(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		nodes, err := d.repo.ListProfiles(ctx, id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, n := range nodes {
+			if protected[n.ID] {
+				writeError(w, http.StatusConflict, "分组含正在使用或被代理组引用的节点，请先解除引用")
+				return
+			}
 		}
 		if err := d.repo.DeleteGroup(ctx, id); err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
@@ -598,42 +666,54 @@ func (d *Daemon) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024+1))
 	if err != nil {
 		writeError(w, http.StatusBadGateway, fmt.Sprintf("读取订阅内容失败: %v", err))
 		return
 	}
 
+	if len(bodyBytes) > 4*1024*1024 {
+		writeError(w, http.StatusUnprocessableEntity, "订阅内容过大，旧配置未变更")
+		return
+	}
 	parsed, parseErrs := parser.ParseBatch(string(bodyBytes))
 	if len(parsed) == 0 {
 		writeError(w, http.StatusUnprocessableEntity, "订阅内容中未解析到可用节点")
 		return
 	}
 
-	if err := d.repo.DeleteProfilesByGroup(ctx, g.ID); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
+	// Reconcile atomically instead of deleting IDs referenced by policy groups.
+	if len(parseErrs) > 0 {
+		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("订阅包含 %d 条解析错误，旧配置未变更", len(parseErrs)))
 		return
 	}
-	imported := 0
-	var errStrings []string
-	for _, pe := range parseErrs {
-		errStrings = append(errStrings, pe.Error())
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
+	currentGroup, err := d.repo.GetGroup(ctx, g.ID)
+	if err != nil || strings.TrimSpace(currentGroup.SubURL) != subURL {
+		writeError(w, http.StatusConflict, "订阅地址已变化，请重新更新")
+		return
 	}
-	for i, p := range parsed {
-		p.GroupID = g.ID
-		p.SortOrder = i
-		if _, err := d.repo.CreateProfile(ctx, p); err != nil {
-			errStrings = append(errStrings, err.Error())
-			continue
-		}
-		imported++
-	}
-
+	g = currentGroup
 	if info := strings.TrimSpace(resp.Header.Get("subscription-userinfo")); info != "" {
 		g.SubUserinfoRaw = info
 	}
-	g.SubLastUpdatedAt = time.Now().Unix()
-	_ = d.repo.UpdateGroup(ctx, g)
+	protected, err := d.protectedProfileIDs(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	imported, err := d.repo.RefreshSubscription(ctx, *g, parsed, protected)
+	if err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	g, err = d.repo.GetGroup(ctx, g.ID)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var errStrings []string
 
 	d.appendLog("info", "sub", fmt.Sprintf("订阅 %q 更新完成，共同步 %d 个节点", g.Name, imported))
 	writeJSON(w, http.StatusOK, api.UpdateSubResp{
@@ -663,6 +743,17 @@ func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "missing profile id")
 			return
 		}
+		d.policyMu.Lock()
+		defer d.policyMu.Unlock()
+		protected, err := d.protectedProfileIDs(ctx)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if protected[id] {
+			writeError(w, http.StatusConflict, "节点正在使用或被代理组引用，请先解除引用")
+			return
+		}
 		if err := d.repo.DeleteProfile(ctx, id); err != nil {
 			if errors.Is(err, storage.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "profile not found")
@@ -679,6 +770,8 @@ func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleSaveProfile(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -712,6 +805,8 @@ func (d *Daemon) handleSaveProfile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -814,8 +909,7 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 	okCount := 0
 	for i, res := range results {
 		prof := targets[i]
-		prof.LatencyMs = res.LatencyMs
-		_ = d.repo.UpdateProfile(ctx, &prof)
+		_ = d.repo.SetLatencyIfUnchanged(ctx, prof, res.LatencyMs)
 		if res.LatencyMs > 0 {
 			okCount++
 		}
@@ -932,7 +1026,23 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 	}
 	rules, _ := d.repo.ListRoutingRules(ctx, rp.ID)
 
+	policy, err := d.repo.LoadPolicy(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if builder.IsRuleMode(rp) {
+		if matched := builder.MatchPolicyMetadata(policy, target, req.DestinationIP, req.ProcessName, req.ProcessPath); matched != nil {
+			writeJSON(w, http.StatusOK, api.TestRuleResp{Target: target, MatchedRule: "自定义覆写 " + matched.Value, Action: matched.Target, Reason: "精确条件匹配"})
+			return
+		}
+	} else {
+		rules = nil
+	}
 	resp := evaluateRoutingTarget(target, rp, rules, settings)
+	if resp.MatchedRule == "默认兜底策略 (Final)" && rp.Name != "直连模式" && policy.DefaultTarget != "" {
+		resp.Action = policy.DefaultTarget
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1109,11 +1219,18 @@ func (d *Daemon) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 			rules, _ = d.repo.ListRoutingRules(ctx, rp.ID)
 		}
 	}
+	policy, allProfiles, err := d.readPolicyInput(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	raw, err := builder.Build(builder.BuildInput{
 		Profile:        profile,
 		RoutingProfile: rp,
 		RoutingRules:   rules,
 		Settings:       settings,
+		Policy:         policy,
+		PolicyProfiles: allProfiles,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -1132,6 +1249,10 @@ func (d *Daemon) handleConnections(w http.ResponseWriter, r *http.Request) {
 				ID:            c.ID,
 				Network:       c.Network,
 				Host:          c.Host,
+				Domain:        c.Domain,
+				DestinationIP: c.DestinationIP,
+				ProcessPath:   c.ProcessPath,
+				ProcessName:   c.ProcessName,
 				Inbound:       c.Inbound,
 				Outbound:      c.Outbound,
 				Rule:          c.Rule,

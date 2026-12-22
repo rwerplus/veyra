@@ -43,6 +43,8 @@ type Backend interface {
 	ScanWARP(ctx context.Context) ([]api.WARPEndpointResult, error)
 	CheckServices(ctx context.Context) ([]api.ServiceCheckResult, error)
 	GetSettings(ctx context.Context) (storage.GlobalSettings, error)
+	GetPolicy(ctx context.Context) (storage.PolicyDocument, error)
+	SavePolicy(ctx context.Context, next storage.PolicyDocument) (storage.PolicyDocument, error)
 	UpdateSettings(ctx context.Context, s storage.GlobalSettings) error
 	GetRecentLogs(ctx context.Context) ([]api.LogEntry, error)
 	SubscribeEvents(ctx context.Context, sub api.EventSubReq) (<-chan api.DaemonEvent, error)
@@ -52,6 +54,7 @@ type Backend interface {
 type Snapshot struct {
 	Status          api.RuntimeStatus
 	Settings        storage.GlobalSettings
+	Policy          storage.PolicyDocument
 	Groups          []storage.Group
 	Profiles        []storage.Profile
 	RoutingProfiles []storage.RoutingProfile
@@ -75,6 +78,7 @@ type Store struct {
 	mu              sync.RWMutex
 	status          api.RuntimeStatus
 	settings        storage.GlobalSettings
+	policy          storage.PolicyDocument
 	groups          []storage.Group
 	profiles        []storage.Profile
 	routingProfiles []storage.RoutingProfile
@@ -148,6 +152,7 @@ func (s *Store) Snapshot() Snapshot {
 	return Snapshot{
 		Status:          s.status,
 		Settings:        s.settings,
+		Policy:          s.policy.Clone(),
 		Groups:          groups,
 		Profiles:        profiles,
 		RoutingProfiles: routing,
@@ -172,6 +177,11 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 		return err
 	}
 	settings, err := s.backend.GetSettings(ctx)
+	if err != nil {
+		s.setError(err)
+		return err
+	}
+	policy, err := s.backend.GetPolicy(ctx)
 	if err != nil {
 		s.setError(err)
 		return err
@@ -202,6 +212,7 @@ func (s *Store) RefreshAll(ctx context.Context) error {
 	s.mu.Lock()
 	s.status = *st
 	s.settings = settings
+	s.policy = policy.Clone()
 	s.groups = groups
 	s.profiles = profiles
 	s.routingProfiles = routing
@@ -600,21 +611,59 @@ func (s *Store) DeleteProfile(ctx context.Context, id int64) error {
 // SelectRouting updates the active routing preset, refreshes its rules, and hot-reloads if currently connected.
 func (s *Store) SelectRouting(ctx context.Context, routingID int64) error {
 	snap := s.Snapshot()
-	next := snap.Settings
-	next.ActiveRoutingID = routingID
-	if err := s.UpdateSettings(ctx, next); err != nil {
-		return err
+	if snap.Settings.ActiveRoutingID == routingID {
+		return nil
 	}
-	if rules, err := s.backend.ListRoutingRules(ctx, routingID); err == nil {
-		s.mu.Lock()
-		s.routingRules = rules
-		s.mu.Unlock()
-		s.notify()
+	found := false
+	for _, profile := range snap.RoutingProfiles {
+		if profile.ID == routingID {
+			found = true
+			break
+		}
 	}
+	if !found {
+		return fmt.Errorf("未找到代理模式")
+	}
+	// Do not publish the requested mode before the daemon accepts it.
 	if snap.Status.Running && snap.Status.ActiveProfileID > 0 {
-		_, err := s.StartProfile(ctx, snap.Status.ActiveProfileID)
+		st, err := s.backend.StartProfile(ctx, api.StartProfileReq{
+			ProfileID: snap.Status.ActiveProfileID, RoutingProfileID: routingID, PreserveProxyMode: true,
+		})
+		if err != nil {
+			if observed, readErr := s.backend.GetStatus(ctx); readErr == nil && observed != nil {
+				s.mu.Lock()
+				s.status = *observed
+				s.mu.Unlock()
+			}
+			s.setError(err)
+			return err
+		}
+		if st == nil || !st.Running || st.ActiveRoutingID != routingID {
+			err := fmt.Errorf("未确认核心已应用所选模式")
+			s.setError(err)
+			return err
+		}
+		s.mu.Lock()
+		s.status = *st
+		s.settings.ActiveRoutingID = routingID
+		s.lastErr = ""
+		s.mu.Unlock()
+	} else {
+		next := snap.Settings
+		next.ActiveRoutingID = routingID
+		if err := s.UpdateSettings(ctx, next); err != nil {
+			return err
+		}
+	}
+	rules, err := s.backend.ListRoutingRules(ctx, routingID)
+	if err != nil {
+		s.setError(err)
 		return err
 	}
+	s.mu.Lock()
+	s.routingRules = rules
+	s.mu.Unlock()
+	s.notify()
 	return nil
 }
 
@@ -735,4 +784,35 @@ func (s *Store) ClearLocalLogs() {
 	s.logs = s.logs[:0]
 	s.mu.Unlock()
 	s.notify()
+}
+
+// SavePolicy submits an optimistic revision and only updates the GUI after
+// successful daemon acknowledgement, then refreshes actual runtime status.
+func (s *Store) SavePolicy(ctx context.Context, next storage.PolicyDocument) error {
+	p, err := s.backend.SavePolicy(ctx, next)
+	if err != nil {
+		if current, e := s.backend.GetPolicy(ctx); e == nil {
+			s.mu.Lock()
+			s.policy = current.Clone()
+			s.mu.Unlock()
+		}
+		if status, e := s.backend.GetStatus(ctx); e == nil && status != nil {
+			s.mu.Lock()
+			s.status = *status
+			s.mu.Unlock()
+		}
+		s.setError(err)
+		return err
+	}
+	s.mu.Lock()
+	s.policy = p.Clone()
+	s.lastErr = ""
+	s.mu.Unlock()
+	if status, e := s.backend.GetStatus(ctx); e == nil && status != nil {
+		s.mu.Lock()
+		s.status = *status
+		s.mu.Unlock()
+	}
+	s.notify()
+	return nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"sync"
@@ -33,6 +34,10 @@ type ActiveConnection struct {
 	ID            string `json:"id"`
 	Network       string `json:"network"`
 	Host          string `json:"host"`
+	Domain        string `json:"domain,omitempty"`
+	DestinationIP string `json:"destination_ip,omitempty"`
+	ProcessPath   string `json:"process_path,omitempty"`
+	ProcessName   string `json:"process_name,omitempty"`
 	Inbound       string `json:"inbound"`
 	Outbound      string `json:"outbound"`
 	Rule          string `json:"rule"`
@@ -47,13 +52,14 @@ type LogSink func(level, message string)
 // Engine wraps an embedded sing-box instance with atomic start, stop, hot-reload,
 // and live connection + traffic accounting.
 type Engine struct {
-	mu       sync.Mutex
-	instance *box.Box
-	cancel   context.CancelFunc
-	running  bool
-	started  time.Time
-	tracker  *trafficTracker
-	logSink  LogSink
+	mu         sync.Mutex
+	instance   *box.Box
+	cancel     context.CancelFunc
+	running    bool
+	configJSON []byte // last successfully applied runtime configuration
+	started    time.Time
+	tracker    *trafficTracker
+	logSink    LogSink
 }
 
 // NewEngine creates a new embedded sing-box core manager.
@@ -97,6 +103,7 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 		}
 		e.instance = nil
 		e.running = false
+		e.configJSON = nil
 	}
 
 	if err := inst.Start(); err != nil {
@@ -108,6 +115,7 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 	e.instance = inst
 	e.cancel = cancel
 	e.running = true
+	e.configJSON = append([]byte(nil), rawJSON...)
 	e.started = time.Now()
 	e.emitLog("info", "sing-box 核心已启动")
 	return nil
@@ -117,6 +125,17 @@ func (e *Engine) emitLog(level, message string) {
 	if e.logSink != nil {
 		e.logSink(level, message)
 	}
+}
+
+// CurrentConfig copies the last successfully applied configuration; callers
+// must not expose it, as it can contain node credentials.
+func (e *Engine) CurrentConfig() []byte {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.running {
+		return nil
+	}
+	return append([]byte(nil), e.configJSON...)
 }
 
 // Reload atomically replaces the running sing-box instance with a new configuration.
@@ -141,6 +160,7 @@ func (e *Engine) Stop() error {
 	e.instance = nil
 	e.cancel = nil
 	e.running = false
+	e.configJSON = nil
 	e.tracker.closeAll()
 	e.emitLog("info", "sing-box 核心已停止")
 	return err
@@ -186,16 +206,20 @@ func (e *Engine) ResetStats() {
 }
 
 type connRecord struct {
-	id        string
-	network   string
-	host      string
-	inbound   string
-	outbound  string
-	rule      string
-	startedAt int64
-	up        atomic.Int64
-	down      atomic.Int64
-	closeFn   func() error
+	id            string
+	network       string
+	host          string
+	domain        string
+	destinationIP string
+	processPath   string
+	processName   string
+	inbound       string
+	outbound      string
+	rule          string
+	startedAt     int64
+	up            atomic.Int64
+	down          atomic.Int64
+	closeFn       func() error
 }
 
 type trafficTracker struct {
@@ -224,6 +248,19 @@ func (t *trafficTracker) register(network string, meta adapter.InboundContext, r
 			host = meta.Domain
 		}
 	}
+	domain := meta.Domain
+	if domain == "" {
+		domain = meta.Destination.Fqdn
+	}
+	destinationIP := ""
+	if meta.Destination.Addr.IsValid() {
+		destinationIP = meta.Destination.Addr.Unmap().String()
+	}
+	var processPath, processName string
+	if meta.ProcessInfo != nil && meta.ProcessInfo.ProcessPath != "" {
+		processPath = meta.ProcessInfo.ProcessPath
+		processName = filepath.Base(processPath)
+	}
 	inTag := meta.Inbound
 	if inTag == "" {
 		inTag = "mixed-in"
@@ -239,14 +276,18 @@ func (t *trafficTracker) register(network string, meta adapter.InboundContext, r
 		}
 	}
 	rec := &connRecord{
-		id:        id,
-		network:   network,
-		host:      host,
-		inbound:   inTag,
-		outbound:  outTag,
-		rule:      ruleDesc,
-		startedAt: time.Now().Unix(),
-		closeFn:   closeFn,
+		id:            id,
+		network:       network,
+		host:          host,
+		domain:        domain,
+		destinationIP: destinationIP,
+		processPath:   processPath,
+		processName:   processName,
+		inbound:       inTag,
+		outbound:      outTag,
+		rule:          ruleDesc,
+		startedAt:     time.Now().Unix(),
+		closeFn:       closeFn,
 	}
 	t.active.Add(1)
 	t.mu.Lock()
@@ -275,6 +316,10 @@ func (t *trafficTracker) snapshot() []ActiveConnection {
 			ID:            rec.id,
 			Network:       rec.network,
 			Host:          rec.host,
+			Domain:        rec.domain,
+			DestinationIP: rec.destinationIP,
+			ProcessPath:   rec.processPath,
+			ProcessName:   rec.processName,
 			Inbound:       rec.inbound,
 			Outbound:      rec.outbound,
 			Rule:          rec.rule,

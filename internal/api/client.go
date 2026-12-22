@@ -332,3 +332,15 @@ func (c *Client) SubscribeEvents(ctx context.Context, sub EventSubReq) (<-chan D
 	}()
 	return ch, nil
 }
+
+func (c *Client) GetPolicy(ctx context.Context) (storage.PolicyDocument, error) {
+	var p storage.PolicyDocument
+	err := c.doJSON(ctx, http.MethodGet, "/v1/policy", nil, &p)
+	return p, err
+}
+
+func (c *Client) SavePolicy(ctx context.Context, next storage.PolicyDocument) (storage.PolicyDocument, error) {
+	var p storage.PolicyDocument
+	err := c.doJSON(ctx, http.MethodPost, "/v1/policy", next, &p)
+	return p, err
+}

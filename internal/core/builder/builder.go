@@ -20,6 +20,8 @@ type BuildInput struct {
 	RoutingProfile *storage.RoutingProfile
 	RoutingRules   []storage.RoutingRule
 	Settings       storage.GlobalSettings
+	Policy         storage.PolicyDocument
+	PolicyProfiles []storage.Profile
 }
 
 // Build compiles BuildInput into deterministic, formatted sing-box JSON bytes.
@@ -49,7 +51,27 @@ func Build(in BuildInput) ([]byte, error) {
 		return nil, err
 	}
 
-	routeObj := buildRoute(in.RoutingProfile, in.RoutingRules)
+	baseRules := in.RoutingRules
+	if !IsRuleMode(in.RoutingProfile) {
+		baseRules = nil
+	}
+	routeObj := buildRoute(in.RoutingProfile, baseRules)
+	routeObj["find_process"] = true
+	outbounds := []any{proxyOutbound, map[string]any{"type": "direct", "tag": "direct"}}
+	if !isDirectMode(in.RoutingProfile) {
+		extra, overrides, err := compilePolicy(in.Policy, in.PolicyProfiles)
+		if err != nil {
+			return nil, err
+		}
+		outbounds = append(outbounds, extra...)
+		if IsRuleMode(in.RoutingProfile) {
+			base := routeObj["rules"].([]any)
+			routeObj["rules"] = append(append([]any{base[0]}, overrides...), base[1:]...)
+		}
+		if in.Policy.DefaultTarget != "" {
+			routeObj["final"] = resolvePolicyTag(in.Policy, in.Policy.DefaultTarget)
+		}
+	}
 
 	doc := map[string]any{
 		"log": map[string]any{
@@ -64,14 +86,8 @@ func Build(in BuildInput) ([]byte, error) {
 				"listen_port": listenPort,
 			},
 		},
-		"outbounds": []any{
-			proxyOutbound,
-			map[string]any{
-				"type": "direct",
-				"tag":  "direct",
-			},
-		},
-		"route": routeObj,
+		"outbounds": outbounds,
+		"route":     routeObj,
 	}
 
 	return json.MarshalIndent(doc, "", "  ")

@@ -2,13 +2,18 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
+	"strings"
 	"veyra/internal/api"
 	"veyra/internal/platform/sysproxy"
+	"veyra/internal/storage"
 )
 
 func pickFreePort(t *testing.T) int {
@@ -26,6 +31,9 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	tmpDir := t.TempDir()
 	ep := api.DefaultEndpoint(tmpDir)
 	ep.Address = filepath.Join(tmpDir, "test.sock")
+	if runtime.GOOS == "windows" {
+		ep.Address = fmt.Sprintf(`\\.\pipe\veyra-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	}
 
 	memProxy := sysproxy.NewMemoryManager()
 	d, err := New(ctx, Options{
@@ -75,6 +83,24 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 	profiles, err := client.ListProfiles(ctx, 1)
 	if err != nil || len(profiles) != 2 {
 		t.Fatalf("ListProfiles mismatch: %d, err=%v", len(profiles), err)
+	}
+
+	policy, err := client.GetPolicy(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy.Groups = []storage.PolicyGroup{{ID: "test", Name: "Test policy", Type: "selector", Members: []int64{profiles[0].ID, profiles[1].ID}, Selected: profiles[0].ID}}
+	policy.Rules = []storage.PolicyRule{{Kind: "domain", Value: "local.example.test", Target: "group:test"}}
+	saved, err := client.SavePolicy(ctx, policy)
+	if err != nil || saved.Revision != policy.Revision+1 {
+		t.Fatalf("SavePolicy %+v %v", saved, err)
+	}
+	if _, err = client.SavePolicy(ctx, policy); err == nil {
+		t.Fatal("stale policy revision accepted")
+	}
+	raw, err := client.PreviewRoutingJSON(ctx, api.PreviewRoutingReq{ProfileID: profiles[0].ID})
+	if err != nil || !strings.Contains(raw, "policy-test") {
+		t.Fatalf("policy absent from preview: %v", err)
 	}
 
 	st, err := client.StartProfile(ctx, api.StartProfileReq{ProfileID: profiles[0].ID})

@@ -120,7 +120,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 			})
 
 			nodeTitle := "未连接代理节点"
-			nodeSub := fmt.Sprintf("已保存 %d 个节点 · 点击右侧按钮或下方节点即可一键启动 sing-box 核心", len(snap.Profiles))
+			nodeSub := fmt.Sprintf("%d 个节点", len(snap.Profiles))
 			if st.Running {
 				nodeTitle = st.ActiveName
 				nodeSub = fmt.Sprintf("%s · 本地端口 :%d · 运行时长 %s · 活跃连接 %d", st.ActiveAddress, st.MixedPort, theme.FormatUptime(st.StartedAt), st.ActiveConns)
@@ -138,8 +138,8 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 						act.OnToggleConnect()
 					}
 				}
-				ui.Text("↓ "+theme.FormatRate(st.DownloadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
-				ui.Text("↑ "+theme.FormatRate(st.UploadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
+				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
+				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(12).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
 			})
 		})
 
@@ -159,7 +159,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 			Background(t.BgCard).Border(1, t.BorderSubtle).Children(func() {
 			ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
 				ui.Text("实时吞吐速率 (KB/s)").FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
-				ui.Text("总计 "+theme.FormatBytes(st.DownloadBytes+st.UploadBytes)).FontSize(10).Mono().Color(t.TextMuted)
+				ui.Text("总计 " + theme.FormatBytes(st.DownloadBytes+st.UploadBytes)).FontSize(10).Mono().Color(t.TextMuted)
 			})
 			chart.View("节点实时吞吐", &state.HeroChart).FillWidth().Height(78)
 		})

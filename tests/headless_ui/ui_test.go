@@ -2,7 +2,10 @@ package headless_ui
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +42,9 @@ func newHarness(t *testing.T) *testHarness {
 		DataDir:   tmpDir,
 	}
 
+	if runtime.GOOS == "windows" {
+		ep.Address = fmt.Sprintf(`\\.\pipe\veyra-ui-test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	d, err := daemon.New(ctx, daemon.Options{
 		Endpoint:  ep,
@@ -235,9 +241,10 @@ func TestSevenPagesNavigationAndCommandPalette(t *testing.T) {
 		expected layout.PageID
 		marker   string
 	}{
+		{"代理组 / 覆写", layout.PagePolicies, "自定义覆写"},
 		{"订阅管理", layout.PageSubscriptions, "订阅与节点分组"},
 		{"路由规则", layout.PageRouting, "实时规则测试器"},
-		{"连接监控", layout.PageConnections, "活跃连接列表"},
+		{"连接监控", layout.PageConnections, "活跃连接"},
 		{"运行日志", layout.PageLogs, "核心与守护进程实时日志"},
 		{"实用工具", layout.PageTools, "WARP 端点优选"},
 		{"系统设置", layout.PageSettings, "外观与主题强调色"},
@@ -266,12 +273,12 @@ func TestSevenPagesNavigationAndCommandPalette(t *testing.T) {
 
 	// Verify top header status toggle pills work end-to-end
 	h.clickLabel(t, "TUN 模式")
-	if !h.store.Snapshot().Status.TUNEnabled {
-		t.Fatalf("expected TUNEnabled=true after clicking TUN 模式 pill")
+	if h.store.Snapshot().Status.TUNEnabled {
+		t.Fatalf("unsupported TUN must not be shown as enabled")
 	}
 	h.clickLabel(t, "断网保护")
-	if !h.store.Snapshot().Status.KillSwitch {
-		t.Fatalf("expected KillSwitch=true after clicking 断网保护 pill")
+	if h.store.Snapshot().Status.KillSwitch {
+		t.Fatalf("unsupported kill switch must not be shown as enabled")
 	}
 
 	// Trigger cross-platform Ctrl+K / Cmd+K Command Palette via ShortcutChord

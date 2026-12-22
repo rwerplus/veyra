@@ -1,0 +1,11 @@
+# Veyra third-party notices
+
+Veyra uses the following components as pinned in `go.mod` / `go.sum`:
+
+- sing-box **v1.12.12**, Copyright (C) 2022 by nekohasekai, GPL-3.0-or-later. [Source and license](https://github.com/SagerNet/sing-box/tree/v1.12.12). Veyra is independent and is not endorsed by sing-box.
+- Viva **v0.7.1**, [source and license](https://github.com/vivaui/viva/tree/v0.7.1).
+- The remaining Go modules are pinned in the module manifest and checksum file. Their original notices and license files apply.
+
+Corresponding Veyra source, dependency versions, build procedure and test workflow for a binary release are available in the source archive for its exact GitHub tag at https://github.com/rwerplus/veyra/releases. The source archive includes `go.mod`, `go.sum`, `scripts/package-desktop.sh` and `.github/workflows/desktop-release.yml`. Pinned third-party sources can be retrieved using their public module paths and versions, and remain governed by their respective licenses.
+
+The React preview in this repository is a design aid and is not embedded into the native distributed binary.

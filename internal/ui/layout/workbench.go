@@ -17,6 +17,7 @@ import (
 	vcomp "veyra/internal/ui/components"
 	"veyra/internal/ui/pages/connections"
 	"veyra/internal/ui/pages/logs"
+	"veyra/internal/ui/pages/policies"
 	"veyra/internal/ui/pages/profiles"
 	"veyra/internal/ui/pages/routing"
 	"veyra/internal/ui/pages/settings"
@@ -30,6 +31,7 @@ type PageID string
 
 const (
 	PageProfiles      PageID = "profiles"
+	PagePolicies      PageID = "policies"
 	PageSubscriptions PageID = "subscriptions"
 	PageRouting       PageID = "routing"
 	PageConnections   PageID = "connections"
@@ -68,6 +70,12 @@ type Workbench struct {
 	LogsState          logs.State
 	ToolsState         tools.State
 	SettingsState      settings.State
+	PoliciesState      policies.State
+	PolicyPending      bool
+	policyResult       chan error
+	ModePending        bool
+	modeResult         chan error
+	RequestRedraw      func()
 }
 
 // NewWorkbench initializes the frameless Chinese Veyra workbench bound to the Store.
@@ -80,6 +88,8 @@ func NewWorkbench(st *store.Store, clipboardFn func() (string, error), systemDar
 		ClipboardText: clipboardFn,
 		SystemDark:    systemDarkFn,
 		ActivePage:    PageProfiles,
+		policyResult:  make(chan error, 1),
+		modeResult:    make(chan error, 1),
 	}
 	initSettings := st.Snapshot().Settings
 	wb.syncTheme(initSettings.ThemeMode, initSettings.AccentColor)
@@ -125,6 +135,7 @@ func (wb *Workbench) rebuildCommandResults(query string) {
 
 	all := []cmdEntry{
 		{group: "页面导航", label: "前往 节点列表", shortcut: "1", run: func() { wb.ActivePage = PageProfiles }},
+		{group: "页面导航", label: "前往 代理组与覆写", run: func() { wb.ActivePage = PagePolicies }},
 		{group: "页面导航", label: "前往 订阅管理", shortcut: "2", run: func() { wb.ActivePage = PageSubscriptions }},
 		{group: "页面导航", label: "前往 路由规则", shortcut: "3", run: func() { wb.ActivePage = PageRouting }},
 		{group: "页面导航", label: "前往 连接监控", shortcut: "4", run: func() { wb.ActivePage = PageConnections; wb.refreshConnections() }},
@@ -172,6 +183,28 @@ func (wb *Workbench) rebuildCommandResults(query string) {
 
 // View renders the entire frameless Veyra desktop window on every Viva frame.
 func (wb *Workbench) View() {
+	select {
+	case err := <-wb.policyResult:
+		wb.PolicyPending = false
+		wb.PoliciesState.FinishSave(err)
+		wb.ConnectionsState.FinishSave(err)
+		if err != nil {
+			wb.Toaster.Show("覆写应用失败", err.Error(), ui.ToastError)
+		} else {
+			wb.Toaster.Show("覆写已保存", "", ui.ToastSuccess)
+		}
+	default:
+	}
+	select {
+	case err := <-wb.modeResult:
+		wb.ModePending = false
+		if err != nil {
+			wb.Toaster.Show("模式切换失败", err.Error(), ui.ToastError)
+		} else {
+			wb.Toaster.Show("代理模式已切换", "", ui.ToastSuccess)
+		}
+	default:
+	}
 	snap := wb.Store.Snapshot()
 	wb.syncTheme(snap.Settings.ThemeMode, snap.Settings.AccentColor)
 	t := wb.Tokens
@@ -246,7 +279,7 @@ func (wb *Workbench) renderCustomTitlebar(snap store.Snapshot, t theme.Tokens) {
 				ui.Icon(theme.IconLogo).Size(12, 12).Color(t.TextOnAccent)
 			})
 			ui.Text("Veyra").FontSize(12).Weight(gfx.WeightBold).Color(t.TextPrimary)
-			ui.Text("· 跨平台代理工作台").FontSize(11).Color(t.TextMuted)
+
 		})
 
 		// Center: Live mini status pill
@@ -272,7 +305,7 @@ func (wb *Workbench) renderCustomTitlebar(snap store.Snapshot, t theme.Tokens) {
 }
 
 func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
-	width := float32(222)
+	width := float32(174)
 	if wb.SidebarCollapsed {
 		width = 66
 	}
@@ -285,7 +318,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 			if !wb.SidebarCollapsed {
 				ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(6).PadX(10).Children(func() {
 					ui.Row().Gap(8).Items(ui.Center).Children(func() {
-						ui.Text("工作区导航").FontSize(10).Weight(gfx.WeightSemibold).Color(t.TextMuted)
+						ui.Text("工作台").FontSize(10).Weight(gfx.WeightSemibold).Color(t.TextMuted)
 					})
 					ui.Text("v1.0.0").FontSize(10).Mono().Color(t.TextMuted)
 				})
@@ -293,6 +326,9 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 
 			vcomp.NavButton("节点列表", theme.IconProfiles, wb.ActivePage == PageProfiles, wb.SidebarCollapsed, len(snap.Profiles), t, func() {
 				wb.ActivePage = PageProfiles
+			})
+			vcomp.NavButton("代理组 / 覆写", theme.IconRouting, wb.ActivePage == PagePolicies, wb.SidebarCollapsed, len(snap.Policy.Groups), t, func() {
+				wb.ActivePage = PagePolicies
 			})
 			vcomp.NavButton("订阅管理", theme.IconSubscriptions, wb.ActivePage == PageSubscriptions, wb.SidebarCollapsed, len(snap.Groups), t, func() {
 				wb.ActivePage = PageSubscriptions
@@ -331,8 +367,8 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 						ui.Text(coreLabel).FontSize(11).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 					})
 					ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-						ui.Text("↓ "+theme.FormatRate(st.DownloadRateBps)).FontSize(10).Mono().Color(t.ChartDownload)
-						ui.Text("↑ "+theme.FormatRate(st.UploadRateBps)).FontSize(10).Mono().Color(t.ChartUpload)
+						ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(10).Mono().Color(t.ChartDownload)
+						ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(10).Mono().Color(t.ChartUpload)
 					})
 					ui.Text(fmt.Sprintf("混合端口 :%d · 活跃 %d", st.MixedPort, st.ActiveConns)).FontSize(10).Mono().Color(t.TextMuted)
 				})
@@ -365,18 +401,52 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 		primaryKey = "Cmd"
 	}
 
-	ui.Row().FillWidth().Height(54).Shrink(0).PadX(20).Justify(ui.Between).Items(ui.Center).Gap(12).
+	ui.Row().FillWidth().Height(62).Shrink(0).PadX(16).Justify(ui.Between).Items(ui.Center).Gap(9).
 		Background(t.BgTopBar).Children(func() {
 		// Left: Search / Command Palette trigger
 		cmdTrigger := ui.Row().Items(ui.Center).Gap(10).PadY(7).PadX(12).Radius(8).
 			Background(t.BgInput).Border(1, t.Border)
 		vcomp.Interactive(cmdTrigger, "打开快捷指令面板", t, wb.OpenCommandPalette).Children(func() {
 			ui.Icon(theme.IconSearch).Size(14, 14).Color(t.TextMuted)
-			ui.Text("搜索节点、规则或快捷指令...").FontSize(12).Color(t.TextSecondary)
+			ui.Text("搜索").FontSize(12).Color(t.TextSecondary)
 			ui.Kbd(primaryKey, "K")
 		})
 
-		// Right: 4 Prototype Status Toggle Pills + Quick Accent Theme Cycle
+		// Routing mode is global: render the actual stored presets on every page.
+		ui.Row().Items(ui.Center).Gap(6).Children(func() {
+			ui.Text("代理模式").FontSize(12).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
+			ui.Row().Gap(3).Pad(3).Radius(8).Background(t.BgSubtle).Children(func() {
+				for _, preset := range snap.RoutingProfiles {
+					rp := preset
+					label := rp.Name
+					switch rp.Name {
+					case "绕过中国大陆":
+						label = "规则"
+					case "全局代理":
+						label = "全局"
+					case "直连模式":
+						label = "直连"
+					default:
+						continue
+					}
+					active := snap.Settings.ActiveRoutingID == rp.ID
+					bg, fg := t.BgSubtle, t.TextSecondary
+					if active {
+						bg, fg = t.Accent, t.TextOnAccent
+					}
+					b := ui.Row().Items(ui.Center).PadY(8).PadX(14).Radius(5).Background(bg)
+					vcomp.Interactive(b, fmt.Sprintf("mode-%d", rp.ID), t, func() {
+						if !active {
+							wb.selectRouting(rp.ID)
+						}
+					}).Children(func() {
+						ui.Text(label).FontSize(13).Weight(gfx.WeightSemibold).Color(fg)
+					})
+				}
+			})
+		})
+
+		// Quick system controls. Routing mode stays prominent on the same bar.
 		ui.Row().Gap(8).Items(ui.Center).Children(func() {
 			vcomp.TopTogglePill("系统代理", st.SystemProxy, false, t, func() {
 				wb.toggleSystemProxy(!st.SystemProxy)
@@ -384,6 +454,7 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 			vcomp.TopTogglePill("TUN 模式", st.TUNEnabled, false, t, func() {
 				wb.toggleTUN(!st.TUNEnabled)
 			})
+
 			vcomp.TopTogglePill("断网保护", st.KillSwitch, true, t, func() {
 				wb.toggleKillSwitch(!st.KillSwitch)
 			})
@@ -403,35 +474,30 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 }
 
 func (wb *Workbench) renderPageHeader(snap store.Snapshot, t theme.Tokens) {
-	title := "节点列表"
-	subtitle := fmt.Sprintf("共 %d 个节点 · 支持并发 TCP 测速、实时配置预览与一键启停", len(snap.Profiles))
+	title := "代理"
 	switch wb.ActivePage {
+	case PagePolicies:
+		title = "代理组与覆写"
 	case PageSubscriptions:
-		title = "订阅管理"
-		subtitle = "管理远程订阅链接、流量配额统计与定时更新分组"
+		title = "订阅"
 	case PageRouting:
-		title = "路由规则"
-		subtitle = "分流预设方案、自定义规则列表、实时规则测试器与 Parallel DNS"
+		title = "规则"
 	case PageConnections:
-		title = "连接监控"
-		subtitle = "实时吞吐速率曲线、sing-box 活跃连接表与单条强制断开"
+		title = "连接"
 	case PageLogs:
-		title = "运行日志"
-		subtitle = "sing-box 核心与守护进程实时诊断事件流"
+		title = "日志"
 	case PageTools:
-		title = "实用工具"
-		subtitle = "WARP 端点优选、AI 与流媒体连通性实测、TLS 分片抗封锁预设"
+		title = "工具"
 	case PageSettings:
-		title = "系统设置"
-		subtitle = "外观与 6 款主题色、本地端口、TUN 协议栈及系统托盘偏好"
+		title = "设置"
 	}
-
 	ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-		ui.Column().Gap(2).Children(func() {
-			ui.Text(title).FontSize(19).Weight(gfx.WeightBold).Color(t.TextPrimary)
-			ui.Text(subtitle).FontSize(12).Color(t.TextSecondary)
-		})
-		if snap.LastError != "" {
+		ui.Text(title).FontSize(21).Weight(gfx.WeightBold).Color(t.TextPrimary)
+		if wb.PolicyPending {
+			vcomp.StatusPill("正在校验并应用覆写", t.AccentStrong, t.AccentSoft, true)
+		} else if wb.ModePending {
+			vcomp.StatusPill("正在切换模式", t.AccentStrong, t.AccentSoft, true)
+		} else if snap.LastError != "" {
 			vcomp.StatusPill("提示: "+snap.LastError, t.Danger, t.DangerSoft, true)
 		}
 	})
@@ -451,6 +517,8 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 			OnDelete:          wb.deleteProfile,
 			OnPreviewJSON:     wb.previewProfileJSON,
 		})
+	case PagePolicies:
+		policies.View(&wb.PoliciesState, snap, t, policies.Actions{OnSave: wb.applyPolicy, Pending: wb.PolicyPending})
 	case PageSubscriptions:
 		subscriptions.View(&wb.SubscriptionsState, snap, t, subscriptions.Actions{
 			OnSaveGroup:   wb.saveGroup,
@@ -468,9 +536,12 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 		})
 	case PageConnections:
 		connections.View(&wb.ConnectionsState, snap, t, connections.Actions{
-			OnRefresh:     wb.refreshConnections,
-			OnCloseConn:   wb.closeConnection,
-			OnOpenLogsTab: func() { wb.ActivePage = PageLogs },
+			OnRefresh:      wb.refreshConnections,
+			OnCloseConn:    wb.closeConnection,
+			OnOpenLogsTab:  func() { wb.ActivePage = PageLogs },
+			OnSavePolicy:   wb.applyPolicy,
+			OnOpenPolicies: func() { wb.ActivePage = PagePolicies },
+			PolicyPending:  wb.PolicyPending,
 		})
 	case PageLogs:
 		logs.View(&wb.LogsState, snap, t, logs.Actions{
@@ -495,6 +566,10 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 // --- Store Action Handlers ---
 
 func (wb *Workbench) toggleConnection() {
+	if wb.PolicyPending || wb.ModePending {
+		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
+		return
+	}
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	connected, name, err := wb.Store.ToggleConnection(ctx)
@@ -510,6 +585,10 @@ func (wb *Workbench) toggleConnection() {
 }
 
 func (wb *Workbench) connectProfile(id int64) {
+	if wb.PolicyPending || wb.ModePending {
+		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
+		return
+	}
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	st, err := wb.Store.StartProfile(ctx, id)
@@ -521,6 +600,10 @@ func (wb *Workbench) connectProfile(id int64) {
 }
 
 func (wb *Workbench) disconnectCore() {
+	if wb.PolicyPending || wb.ModePending {
+		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
+		return
+	}
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	if err := wb.Store.StopCore(ctx); err != nil {
@@ -709,13 +792,19 @@ func (wb *Workbench) updateAllSubscriptions() {
 }
 
 func (wb *Workbench) selectRouting(id int64) {
-	ctx, cancel := wb.actionCtx()
-	defer cancel()
-	if err := wb.Store.SelectRouting(ctx, id); err != nil {
-		wb.Toaster.Show("切换路由失败", err.Error(), ui.ToastError)
+	if wb.ModePending || wb.PolicyPending {
 		return
 	}
-	wb.Toaster.Show("路由方案已应用", "新分流规则已生效", ui.ToastSuccess)
+	wb.ModePending = true
+	go func() {
+		ctx, cancel := wb.actionCtx()
+		defer cancel()
+		err := wb.Store.SelectRouting(ctx, id)
+		wb.modeResult <- err
+		if wb.RequestRedraw != nil {
+			wb.RequestRedraw()
+		}
+	}()
 }
 
 func (wb *Workbench) toggleAdBlock(on bool) {
@@ -847,4 +936,23 @@ func (wb *Workbench) toggleThemeQuick() {
 func (wb *Workbench) cycleAccentQuick() {
 	cur := wb.Store.Snapshot().Settings.AccentColor
 	wb.setAccentColor(theme.NextAccentID(cur))
+}
+
+// Apply policy off the render thread. Completion is handled on the UI frame,
+// rather than mutating the toaster from a worker goroutine.
+func (wb *Workbench) applyPolicy(next storage.PolicyDocument) bool {
+	if wb.PolicyPending || wb.ModePending {
+		return false
+	}
+	wb.PolicyPending = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		err := wb.Store.SavePolicy(ctx, next)
+		wb.policyResult <- err
+		if wb.RequestRedraw != nil {
+			wb.RequestRedraw()
+		}
+	}()
+	return true
 }

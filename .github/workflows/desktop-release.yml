@@ -1,0 +1,186 @@
+name: Desktop build and test release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*-*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  # Never cancel a tagged release because a new run is queued.
+  cancel-in-progress: ${{ github.ref_type != 'tag' && !startsWith(github.ref_name, 'release/v') }}
+
+env:
+  GOTOOLCHAIN: local
+  GOFLAGS: -mod=readonly
+  BUILD_TAGS: with_quic,with_utls,with_wireguard,with_gvisor
+
+jobs:
+  build:
+    name: ${{ matrix.os }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: windows, arch: amd64, runner: windows-2025, cgo: '0'}
+          - {os: windows, arch: arm64, runner: windows-11-arm, cgo: '0'}
+          - {os: darwin, arch: amd64, runner: macos-15-intel, cgo: '1'}
+          - {os: darwin, arch: arm64, runner: macos-15, cgo: '1'}
+          - {os: linux, arch: amd64, runner: ubuntu-24.04, cgo: '0'}
+          - {os: linux, arch: arm64, runner: ubuntu-24.04-arm, cgo: '0'}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Install Linux desktop runtime and virtual display
+        if: matrix.os == 'linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxcb1 libxcb-cursor0 libxcb-render0 libxcb-xfixes0 libxcb-shape0 \
+            libxcb-sync1 libpango-1.0-0 libpangocairo-1.0-0 libpangoft2-1.0-0 \
+            libcairo2 fonts-noto-cjk libvulkan1 mesa-vulkan-drivers xvfb xauth
+
+      - name: Build and test native client
+        shell: bash
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: ${{ matrix.arch }}
+          CGO_ENABLED: ${{ matrix.cgo }}
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+          RELEASE_REF_TYPE: ${{ github.ref_type }}
+          RELEASE_REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          go version
+          go mod download
+          go mod verify
+          git diff --exit-code -- go.mod go.sum
+
+          if [[ "$GOOS" == darwin ]]; then
+            # Viva's Objective-C Metal bridge needs native cgo and the Xcode SDK.
+            xcode-select -p
+            export CGO_CFLAGS="-mmacosx-version-min=13.0"
+            export CGO_LDFLAGS="-mmacosx-version-min=13.0"
+          fi
+
+          if [[ "$GOOS" == linux ]]; then
+            xvfb-run -a go test -p 1 -tags "$BUILD_TAGS" ./...
+          else
+            go test -p 1 -tags "$BUILD_TAGS" ./...
+          fi
+
+          version="dev-${GITHUB_SHA:0:12}"
+          if [[ "$RELEASE_REF_TYPE" == tag || "$RELEASE_REF_NAME" == release/v* ]]; then
+            RELEASE_REF_NAME="${RELEASE_REF_NAME#release/}"
+            if [[ ! "$RELEASE_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+([.\-][0-9A-Za-z]+)*$ ]]; then
+              echo "::error::Expected a prerelease tag such as v0.1.0-beta.1"
+              exit 1
+            fi
+            version="${RELEASE_REF_NAME#v}"
+          fi
+          if [[ -f LICENSE ]]; then
+            bash scripts/package-desktop.sh "$version"
+          else
+            # Compile/test-only until the project owner chooses the distribution license.
+            go build -tags "$BUILD_TAGS" -trimpath -o "$RUNNER_TEMP/veyra-ci" ./cmd/veyra
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: hashFiles('LICENSE') != ''
+        with:
+          name: veyra-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  release:
+    name: Publish complete prerelease
+    if: github.event_name == 'push' && (github.ref_type == 'tag' || startsWith(github.ref_name, 'release/v'))
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_REF_NAME: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: veyra-*
+          path: packages
+          merge-multiple: true
+
+      - name: Verify all packages, checksum and upload to draft
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s LICENSE
+          TAG="${RELEASE_REF_NAME#release/}"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z]+([.\-][0-9A-Za-z]+)*$ ]]
+          version="${TAG#v}"
+          source_sha="$(git rev-parse HEAD)"
+          test "$source_sha" = "$GITHUB_SHA"
+
+          expected=(
+            "Veyra-$version-windows-amd64.zip"
+            "Veyra-$version-windows-arm64.zip"
+            "Veyra-$version-macos-amd64.dmg"
+            "Veyra-$version-macos-arm64.dmg"
+            "Veyra-$version-linux-amd64.tar.gz"
+            "Veyra-$version-linux-arm64.tar.gz"
+            "Veyra-$version-linux-amd64.deb"
+            "Veyra-$version-linux-arm64.deb"
+          )
+          for asset in "${expected[@]}"; do test -s "packages/$asset"; done
+          [[ "$(find packages -maxdepth 1 -type f | wc -l)" -eq "${#expected[@]}" ]]
+          (cd packages; sha256sum "${expected[@]}" > SHA256SUMS; sha256sum -c SHA256SUMS)
+
+          files=()
+          for asset in "${expected[@]}"; do files+=("packages/$asset"); done
+          files+=("packages/SHA256SUMS")
+
+          # A release branch may create its own lightweight tag, but never move one.
+          if existing="$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq '.sha' 2>/dev/null)"; then
+            test "$existing" = "$source_sha"
+          else
+            test "$RELEASE_REF_NAME" = "release/$TAG"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$source_sha"
+          fi
+          # A draft is kept invisible until all expected files have uploaded.
+          # On retries, refuse to replace an already-public release.
+          if gh release view "$TAG" --json isDraft > release-state.json 2>/dev/null; then
+            test "$(jq -r .isDraft release-state.json)" = true
+          else
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "Veyra $TAG (测试版)" --notes-file docs/desktop-test-release.md
+          fi
+          gh release upload "$TAG" "${files[@]}" --clobber
+          for asset in "${expected[@]}" SHA256SUMS; do
+            gh release view "$TAG" --json assets --jq '.assets[] | select(.size > 0) | .name' | grep -Fx "$asset"
+          done
+
+          # Ensure the tag has not moved while assets were being uploaded.
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq '.sha')" = "$source_sha"
+          gh release edit "$TAG" --draft=false --prerelease --latest=false
+          gh release view "$TAG" --json url,isDraft,isPrerelease,assets

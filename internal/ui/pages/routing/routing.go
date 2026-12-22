@@ -26,9 +26,11 @@ type Actions struct {
 
 // State holds persistent form and tester state for 路由规则.
 type State struct {
-	TestTarget string
-	TestResult *api.TestRuleResp
-	TestError  string
+	TestTarget         string
+	TestResult         *api.TestRuleResp
+	TestError          string
+	TestPolicyRevision int64
+	TestRoutingID      int64
 
 	AddModalOpen  bool
 	NewRuleName   string
@@ -42,6 +44,9 @@ type State struct {
 // View renders the Chinese 路由规则 page with routing presets, rule CRUD,
 // live rule tester, Parallel DNS status, and Proxy Chain overview.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
+	if state.TestResult != nil && (state.TestPolicyRevision != snap.Policy.Revision || state.TestRoutingID != snap.Settings.ActiveRoutingID) {
+		state.TestResult = nil
+	}
 	if state.NewRuleAction == "" {
 		state.NewRuleAction = "proxy"
 	}
@@ -49,7 +54,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 1. Routing Presets + AdBlock Quick Toggle
 	vcomp.SectionCard(
 		"路由分流方案",
-		"切换全局分流预设将直接编译至 sing-box 路由表并在连接状态下热重载。",
+		"",
 		t,
 		func() {
 			ui.Row().Gap(10).Items(ui.Center).Children(func() {
@@ -82,7 +87,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							ui.Text(rpCopy.Name).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 							vcomp.ActionBadge(rpCopy.FinalOutbound, t)
 						})
-						ui.Text("默认兜底出口: "+rpCopy.FinalOutbound).FontSize(11).Color(t.TextSecondary)
+						ui.Text("默认兜底出口: " + rpCopy.FinalOutbound).FontSize(11).Color(t.TextSecondary)
 					})
 				}
 			})
@@ -92,7 +97,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 2. Live Rule Tester (规则测试器)
 	vcomp.SectionCard(
 		"实时规则测试器",
-		"输入任意域名或 IP（如 chatgpt.com、192.168.1.1、doubleclick.net），立即按当前方案模拟命中结果。",
+		"",
 		t,
 		nil,
 		func() {
@@ -107,6 +112,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						} else {
 							state.TestError = ""
 							state.TestResult = res
+							state.TestPolicyRevision = snap.Policy.Revision
+							state.TestRoutingID = snap.Settings.ActiveRoutingID
 						}
 					}
 				})
@@ -117,10 +124,16 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).PadY(10).PadX(14).Radius(9).
 						Background(t.BgCardElevated).Border(1, t.Border).Children(func() {
 						ui.Column().Gap(3).Children(func() {
-							ui.Text("命中规则: "+state.TestResult.MatchedRule).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
+							ui.Text("命中规则: " + state.TestResult.MatchedRule).FontSize(13).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 							ui.Text(state.TestResult.Reason).FontSize(11).Color(t.TextSecondary)
 						})
-						vcomp.ActionBadge(state.TestResult.Action, t)
+						label := state.TestResult.Action
+						for _, g := range snap.Policy.Groups {
+							if label == "group:"+g.ID {
+								label = g.Name
+							}
+						}
+						vcomp.ActionBadge(label, t)
 					})
 				}
 			})
@@ -130,7 +143,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	// 3. Routing Rules Table (Ordered CRUD)
 	vcomp.SectionCard(
 		"自定义分流规则",
-		fmt.Sprintf("当前方案共配置 %d 条有序规则（自上而下优先匹配）。", len(snap.RoutingRules)),
+		fmt.Sprintf("%d 条规则", len(snap.RoutingRules)),
 		t,
 		func() {
 			if ui.Button("新增规则").Small().Clicked() {
