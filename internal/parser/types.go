@@ -21,14 +21,15 @@ type NodeConfig struct {
 	Headers     map[string]string `json:"headers,omitempty"`
 
 	// TLS / Reality / uTLS
-	TLS            bool     `json:"tls,omitempty"`
-	SNI            string   `json:"sni,omitempty"`
-	ALPN           []string `json:"alpn,omitempty"`
-	Fingerprint    string   `json:"fingerprint,omitempty"`
-	Insecure       bool     `json:"insecure,omitempty"`
-	Reality        bool     `json:"reality,omitempty"`
-	RealityPubKey  string   `json:"reality_public_key,omitempty"`
-	RealityShortID string   `json:"reality_short_id,omitempty"`
+	TLS               bool     `json:"tls,omitempty"`
+	SNI               string   `json:"sni,omitempty"`
+	ALPN              []string `json:"alpn,omitempty"`
+	Fingerprint       string   `json:"fingerprint,omitempty"`
+	TLSRecordFragment bool     `json:"tls_record_fragment,omitempty"`
+	Insecure          bool     `json:"insecure,omitempty"`
+	Reality           bool     `json:"reality,omitempty"`
+	RealityPubKey     string   `json:"reality_public_key,omitempty"`
+	RealityShortID    string   `json:"reality_short_id,omitempty"`
 
 	// Hysteria2 / TUIC specific
 	ServerPorts       []string `json:"server_ports,omitempty"`

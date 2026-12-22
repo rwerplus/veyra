@@ -1680,8 +1680,12 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled {
-			writeError(w, http.StatusNotImplemented, "当前核心未实现 DNS 防泄漏、严格路由或 TLS 分片，不能启用对应保护")
+		if s.TLSFragmentEnabled {
+			writeError(w, http.StatusNotImplemented, "TLS 记录分片按支持的 TCP TLS 节点独立设置，不接受旧全局配置")
+			return
+		}
+		if s.DNSLeakProtect || s.StrictRoute {
+			writeError(w, http.StatusNotImplemented, "当前版本的 TUN 路由/DNS 接管不等于全系统防泄漏保证，不能直接启用旧全局保护标记")
 			return
 		}
 		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {

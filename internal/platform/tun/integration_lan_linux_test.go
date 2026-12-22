@@ -90,9 +90,22 @@ func TestIsolatedAuthenticatedLAN(t *testing.T) {
 	if _, e := c.Write(append([]byte{4, 1, 160, 121, 192, 0, 2, 12}, []byte(s.LANUsername+"\x00")...)); e != nil {
 		t.Fatal(e)
 	}
-	b := make([]byte, 8)
-	if _, e := io.ReadFull(c, b); e != nil || b[1] != 91 {
-		t.Fatal("SOCKS4 accepted username-only authentication")
+	// The pinned sing library writes a four-byte SOCKS4 rejection when the
+	// rejected response's destination is zero (Addr.AsSlice is nil), not
+	// the usual eight bytes. Require the actual rejection code plus EOF;
+	// verify fixture counters after this test, not just a transport close.
+	b := make([]byte, 2)
+	if _, e := io.ReadFull(c, b); e != nil || b[0] != 0 || b[1] != 91 {
+		t.Fatalf("SOCKS4 username-only authentication was not explicitly rejected: response=%v err=%v", b, e)
+	}
+	tail, e := io.ReadAll(c)
+	if e != nil || (len(tail) != 2 && len(tail) != 6) {
+		t.Fatalf("rejected SOCKS4 stream did not close with expected reply: tail=%v err=%v", tail, e)
+	}
+	for _, v := range tail {
+		if v != 0 {
+			t.Fatal("SOCKS4 rejection contained unexpected payload")
+		}
 	}
 	_ = c.Close()
 	httpProbe := func(password string, sendAuth bool, want int) {

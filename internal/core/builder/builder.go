@@ -138,6 +138,11 @@ func buildOutbound(p *storage.Profile) (map[string]any, error) {
 		return nil, fmt.Errorf("节点要求跳过 TLS 证书验证；当前安全测试版不允许")
 	}
 	proto := strings.ToLower(p.Protocol)
+	if cfg.TLSRecordFragment {
+		if err := ValidateTLSRecordFragment(*p, cfg); err != nil {
+			return nil, err
+		}
+	}
 	switch proto {
 	case "vless":
 		out := map[string]any{
@@ -292,6 +297,9 @@ func attachTLS(out map[string]any, cfg parser.NodeConfig, forceTLS bool) {
 			"enabled":     true,
 			"fingerprint": cfg.Fingerprint,
 		}
+	}
+	if cfg.TLSRecordFragment {
+		tlsObj["record_fragment"] = true
 	}
 	if cfg.Reality {
 		tlsObj["reality"] = map[string]any{

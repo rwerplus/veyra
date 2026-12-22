@@ -228,9 +228,23 @@ func renderNodeForm(f *nodeForm, protocol string, t theme.Tokens) {
 			if protocol != "hy2" && protocol != "hysteria2" && protocol != "tuic" {
 				text("uTLS 指纹", &c.Fingerprint, "chrome")
 			}
+			if protocol == "vless" || protocol == "vmess" || protocol == "trojan" || protocol == "http" || protocol == "https" {
+				if !c.Reality || c.TLSRecordFragment {
+					vcomp.Switch(&c.TLSRecordFragment, "TLS 记录分片", t)
+					if c.TLSRecordFragment {
+						ui.Wrap("仅适用含域名 SNI 的 TCP TLS；不会关闭证书校验。").Color(t.TextMuted).FillWidth()
+					}
+				}
+			}
 			if c.Reality {
 				text("公钥", &c.RealityPubKey, "")
 				text("Short ID", &c.RealityShortID, "")
+			}
+		}
+		if c.TLSRecordFragment && (protocol == "hy2" || protocol == "hysteria2" || protocol == "tuic" || !(c.TLS || forced) || c.Reality) {
+			ui.Wrap("当前协议或 TLS 模式不支持已配置的 TLS 记录分片。").FillWidth().Color(t.Warning)
+			if vcomp.Button("关闭分片").Small().Clicked() {
+				c.TLSRecordFragment = false
 			}
 		}
 		if c.Insecure {
@@ -240,6 +254,12 @@ func renderNodeForm(f *nodeForm, protocol string, t theme.Tokens) {
 			}
 		} else {
 			vcomp.TogglePill("证书验证", true, false, false, t, func() {})
+		}
+	}
+	if c.TLSRecordFragment && (protocol == "ss" || protocol == "shadowsocks" || protocol == "socks" || protocol == "socks5") {
+		ui.Wrap("当前协议不支持 TLS 记录分片。").FillWidth().Color(t.Warning)
+		if vcomp.Button("关闭分片").Small().Clicked() {
+			c.TLSRecordFragment = false
 		}
 	}
 	if f.Error != "" {

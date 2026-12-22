@@ -2,7 +2,7 @@ name: Desktop build and test release
 
 on:
   push:
-    branches: ['**']
+    branches: [main, develop]
     tags: ['v*.*.*-*']
   pull_request:
   workflow_dispatch:
@@ -45,13 +45,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {os: windows, arch: amd64, runner: windows-2025, cgo: '0'}
-          - {os: windows, arch: arm64, runner: windows-11-arm, cgo: '0'}
-          - {os: darwin, arch: amd64, runner: macos-15-intel, cgo: '1'}
-          - {os: darwin, arch: arm64, runner: macos-15, cgo: '1'}
-          - {os: linux, arch: amd64, runner: ubuntu-24.04, cgo: '0'}
-          - {os: linux, arch: arm64, runner: ubuntu-24.04-arm, cgo: '0'}
+        # Develop pushes provide verified Windows x64 iteration packages quickly.
+        # Main, PRs, tags and manual dispatch retain all six platforms.
+        include: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/develop' && '[{"os":"windows","arch":"amd64","runner":"windows-2025","cgo":"0"}]' || '[{"os":"windows","arch":"amd64","runner":"windows-2025","cgo":"0"},{"os":"windows","arch":"arm64","runner":"windows-11-arm","cgo":"0"},{"os":"darwin","arch":"amd64","runner":"macos-15-intel","cgo":"1"},{"os":"darwin","arch":"arm64","runner":"macos-15","cgo":"1"},{"os":"linux","arch":"amd64","runner":"ubuntu-24.04","cgo":"0"},{"os":"linux","arch":"arm64","runner":"ubuntu-24.04-arm","cgo":"0"}]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -148,14 +144,6 @@ jobs:
           VEYRA_TEST_APP_UPDATE_DOWNLOAD: '1'
         run: go test -tags "$BUILD_TAGS" -timeout 10m -run '^TestOfficialReleaseDownloadIntegration$' -v ./internal/appupdate
 
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('LICENSE') != ''
-        with:
-          name: veyra-${{ matrix.os }}-${{ matrix.arch }}
-          path: dist/release/*
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
 
       - name: Smoke test packaged Windows binary and daemon IPC
         if: matrix.os == 'windows'
@@ -227,6 +215,16 @@ jobs:
           # Neither an incomplete scan nor any finding can be a passing gate.
           [[ "$symbol_status" == 0 && "$module_status" == 0 ]]
           git diff --exit-code -- go.mod go.sum
+
+      - uses: actions/upload-artifact@v4
+        name: Upload package only after platform acceptance
+        if: success() && hashFiles('LICENSE') != ''
+        with:
+          name: veyra-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - uses: actions/upload-artifact@v4
         if: always()

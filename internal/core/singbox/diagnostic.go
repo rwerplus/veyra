@@ -28,6 +28,8 @@ func (p platformDiagnostics) WriteMessage(level boxlog.Level, message string) {
 func DiagnosticReason(raw string) string {
 	s := strings.ToLower(raw)
 	switch {
+	case strings.Contains(s, "tls 记录分片"):
+		return "此节点的协议、TLS 模式或域名 SNI 不支持 TLS 记录分片"
 	case strings.Contains(s, "局域网认证监听回读失败"):
 		return "局域网认证监听回读失败，请检查私网地址与端口"
 	case strings.Contains(s, "跳过 tls") || strings.Contains(s, "跳过 tls 证书"):

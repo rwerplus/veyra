@@ -87,3 +87,32 @@ func TestAuthenticatedLANCreatesOnlySeparateRestrictedListener(t *testing.T) {
 		}
 	}
 }
+
+func TestTLSRecordFragmentRejectsUnsupportedAndInsecureModes(t *testing.T) {
+	for _, link := range []string{"hy2://pass@192.0.2.2:443?sni=example.com", "socks5://127.0.0.1:1080", "http://127.0.0.1:8080", "https://127.0.0.1:443"} {
+		p, e := parser.ParseLink(link)
+		if e != nil {
+			t.Fatal(e)
+		}
+		c, e := parser.DecodeNodeConfig(p.ConfigJSON)
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.TLSRecordFragment = true
+		p.ConfigJSON, _ = c.Marshal()
+		if _, e = Build(BuildInput{Profile: p, Settings: storage.DefaultSettings()}); e == nil {
+			t.Fatalf("unsupported fragmentation accepted: %s", p.Protocol)
+		}
+	}
+	p, e := parser.ParseLink("https://proxy.example.com:443#tls")
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, _ := parser.DecodeNodeConfig(p.ConfigJSON)
+	c.TLSRecordFragment = true
+	c.Insecure = true
+	p.ConfigJSON, _ = c.Marshal()
+	if _, e = Build(BuildInput{Profile: p, Settings: storage.DefaultSettings()}); e == nil {
+		t.Fatal("TLS fragment must not bypass certificate validation")
+	}
+}
