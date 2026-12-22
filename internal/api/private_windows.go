@@ -5,6 +5,8 @@ package api
 import (
 	"fmt"
 	"os"
+	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -18,6 +20,61 @@ func currentUserSID() (string, error) {
 	}
 	return u.User.Sid.String(), nil
 }
+
+// Windows elevated tokens may default the owner of newly created filesystem
+// objects to BUILTIN\Administrators. That is deliberately not accepted by
+// checkOwner: a group owner could change a credential's DACL. Normalize only
+// this process's default creation owner, before any directory, token, database
+// or SQLite sidecar is created. Existing filesystem objects are never reowned.
+var (
+	privateCreationOnce sync.Once
+	privateCreationErr  error
+)
+
+// tokenOwnerInfo is the native TOKEN_OWNER structure.
+type tokenOwnerInfo struct {
+	Owner *windows.SID
+}
+
+func setPrivateCreationOwner() error {
+	queryToken := windows.GetCurrentProcessToken()
+	user, err := queryToken.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	// Avoid requesting TOKEN_ADJUST_DEFAULT when a standard user's token
+	// already specifies the desired owner.
+	var size uint32
+	if err := windows.GetTokenInformation(queryToken, windows.TokenOwner, nil, 0, &size); err != windows.ERROR_INSUFFICIENT_BUFFER {
+		return fmt.Errorf("query default token owner size: %w", err)
+	}
+	if size < uint32(unsafe.Sizeof(tokenOwnerInfo{})) {
+		return fmt.Errorf("invalid default token owner size: %d", size)
+	}
+	info := make([]byte, size)
+	if err := windows.GetTokenInformation(queryToken, windows.TokenOwner, &info[0], size, &size); err != nil {
+		return fmt.Errorf("query default token owner: %w", err)
+	}
+	current := (*tokenOwnerInfo)(unsafe.Pointer(&info[0]))
+	if current.Owner != nil && current.Owner.String() == user.User.Sid.String() {
+		runtime.KeepAlive(info)
+		return nil
+	}
+
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT, &token); err != nil {
+		return fmt.Errorf("open process token for creation owner: %w", err)
+	}
+	defer token.Close()
+	owner := tokenOwnerInfo{Owner: user.User.Sid}
+	err = windows.SetTokenInformation(token, windows.TokenOwner, (*byte)(unsafe.Pointer(&owner)), uint32(unsafe.Sizeof(owner)))
+	runtime.KeepAlive(user)
+	if err != nil {
+		return fmt.Errorf("set current-user creation owner: %w", err)
+	}
+	return nil
+}
+
 func privateSDDL(inherit bool) (string, error) {
 	sid, err := currentUserSID()
 	if err != nil {
@@ -125,6 +182,10 @@ func restrictACL(path string, inherit bool) error {
 	return verifyPrivateACL(path)
 }
 func PreparePrivateDir(path string) error {
+	privateCreationOnce.Do(func() { privateCreationErr = setPrivateCreationOwner() })
+	if privateCreationErr != nil {
+		return privateCreationErr
+	}
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err
 	}

@@ -34,6 +34,10 @@ openbox --sm-disable > "$report/window-manager.log" 2>&1 &
 wm_pid=$!
 sleep 1
 kill -0 "$wm_pid"
+# The framework starts drawing before the X11 WM reports the window visible.
+# Keep its native frame timings and events to distinguish an unpainted window
+# from a renderer/presentation failure. These logs contain only fresh QA data.
+export VIVA_TRACE=1 VIVA_PROFILE_STARTUP=1
 setsid "$binary" > "$report/desktop.log" 2>&1 &
 gui_pid=$!
 window=
@@ -50,12 +54,31 @@ jq -e 'type == "object" and (.running == false) and (.system_proxy == false)' "$
 # A blank/solid window is not a successful smoke.
 capture() {
   local name="$1" file="$report/$1.png"
-  sleep 2
-  kill -0 "$gui_pid"
-  xdotool getwindowgeometry "$window" > "$report/$name.geometry.txt"
-  timeout 15 import -window "$window" "$file"
-  colors="$(identify -format '%k' "$file")"
-  [[ "$colors" =~ ^[0-9]+$ ]] && (( colors >= 16 ))
+  local colors=0 i
+  # A mapped window can still be a solid clear color while the native renderer
+  # prepares its first frame. The smoke must see real content without a click
+  # or any other user input; allow a bounded paint period and log its timing.
+  for i in $(seq 1 12); do
+    kill -0 "$gui_pid" || { echo "Desktop exited while capturing $name"; return 1; }
+    xdotool getwindowgeometry "$window" > "$report/$name.geometry.txt"
+    if timeout 3 import -window "$window" "$file"; then
+      colors="$(identify -format '%k' "$file")"
+      printf '%s capture=%s colors=%s\n' "$name" "$i" "$colors" | tee -a "$report/capture-results.txt"
+      if [[ "$colors" =~ ^[0-9]+$ ]] && (( colors >= 16 )); then
+        return 0
+      fi
+    fi
+    sleep 1
+  done
+  echo "::error::Native $name remained blank or could not be captured ($colors colors)"
+  # Diagnostic evidence only: a root screenshot never substitutes for the
+  # window capture. SIGQUIT targets this isolated GUI process and collects a Go
+  # stack if the initial native frame is stuck; the smoke still fails.
+  timeout 3 import -window root "$report/$name-root-diagnostic.png" || true
+  kill -QUIT "$gui_pid" 2>/dev/null || true
+  sleep 1
+  tail -n 100 "$report/desktop.log" || true
+  return 1
 }
 capture default-window
 timeout 15 xdotool windowsize --sync "$window" 960 640

@@ -27,7 +27,7 @@ try {
     $daemon = Start-Process -FilePath $binary -ArgumentList "daemon" -PassThru -RedirectStandardOutput (Join-Path $Report "daemon.stdout.txt") -RedirectStandardError (Join-Path $Report "daemon.stderr.txt")
     $ready = $false
     for ($n=1; $n -le 15; $n++) {
-        if ($daemon.HasExited) { throw "Packaged daemon exited early" }
+        if ($daemon.HasExited) { throw "Packaged daemon exited early (code $($daemon.ExitCode))" }
         if ((Invoke-Client @("ctl","status") "status") -eq 0) {
             $status = Get-Content -Raw (Join-Path $Report "status.stdout.txt") | ConvertFrom-Json
             if ($status.running -ne $false -or $status.system_proxy -ne $false) { throw "Unexpected running or system proxy state" }
@@ -38,6 +38,18 @@ try {
     }
     if (-not $ready) { throw "Packaged daemon IPC not ready" }
     "Packaged Windows executable/version/daemon IPC passed. Interactive UI NOT verified." | Set-Content (Join-Path $Report "package-smoke-result.txt")
+}
+catch {
+    # Fail loudly with the packaged executable's actual error, rather than
+    # forcing a download of the QA report solely to diagnose startup failures.
+    foreach ($name in @("version.stderr.txt", "daemon.stderr.txt", "status.stderr.txt")) {
+        $log = Join-Path $Report $name
+        if (Test-Path -LiteralPath $log) {
+            Write-Host "--- $name ---"
+            Get-Content -LiteralPath $log | Write-Host
+        }
+    }
+    throw
 }
 finally {
     if ($null -ne $daemon -and -not $daemon.HasExited) {
