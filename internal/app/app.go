@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"veyra/internal/brand"
 	"veyra/internal/store"
 	"veyra/internal/ui/layout"
+	"veyra/internal/ui/theme"
 )
 
 // RunGUI launches the GPU-native Viva desktop application connected to the
@@ -51,6 +53,15 @@ func RunGUI(ctx context.Context, client *api.Client) error {
 
 	return vivaapp.RunApplication(func(application *vivaapp.Application) error {
 		initial := st.Snapshot()
+		chineseFont := theme.RecommendedInterfaceFont(runtime.GOOS, vivaapp.FontFamilies())
+		wb.ApplyInterfaceFont = func(mode string) {
+			family := chineseFont
+			if mode == "system" {
+				family = ""
+			}
+			vivaapp.SetInterfaceFontFamily(family)
+			inv.Invalidate()
+		}
 		lastTray := brand.FromConnection(initial.Status.Running, initial.Status.ActiveLatencyMs)
 		lastDark := vivaapp.SystemAppearance() != vivaapp.AppearanceLight
 		lastColorful := initial.Settings.ColorfulLogo

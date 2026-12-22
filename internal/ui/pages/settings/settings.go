@@ -84,6 +84,20 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 					})
 				})
 				vcomp.HairlineH(t)
+				vcomp.SettingsRow("界面字体", "中文优先使用本机优质无衬线字体", t, func() {
+					ui.Row().Gap(6).Items(ui.Center).Children(func() {
+						for _, choice := range []struct{ mode, label string }{{"cjk", "中文优先"}, {"system", "系统默认"}} {
+							vcomp.ModeChoice(choice.label, s.UIFontMode == choice.mode || s.UIFontMode == "" && choice.mode == "cjk", false, t, func() {
+								if act.OnSaveSettings != nil {
+									next := s
+									next.UIFontMode = choice.mode
+									act.OnSaveSettings(next)
+								}
+							})
+						}
+					})
+				})
+				vcomp.HairlineH(t)
 				vcomp.SettingsRow("炫彩 Logo", "同步窗口、侧栏与托盘", t, func() {
 					colorful := s.ColorfulLogo
 					if vcomp.Switch(&colorful, "炫彩 Logo", t) && act.OnSaveSettings != nil {
@@ -174,7 +188,8 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 
 	// Unimplemented network controls must never suggest protection is active.
 	vcomp.SectionCard("网络防护", "", t, nil, func() {
-		vcomp.SettingsRow("TUN / 断网保护", "尚未实现", t, nil)
+		vcomp.SettingsRow("TUN 模式", "尚未完成路由、DNS 与权限验收", t, func() { vcomp.TogglePill("TUN（未开放）", false, false, false, t, func() {}) })
+		vcomp.SettingsRow("断网保护", "尚未实现", t, nil)
 		vcomp.SettingsRow("DNS 防泄漏 / 严格路由", "尚未验证", t, nil)
 		vcomp.HairlineH(t)
 		vcomp.SettingsRow("关闭窗口时最小化到托盘", "", t, func() {

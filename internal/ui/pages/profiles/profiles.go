@@ -17,7 +17,7 @@ import (
 
 // Actions defines callbacks invoked from the 节点列表 page.
 type Actions struct {
-	OnImport          func(groupID int64, raw string)
+	OnImport          func(groupID int64, raw string) bool
 	OnImportClipboard func(groupID int64)
 	OnConnect         func(id int64)
 	OnDisconnect      func()
@@ -97,7 +97,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens) {
 		ui.Column().Grow(1).Gap(8).Children(func() {
 			ui.Row().Gap(10).Items(ui.Center).Children(func() {
 				if st.Running {
-					vcomp.StatusPill("已连接", t.Success, t.SuccessSoft, true)
+					vcomp.StatusPill("核心运行", t.Success, t.SuccessSoft, true)
 					vcomp.ProtocolBadge(st.ActiveProtocol, t)
 					if st.RoutingName != "" {
 						vcomp.StatusPill("路由: "+st.RoutingName, t.AccentStrong, t.AccentSoft, false)
@@ -121,6 +121,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens) {
 				ui.Text("↓ " + theme.FormatRate(st.DownloadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
 				ui.Text("↑ " + theme.FormatRate(st.UploadRateBps)).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
 			})
+			vcomp.TogglePill("TUN（未开放）", false, false, false, t, func() {})
 		})
 
 		// Right: Live Throughput Mini AreaChart
@@ -355,12 +356,15 @@ func renderImportModal(state *State, snap store.Snapshot, act Actions) {
 		&open,
 		"导入代理节点",
 		ui.ModalSpec{
-			Description: "支持每行一条 VLESS / VMess / Trojan / Shadowsocks / Hysteria2 / TUIC / SOCKS5 链接，或 Base64 编码订阅内容。",
+			Description: "支持节点链接、Base64 订阅与 Hysteria2 的 Clash YAML 节点。",
 			Width:       560,
 		},
 		func() {
 			ui.Column().FillWidth().Gap(10).Children(func() {
-				ui.TextArea(&state.ImportText, "分享链接", "粘贴 vless://...、vmess://...、trojan://... 或 Base64 订阅内容").FillWidth().Height(150)
+				ui.TextArea(&state.ImportText, "分享链接", "粘贴 hy2://...、其他节点链接或订阅内容").FillWidth().Height(150)
+				if snap.LastError != "" {
+					ui.Wrap(snap.LastError).FillWidth().Color(ui.PageTheme().Danger)
+				}
 			})
 		},
 		func() {
@@ -369,9 +373,10 @@ func renderImportModal(state *State, snap store.Snapshot, act Actions) {
 			}
 			if vcomp.Button("立即导入").Clicked() {
 				if act.OnImport != nil && strings.TrimSpace(state.ImportText) != "" {
-					act.OnImport(defaultGroupID(state, snap), state.ImportText)
-					state.ImportText = ""
-					open = false
+					if act.OnImport(defaultGroupID(state, snap), state.ImportText) {
+						state.ImportText = ""
+						open = false
+					}
 				}
 			}
 		},

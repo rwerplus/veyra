@@ -70,6 +70,8 @@ type Workbench struct {
 	NativeRulePending  bool
 	nativeRuleResult   chan error
 	RequestRedraw      func()
+	ApplyInterfaceFont func(mode string)
+	fontModeApplied    string
 }
 
 // NewWorkbench initializes the Chinese Veyra workbench bound to the Store.
@@ -101,6 +103,14 @@ func (wb *Workbench) syncTheme(settings storage.GlobalSettings) {
 	percent := storage.NormalizeTextScale(settings.TextScalePercent)
 	wb.Theme = wb.Theme.WithTextScale(float32(percent) / 100)
 	wb.Theme.Metrics.ControlHeight = wb.Theme.Metrics.ScaledText(32)
+	mode := settings.UIFontMode
+	if mode != "system" {
+		mode = "cjk"
+	}
+	if wb.ApplyInterfaceFont != nil && wb.fontModeApplied != mode {
+		wb.ApplyInterfaceFont(mode)
+		wb.fontModeApplied = mode
+	}
 }
 
 func (wb *Workbench) actionCtx() (context.Context, context.CancelFunc) {
@@ -214,7 +224,7 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 				wb.refreshConnections()
 			})
 			vcomp.NavButton("运行日志", theme.IconLogs, wb.ActivePage == PageLogs, wb.SidebarCollapsed, 0, t, func() {
-				wb.ActivePage = PageLogs
+				wb.openLogs()
 			})
 			vcomp.NavButton("实用工具", theme.IconTools, wb.ActivePage == PageTools, wb.SidebarCollapsed, 0, t, func() {
 				wb.ActivePage = PageTools
@@ -322,7 +332,7 @@ func (wb *Workbench) renderTopActionBar(snap store.Snapshot, t theme.Tokens) {
 		})
 		ui.Row().Gap(6).Items(ui.Center).Children(func() {
 			if st.Running {
-				vcomp.StatusPill("已连接", t.Success, t.SuccessSoft, true)
+				vcomp.StatusPill("核心运行", t.Success, t.SuccessSoft, true)
 			} else {
 				vcomp.StatusPill("未连接", t.TextSecondary, t.BgSubtle, true)
 			}
@@ -382,10 +392,19 @@ func (wb *Workbench) renderPageHeader(snap store.Snapshot, t theme.Tokens) {
 			vcomp.StatusPill("正在校验并应用覆写", t.AccentStrong, t.AccentSoft, true)
 		} else if wb.ModePending {
 			vcomp.StatusPill("正在切换模式", t.AccentStrong, t.AccentSoft, true)
-		} else if snap.LastError != "" {
-			vcomp.StatusPill("提示: "+snap.LastError, t.Danger, t.DangerSoft, true)
 		}
 	})
+	if snap.LastError != "" {
+		ui.Row().FillWidth().Background(t.DangerSoft).Border(1, t.Danger).Radius(8).PadX(10).PadY(8).Gap(8).Items(ui.Center).Children(func() {
+			ui.Wrap(snap.LastError).Grow(1).Color(t.TextPrimary)
+			if vcomp.Button("查看日志").Small().Secondary().Clicked() {
+				wb.openLogs()
+			}
+			if vcomp.Button("关闭提示").Small().Ghost().Clicked() {
+				wb.Store.DismissError()
+			}
+		})
+	}
 }
 
 func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
@@ -432,7 +451,7 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 		connections.View(&wb.ConnectionsState, snap, t, connections.Actions{
 			OnRefresh:       wb.refreshConnections,
 			OnCloseConn:     wb.closeConnection,
-			OnOpenLogsTab:   func() { wb.ActivePage = PageLogs },
+			OnOpenLogsTab:   wb.openLogs,
 			OnSavePolicy:    wb.applyPolicy,
 			OnOpenPolicies:  func() { wb.ActivePage = PagePolicies },
 			PolicyPending:   wb.PolicyPending,
@@ -440,7 +459,8 @@ func (wb *Workbench) renderActivePage(snap store.Snapshot, t theme.Tokens) {
 		})
 	case PageLogs:
 		logs.View(&wb.LogsState, snap, t, logs.Actions{
-			OnClear: wb.Store.ClearLocalLogs,
+			OnClear:   wb.Store.ClearLocalLogs,
+			OnRefresh: wb.refreshLogs,
 		})
 	case PageTools:
 		tools.View(&wb.ToolsState, snap, t, tools.Actions{
@@ -490,7 +510,7 @@ func (wb *Workbench) connectProfile(id int64) {
 		wb.Toaster.Show("节点启动失败", err.Error(), ui.ToastError)
 		return
 	}
-	wb.Toaster.Show("已连接节点", fmt.Sprintf("%s (%s) · 本地端口 :%d", st.ActiveName, strings.ToUpper(st.ActiveProtocol), st.MixedPort), ui.ToastSuccess)
+	wb.Toaster.Show("本地代理已启动", fmt.Sprintf("%s (%s) · 端口 :%d，远端需实际验证", st.ActiveName, strings.ToUpper(st.ActiveProtocol), st.MixedPort), ui.ToastInfo)
 }
 
 func (wb *Workbench) disconnectCore() {
@@ -563,17 +583,35 @@ func (wb *Workbench) toggleAllowLAN(on bool) {
 	}
 }
 
-func (wb *Workbench) importContent(groupID int64, raw string) {
+func (wb *Workbench) importContent(groupID int64, raw string) bool {
 	ctx, cancel := wb.actionCtx()
 	defer cancel()
 	res, err := wb.Store.ImportContent(ctx, groupID, raw)
 	if err != nil {
 		wb.Toaster.Show("导入失败", err.Error(), ui.ToastError)
-		return
+		return false
 	}
-	wb.Toaster.Show("导入完成", fmt.Sprintf("成功导入 %d 个节点（%d 条忽略）", len(res.Imported), len(res.Errors)), ui.ToastSuccess)
+	if len(res.Errors) > 0 {
+		wb.Toaster.Show("部分节点导入失败", fmt.Sprintf("已导入 %d 个，%d 条失败；查看运行日志", len(res.Imported), len(res.Errors)), ui.ToastError)
+	} else {
+		wb.Toaster.Show("导入完成", fmt.Sprintf("成功导入 %d 个节点", len(res.Imported)), ui.ToastSuccess)
+	}
+	return true
 }
-
+func (wb *Workbench) openLogs() {
+	wb.ActivePage = PageLogs
+	wb.LogsState.Paused = false
+	wb.LogsState.LevelFilter = "all"
+	wb.LogsState.SearchQuery = ""
+	wb.refreshLogs()
+}
+func (wb *Workbench) refreshLogs() {
+	ctx, cancel := wb.actionCtx()
+	defer cancel()
+	if err := wb.Store.RefreshRecentLogs(ctx); err != nil {
+		wb.Toaster.Show("日志读取失败", "请检查守护进程是否运行", ui.ToastError)
+	}
+}
 func (wb *Workbench) importFromClipboard(groupID int64) {
 	if wb.ClipboardText == nil {
 		wb.Toaster.Show("无法读取剪贴板", "请点击「导入节点」直接粘贴分享链接", ui.ToastError)
@@ -588,7 +626,7 @@ func (wb *Workbench) importFromClipboard(groupID int64) {
 }
 
 func (wb *Workbench) pingProfiles(ids []int64) {
-	wb.Toaster.Show("正在测速", "并发 TCP 握手测试已启动...", ui.ToastInfo)
+	wb.Toaster.Show("正在测速", "HY2/TUIC：经实际代理验证；其他：TCP 握手", ui.ToastInfo)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -603,7 +641,11 @@ func (wb *Workbench) pingProfiles(ids []int64) {
 				okCount++
 			}
 		}
-		wb.Toaster.Show("测速完成", fmt.Sprintf("%d / %d 个节点响应成功", okCount, len(res)), ui.ToastSuccess)
+		if okCount != len(res) {
+			wb.Toaster.Show("部分或全部节点测速失败", fmt.Sprintf("%d/%d 个节点响应；查看运行日志", okCount, len(res)), ui.ToastError)
+		} else {
+			wb.Toaster.Show("测速完成", fmt.Sprintf("%d/%d 个节点响应", okCount, len(res)), ui.ToastSuccess)
+		}
 	}()
 }
 

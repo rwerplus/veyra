@@ -24,11 +24,14 @@ func ParseBatch(input string) ([]*storage.Profile, []error) {
 
 	// If the whole payload doesn't contain "://", try decoding it as a base64 subscription blob.
 	if !strings.Contains(trimmed, "://") {
-		if decoded, err := decodeBase64Flexible(trimmed); err == nil && strings.Contains(decoded, "://") {
+		if decoded, err := decodeBase64Flexible(trimmed); err == nil && (strings.Contains(decoded, "://") || strings.Contains(decoded, "proxies:") || strings.Contains(decoded, `"proxies"`)) {
 			trimmed = decoded
 		}
 	}
 
+	if profiles, errs, ok := parseClashHY2(trimmed); ok {
+		return profiles, errs
+	}
 	lines := strings.Split(strings.ReplaceAll(trimmed, "\r\n", "\n"), "\n")
 	var (
 		profiles []*storage.Profile
@@ -41,7 +44,7 @@ func ParseBatch(input string) ([]*storage.Profile, []error) {
 		}
 		p, err := ParseLink(line)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("line %d: %w", i+1, err))
+			errs = append(errs, fmt.Errorf("第 %d 行：%s", i+1, SafeImportError(err)))
 			continue
 		}
 		profiles = append(profiles, p)
@@ -282,43 +285,6 @@ func parseTrojan(raw string) (*storage.Profile, error) {
 		RawURI:      raw,
 	}
 	return buildProfile("trojan", decodeFragment(u.Fragment, host, port), host, port, cfg)
-}
-
-func parseHysteria2(raw string) (*storage.Profile, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("hy2 url: %w", err)
-	}
-	host, port, err := extractHostPort(u, 443)
-	if err != nil {
-		return nil, fmt.Errorf("hy2 host: %w", err)
-	}
-	password := ""
-	if u.User != nil {
-		password = u.User.Username()
-		if p, ok := u.User.Password(); ok && p != "" {
-			password = password + ":" + p
-		}
-	}
-	if password == "" {
-		return nil, errors.New("hy2: missing password")
-	}
-	q := u.Query()
-	upMbps, _ := strconv.Atoi(strings.TrimSuffix(strings.ToLower(q.Get("up")), "mbps"))
-	downMbps, _ := strconv.Atoi(strings.TrimSuffix(strings.ToLower(q.Get("down")), "mbps"))
-	cfg := NodeConfig{
-		Password:     password,
-		TLS:          true,
-		SNI:          firstNonEmpty(q.Get("sni"), host),
-		ALPN:         splitCSV(q.Get("alpn")),
-		Insecure:     parseTruthy(q.Get("insecure")) || parseTruthy(q.Get("allowInsecure")),
-		Obfs:         q.Get("obfs"),
-		ObfsPassword: q.Get("obfs-password"),
-		UpMbps:       upMbps,
-		DownMbps:     downMbps,
-		RawURI:       raw,
-	}
-	return buildProfile("hy2", decodeFragment(u.Fragment, host, port), host, port, cfg)
 }
 
 func parseTUIC(raw string) (*storage.Profile, error) {

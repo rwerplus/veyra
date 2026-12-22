@@ -244,6 +244,41 @@ func TestImportShareLinksAndInspectorDrawer(t *testing.T) {
 	}
 }
 
+func TestHY2ImportFailureShowsPersistentReasonAndLog(t *testing.T) {
+	h := newHarness(t)
+	h.clip = "hy2://secret-not-for-logs@fixture.invalid:443?insecure=1#Rejected"
+	h.clickLabel(t, "剪贴板导入")
+	snap := h.store.Snapshot()
+	if len(snap.Profiles) != 0 || !strings.Contains(snap.LastError, "TLS 证书验证") || strings.Contains(snap.LastError, "secret-not-for-logs") {
+		t.Fatalf("HY2 rejected link must surface a safe failure, got profiles=%d error=%q", len(snap.Profiles), snap.LastError)
+	}
+	if !h.hasText("TLS 证书验证") {
+		t.Fatal("actual UI did not render durable import error")
+	}
+	h.clickLabel(t, "查看日志")
+	if h.wb.ActivePage != layout.PageLogs {
+		t.Fatal("cannot navigate from error to logs")
+	}
+	found := false
+	for _, entry := range h.store.Snapshot().Logs {
+		if strings.Contains(entry.Message, "secret-not-for-logs") {
+			t.Fatal("credential leaked into log")
+		}
+		if entry.Level == "error" && entry.Source == "import" && strings.Contains(entry.Message, "TLS 证书验证") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("import failure absent from daemon log history")
+	}
+	h.clickLabel(t, "关闭提示")
+	h.clickLabel(t, "节点列表")
+	h.clip = "hy2://fixture@fixture.invalid:443,5000-5001?sni=fixture.invalid#HY2-range"
+	h.clickLabel(t, "剪贴板导入")
+	if len(h.store.Snapshot().Profiles) != 1 || !h.hasText("HY2-range") {
+		t.Fatal("valid HY2 link was not imported and rendered")
+	}
+}
 func TestNavigationAndTopBar(t *testing.T) {
 	h := newHarness(t)
 

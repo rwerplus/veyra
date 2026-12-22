@@ -538,24 +538,59 @@ func (s *Store) UpdateSubscription(ctx context.Context, groupID int64) (*api.Upd
 func (s *Store) ImportContent(ctx context.Context, groupID int64, content string) (*api.ImportResult, error) {
 	content = strings.TrimSpace(content)
 	if content == "" {
-		return nil, fmt.Errorf("请先粘贴分享链接或订阅内容")
+		err := fmt.Errorf("请先粘贴分享链接或订阅内容")
+		s.setError(err)
+		return nil, err
 	}
-	res, err := s.backend.ImportContent(ctx, api.ImportReq{
-		GroupID: groupID,
-		Content: content,
-	})
+	res, err := s.backend.ImportContent(ctx, api.ImportReq{GroupID: groupID, Content: content})
 	if err != nil {
 		s.setError(err)
 		return nil, err
 	}
-	if list, err := s.backend.ListProfiles(ctx, 0); err == nil {
-		s.mu.Lock()
-		s.profiles = list
-		s.lastErr = ""
-		s.mu.Unlock()
-		s.notify()
+	if res == nil || len(res.Imported) == 0 {
+		err := fmt.Errorf("导入失败：没有可用节点")
+		if res != nil && len(res.Errors) > 0 {
+			err = fmt.Errorf("导入失败：%s", res.Errors[0])
+		}
+		s.setError(err)
+		return nil, err
 	}
+	list, err := s.backend.ListProfiles(ctx, 0)
+	s.mu.Lock()
+	if err == nil {
+		s.profiles = list
+	}
+	s.lastErr = ""
+	if len(res.Errors) > 0 {
+		s.lastErr = fmt.Sprintf("已导入 %d 个节点，%d 条失败：%s", len(res.Imported), len(res.Errors), res.Errors[0])
+	}
+	if err != nil {
+		s.lastErr = "导入已保存，但节点列表刷新失败；请重新打开节点列表"
+	}
+	s.mu.Unlock()
+	s.notify()
 	return res, nil
+}
+
+// DismissError clears only the foreground notice, not the daemon's log history.
+func (s *Store) DismissError() { s.mu.Lock(); s.lastErr = ""; s.mu.Unlock(); s.notify() }
+
+// RefreshRecentLogs fetches the complete bounded ring, including errors that
+// occurred before the UI subscribed or while the window was hidden.
+func (s *Store) RefreshRecentLogs(ctx context.Context) error {
+	logs, err := s.backend.GetRecentLogs(ctx)
+	if err != nil {
+		s.setError(err)
+		return err
+	}
+	if len(logs) > MaxUILogLines {
+		logs = logs[len(logs)-MaxUILogLines:]
+	}
+	s.mu.Lock()
+	s.logs = logs
+	s.mu.Unlock()
+	s.notify()
+	return nil
 }
 
 // PingProfiles runs concurrent TCP latency tests and refreshes the profile list.
@@ -569,6 +604,12 @@ func (s *Store) PingProfiles(ctx context.Context, ids []int64) ([]api.PingResult
 		s.mu.Lock()
 		s.profiles = list
 		s.lastErr = ""
+		for _, r := range res {
+			if r.Error != "" {
+				s.lastErr = fmt.Sprintf("测速失败（节点 #%d）：%s", r.ProfileID, r.Error)
+				break
+			}
+		}
 		s.mu.Unlock()
 		s.notify()
 	}

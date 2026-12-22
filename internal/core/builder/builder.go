@@ -189,6 +189,13 @@ func buildOutbound(p *storage.Profile) (map[string]any, error) {
 			"server_port": p.Port,
 			"password":    cfg.Password,
 		}
+		if len(cfg.ServerPorts) > 0 {
+			delete(out, "server_port")
+			out["server_ports"] = cfg.ServerPorts
+			if cfg.HopInterval != "" {
+				out["hop_interval"] = cfg.HopInterval
+			}
+		}
 		if cfg.UpMbps > 0 {
 			out["up_mbps"] = cfg.UpMbps
 		}

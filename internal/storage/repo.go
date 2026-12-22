@@ -681,6 +681,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	if s.UIFontMode != "system" {
+		s.UIFontMode = "cjk"
+	}
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false
@@ -693,6 +696,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
+	if s.UIFontMode != "system" {
+		s.UIFontMode = "cjk"
+	}
 	// These features are not implemented by the current engine. Never expose
 	// legacy preference flags as effective security protections.
 	s.DNSLeakProtect, s.StrictRoute, s.TLSFragmentEnabled = false, false, false

@@ -16,7 +16,8 @@ import (
 
 // Actions defines callbacks for the 运行日志 page.
 type Actions struct {
-	OnClear func()
+	OnClear   func()
+	OnRefresh func()
 }
 
 // State holds filter & pause state for the 运行日志 viewer.
@@ -55,7 +56,11 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 						copy(state.FrozenLogs, snap.Logs)
 					}
 				}
-				if vcomp.Button("清空日志").Ghost().Small().Clicked() {
+				if vcomp.Button("刷新日志").Secondary().Small().Clicked() && act.OnRefresh != nil {
+					state.Paused = false
+					act.OnRefresh()
+				}
+				if vcomp.Button("清空当前显示").Ghost().Small().Clicked() {
 					state.FrozenLogs = nil
 					if act.OnClear != nil {
 						act.OnClear()
@@ -106,7 +111,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							ui.Text(ts).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextMuted).Width(64)
 							ui.Text(strings.ToUpper(entry.Level)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Weight(gfx.WeightBold).Color(lvlColor).Width(44)
 							ui.Text("[" + entry.Source + "]").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.AccentStrong).Width(84)
-							ui.Text(entry.Message).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextPrimary)
+							ui.Wrap(entry.Message).Grow(1).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Mono().Color(t.TextPrimary)
 						})
 					}
 				})

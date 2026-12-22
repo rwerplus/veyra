@@ -435,6 +435,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if d.external.State().Kind != "" {
+		d.appendLog("warn", "core", "请先停止独立内核再使用内嵌节点")
 		writeError(w, http.StatusConflict, "请先停止独立内核再使用内嵌节点")
 		return
 	}
@@ -484,7 +485,9 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		PolicyProfiles: allProfiles,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		reason := singbox.DiagnosticReason(err.Error())
+		d.appendLog("error", "core", "节点配置校验失败："+reason)
+		writeError(w, http.StatusBadRequest, reason)
 		return
 	}
 
@@ -493,13 +496,15 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		if len(previousRaw) > 0 && !d.engine.Running() {
 			if restoreErr := d.engine.Reload(context.Background(), previousRaw); restoreErr != nil {
 				d.emitStatus(ctx)
-				writeError(w, http.StatusInternalServerError, fmt.Sprintf("启动失败且原配置恢复失败：%v / %v", err, restoreErr))
+				d.appendLog("error", "core", "启动失败且原配置恢复失败，请检查系统代理")
+				writeError(w, http.StatusInternalServerError, "启动失败且原配置恢复失败，请检查系统代理")
 				return
 			}
 		}
-		d.appendLog("error", "core", fmt.Sprintf("启动节点 %s 失败: %v", profile.Name, err))
+		reason := singbox.DiagnosticReason(err.Error())
+		d.appendLog("error", "core", "启动节点失败："+reason)
 		d.emitStatus(ctx)
-		writeError(w, http.StatusInternalServerError, err.Error())
+		writeError(w, http.StatusInternalServerError, reason)
 		return
 	}
 
@@ -544,7 +549,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	d.appendLog("info", "daemon", fmt.Sprintf("已连接节点 %q (%s %s:%d)，本地混合端口 %d", profile.Name, profile.Protocol, profile.Address, profile.Port, settings.MixedPort))
+	d.appendLog("info", "daemon", fmt.Sprintf("本地代理核心已启动，混合端口 %d；远端连通性尚待实际流量验证", settings.MixedPort))
 	d.emitStatus(ctx)
 	writeJSON(w, http.StatusOK, d.currentStatus(ctx))
 }
@@ -815,14 +820,22 @@ func (d *Daemon) handleUpdateSubscription(w http.ResponseWriter, r *http.Request
 		return
 	}
 	parsed, parseErrs := parser.ParseBatch(string(bodyBytes))
+	parsed, parseErrs = validateImportedProfiles(parsed, parseErrs)
 	if len(parsed) == 0 {
-		writeError(w, http.StatusUnprocessableEntity, "订阅内容中未解析到可用节点")
+		msg := "订阅内容中未解析到可用节点"
+		if len(parseErrs) > 0 {
+			msg += "：" + parseErrs[0].Error()
+		}
+		d.appendLog("error", "sub", msg)
+		writeError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 
 	// Reconcile atomically instead of deleting IDs referenced by policy groups.
 	if len(parseErrs) > 0 {
-		writeError(w, http.StatusUnprocessableEntity, fmt.Sprintf("订阅包含 %d 条解析错误，旧配置未变更", len(parseErrs)))
+		msg := fmt.Sprintf("订阅包含 %d 条错误，旧配置未变更：%s", len(parseErrs), parseErrs[0].Error())
+		d.appendLog("warn", "sub", msg)
+		writeError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
 	d.policyMu.Lock()
@@ -942,6 +955,25 @@ func (d *Daemon) handleSaveProfile(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, created)
 }
 
+// Validation matches the runtime certificate policy, so import cannot silently
+// add a node that the current execution path will categorically reject.
+func validateImportedProfiles(profiles []*storage.Profile, errs []error) ([]*storage.Profile, []error) {
+	valid := make([]*storage.Profile, 0, len(profiles))
+	for _, p := range profiles {
+		cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
+		if err != nil {
+			errs = append(errs, errors.New("节点格式无效"))
+			continue
+		}
+		if cfg.Insecure {
+			errs = append(errs, errors.New("节点要求跳过 TLS 证书验证；当前安全模式不允许，请使用有效服务器证书"))
+			continue
+		}
+		valid = append(valid, p)
+	}
+	return valid, errs
+}
+
 func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
@@ -950,7 +982,7 @@ func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.ImportReq
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid import body")
 		return
 	}
@@ -964,6 +996,7 @@ func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
 	}
 
 	parsed, errs := parser.ParseBatch(req.Content)
+	parsed, errs = validateImportedProfiles(parsed, errs)
 	res := api.ImportResult{}
 	for _, e := range errs {
 		res.Errors = append(res.Errors, e.Error())
@@ -972,12 +1005,25 @@ func (d *Daemon) handleImport(w http.ResponseWriter, r *http.Request) {
 		p.GroupID = groupID
 		created, err := d.repo.CreateProfile(ctx, p)
 		if err != nil {
-			res.Errors = append(res.Errors, err.Error())
+			res.Errors = append(res.Errors, "保存节点失败（请检查目标分组与本地存储）")
 			continue
 		}
 		res.Imported = append(res.Imported, *created)
 	}
-	d.appendLog("info", "import", fmt.Sprintf("已向分组 #%d 导入 %d 个节点（%d 条告警）", groupID, len(res.Imported), len(res.Errors)))
+	if len(res.Imported) == 0 {
+		msg := "导入失败：没有可用节点"
+		if len(res.Errors) > 0 {
+			msg += "；" + res.Errors[0]
+		}
+		d.appendLog("error", "import", msg)
+		writeError(w, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	if len(res.Errors) > 0 {
+		d.appendLog("warn", "import", fmt.Sprintf("导入 %d 个节点，%d 条失败：%s", len(res.Imported), len(res.Errors), res.Errors[0]))
+	} else {
+		d.appendLog("info", "import", fmt.Sprintf("已导入 %d 个节点", len(res.Imported)))
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1020,6 +1066,16 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 
+			switch strings.ToLower(prof.Protocol) {
+			case "hy2", "hysteria2", "tuic":
+				ms, e := singbox.ProbeQUIC(ctx, &prof)
+				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
+				if e != nil {
+					results[idx].Error = singbox.DiagnosticReason(e.Error())
+				}
+				return
+			}
+
 			addr := net.JoinHostPort(prof.Address, strconv.Itoa(prof.Port))
 			start := time.Now()
 			conn, err := dialer.DialContext(ctx, "tcp", addr)
@@ -1027,7 +1083,7 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 				results[idx] = api.PingResult{
 					ProfileID: prof.ID,
 					LatencyMs: 0,
-					Error:     err.Error(),
+					Error:     singbox.DiagnosticReason(err.Error()),
 				}
 				return
 			}
@@ -1052,7 +1108,12 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			okCount++
 		}
 	}
-	d.appendLog("info", "ping", fmt.Sprintf("TCP 测速完成：%d/%d 个节点连通", okCount, len(results)))
+	for _, r := range results {
+		if r.Error != "" {
+			d.appendLog("warn", "ping", fmt.Sprintf("节点 #%d 测速失败：%s", r.ProfileID, r.Error))
+		}
+	}
+	d.appendLog("info", "ping", fmt.Sprintf("按协议测速完成：%d/%d 个节点响应（HY2/TUIC 为代理 HTTPS 请求；其他为 TCP 握手）", okCount, len(results)))
 	writeJSON(w, http.StatusOK, results)
 }
 

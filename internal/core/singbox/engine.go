@@ -82,8 +82,9 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 	}
 
 	inst, err := box.New(box.Options{
-		Context: runCtx,
-		Options: opts,
+		Context:           runCtx,
+		Options:           opts,
+		PlatformLogWriter: platformDiagnostics{sink: e.logSink},
 	})
 	if err != nil {
 		cancel()
