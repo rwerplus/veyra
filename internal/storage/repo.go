@@ -682,7 +682,7 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
-	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
+	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" && s.VisualStyle != "aurora" {
 		s.VisualStyle = "modern"
 	}
 	NormalizeInterfaceFont(&s)
@@ -722,7 +722,7 @@ func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
 	s.AdBlockDomains = domains
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
-	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" {
+	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" && s.VisualStyle != "aurora" {
 		s.VisualStyle = "modern"
 	}
 	NormalizeInterfaceFont(&s)

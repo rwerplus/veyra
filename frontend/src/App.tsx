@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Activity, ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleAlert,
   Command, Ellipsis, LogOut, GitBranch, Globe2, Layers3, ListFilter, Monitor, Network, PanelLeft, Power, RefreshCw, Router, Server,
-  Settings2, Shield, Terminal, Wrench, HardDriveDownload, DatabaseBackup,
+  Settings2, Shield, Terminal, Wrench, HardDriveDownload, DatabaseBackup, Minus, Square, Copy, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
@@ -19,9 +19,11 @@ import brandIdle from "@/assets/app-disconnected.png"
 import brandConnecting from "@/assets/app-connecting.png"
 
 const nav = [
-  {label:"工作台",items:[{id:"nodes",label:"代理节点",icon:Server},{id:"subscriptions",label:"订阅管理",icon: Layers3},{id:"groups",label:"代理组",icon:Network},{id:"rules",label:"路由规则",icon:GitBranch},{id:"overrides",label:"覆写配置",icon:ListFilter}]},
-  {label:"监测与工具",items:[{id:"connections",label:"连接监控",icon:Activity},{id:"logs",label:"运行日志",icon:Terminal},{id:"tools",label:"实用工具",icon:Wrench}]},
-  {label:"系统",items:[{id:"cores",label:"内核管理",icon:Router},{id:"settings",label:"系统设置",icon:Settings2},{id:"updates",label:"客户端更新",icon:HardDriveDownload},{id:"backups",label:"本地备份",icon:DatabaseBackup}]}
+  {label:"连接工作台",id:"nodes",icon:Server,items:[{id:"nodes",label:"代理节点"}]},
+  {label:"订阅管理",id:"subscriptions",icon:Layers3,items:[{id:"subscriptions",label:"订阅管理"}]},
+  {label:"路由策略",id:"groups",icon:GitBranch,items:[{id:"groups",label:"代理组与覆写"},{id:"rules",label:"路由规则"}]},
+  {label:"连接监控",id:"connections",icon:Activity,items:[{id:"connections",label:"实时连接"},{id:"logs",label:"运行日志"},{id:"tools",label:"诊断工具"}]},
+  {label:"系统设置",id:"settings",icon:Settings2,items:[{id:"settings",label:"常规与外观"},{id:"cores",label:"内核管理"},{id:"updates",label:"客户端更新"},{id:"backups",label:"本地备份"}]},
 ]
 const accents:Record<string,[string,string]> = {
   cyan:["#087c93","#52c9db"],emerald:["#087a51","#55ce9e"],violet:["#7043c5","#b399f5"],
@@ -39,7 +41,7 @@ function useAppearance(s:Snapshot|null){
     const dark=settings?.theme_mode==="dark"||(!settings||settings.theme_mode==="system")&&systemDark
     const el=document.documentElement
     el.classList.toggle("dark",dark)
-    el.dataset.style=["classic","glass","modern"].includes(settings?.visual_style??"")?settings!.visual_style:"modern"
+    el.dataset.style=["classic","glass","modern","aurora"].includes(settings?.visual_style??"")?settings!.visual_style:"modern"
     el.dataset.motion=settings?.reduce_motion?"reduced":"normal"
     el.style.fontSize=`${14*Math.max(1,Math.min(1.5,(settings?.text_scale_percent||100)/100))}px`
     const accent=(accents[settings?.accent_color||"cyan"]||accents.cyan)[dark?1:0]
@@ -141,6 +143,29 @@ function BrandImage({snapshot,pending}:{snapshot:Snapshot|null;pending:string}){
   const asset=pending==="连接节点"?brandConnecting:!active?brandIdle:latency>0&&latency<120?brandFast:latency>=260?brandSlow:brandNormal
   return <img src={asset} alt="" className={cn("brand-image",(!verified||snapshot?.settings.colorful_logo===false)&&"monochrome")}/>
 }
+function WindowChrome({title,verified,onError}:{title:string;verified:boolean;onError:(s:string)=>void}){
+  const [maximized,setMaximized]=useState(false)
+  const sync=useCallback(async()=>{
+    try {if(window.runtime?.WindowIsMaximised)setMaximized(await window.runtime.WindowIsMaximised())} catch {/* A failed read must not invent a maximized state. */}
+  },[])
+  useEffect(()=>{
+    void sync()
+    const timer=window.setInterval(()=>void sync(),1500)
+    window.addEventListener("resize",sync);window.addEventListener("focus",sync)
+    return()=>{window.clearInterval(timer);window.removeEventListener("resize",sync);window.removeEventListener("focus",sync)}
+  },[sync])
+  const minimize=()=>{if(window.runtime?.WindowMinimise)window.runtime.WindowMinimise();else onError("桌面窗口控制尚未就绪")}
+  const maximize=()=>{if(window.runtime?.WindowToggleMaximise){window.runtime.WindowToggleMaximise();window.setTimeout(()=>void sync(),140)}else onError("桌面窗口控制尚未就绪")}
+  return <header className="workspace-top window-chrome">
+    <div className="chrome-drag" onDoubleClick={maximize} data-testid="window-drag"><strong className="chrome-product">Veyra</strong><ChevronRight className="size-3.5"/><span className="chrome-page">{title}</span></div>
+    <span className="local-indicator"><span className={cn("status-dot",verified&&"online")}/>{verified?"本地 IPC":"状态未知"}</span>
+    <div className="window-controls" aria-label="窗口控制">
+      <button type="button" title="最小化" aria-label="最小化" onClick={minimize}><Minus/></button>
+      <button type="button" title={maximized?"还原窗口":"最大化"} aria-label={maximized?"还原窗口":"最大化"} onClick={maximize}>{maximized?<Copy/>:<Square/>}</button>
+      <button type="button" className="window-close" title="关闭窗口" aria-label="关闭窗口" onClick={()=>void invoke("CloseWindow").catch(e=>onError(errorText(e)))}><X/></button>
+    </div>
+  </header>
+}
 export function App(){
   const [snapshot,setSnapshot]=useState<Snapshot|null>(null)
   const [loadError,setLoadError]=useState("")
@@ -185,23 +210,26 @@ export function App(){
     catch(e){setNotice(errorText(e));await refresh();return false}
     finally{busy.current=false;setPending("")}
   }
+  const activeSection=nav.find(section=>section.items.some(item=>item.id===page))||nav[0]
+  const title=activeSection.items.find(item=>item.id===page)?.label||activeSection.label
   return <div className={cn("app-shell",collapsed&&"collapsed")}>
+    <WindowChrome title={title} verified={snapshot?.status_verified===true} onError={setNotice}/>
     <aside className="sidebar">
       <div className="brand"><div className="brand-mark"><BrandImage snapshot={snapshot} pending={pending}/></div><div className="brand-copy"><strong>Veyra<span>.</span></strong><small>PROXY WORKSPACE</small></div><Button variant="ghost" size="icon-sm" className="collapse-control" aria-label={collapsed?"展开侧栏":"收起侧栏"} title={collapsed?"展开侧栏":"收起侧栏"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight/>:<PanelLeft/>}</Button></div>
       <nav className="nav-scroll" aria-label="应用导航">
-        {nav.map(section=><div key={section.label} className="nav-section"><p>{section.label}</p>{section.items.map(item=>{
-          const badge=item.id==="nodes"?snapshot?.profiles.length:item.id==="connections"?snapshot?.status.active_conns:undefined
-          return <button key={item.id} type="button" title={item.label} aria-current={page===item.id?"page":undefined} aria-label={item.label} className={cn("nav-item",page===item.id&&"active")} onClick={()=>setPage(item.id)}><item.icon aria-hidden/><span>{item.label}</span>{badge!==undefined&&badge>0&&<small>{badge}</small>}</button>
-        })}</div>)}
+        <div className="nav-section">{nav.map(section=>{
+          const badge=section.id==="nodes"?snapshot?.profiles.length:section.id==="connections"?snapshot?.status.active_conns:undefined
+          return <button key={section.id} type="button" title={section.label} aria-current={activeSection.id===section.id?"page":undefined} aria-label={section.label} className={cn("nav-item",activeSection.id===section.id&&"active")} onClick={()=>setPage(section.id)}><section.icon aria-hidden/><span>{section.label}</span>{badge!==undefined&&badge>0&&<small>{badge}</small>}</button>
+        })}</div>
       </nav>
       <div className="sidebar-footer"><span className="footer-logo"><Command/></span><div><strong>{snapshot?.app_version||"Veyra"}</strong><small>{snapshot?.status_verified?"本地服务已连接":"等待本地服务"}</small></div><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="应用操作"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start"><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("刷新状态",()=>invoke("RefreshAll"))}}><RefreshCw/>刷新状态</DropdownMenuItem><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("退出 Veyra",()=>invoke("Quit"))}}><LogOut/>退出 Veyra</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
     </aside>
     <main className="main-shell">
-      <div className="workspace-top"><span><span className="workspace-crumb">工作区</span><ChevronRight className="size-3.5"/><strong>{nav.flatMap(n=>n.items).find(i=>i.id===page)?.label||"代理节点"}</strong></span><span className="local-indicator"><span className={cn("status-dot",snapshot?.status_verified&&"online")}/>{snapshot?.status_verified?"本地 IPC":"状态未知"}</span></div>
       {snapshot?<NetworkBar snapshot={snapshot} pending={pending} run={run} selectedId={selectedId}/>:<UnavailableNetworkBar/>}
       {(notice||snapshot?.status_error||loadError)&&<div role="alert" className="alert-banner"><CircleAlert className="size-4 shrink-0"/><span>{notice||snapshot?.status_error||loadError}</span><Button variant="ghost" size="sm" onClick={()=>{setNotice("");void refresh()}}>刷新</Button></div>}
       {pending&&<div role="status" className="pending-bar"><span/><small>{pending}…</small></div>}
       <div className="workspace-scroll">
+        {activeSection.items.length>1&&<nav className="section-tabs" aria-label="当前工作区">{activeSection.items.map(item=><button type="button" key={item.id} aria-current={page===item.id?"page":undefined} className={cn("section-tab",page===item.id&&"active")} onClick={()=>setPage(item.id)}>{item.label}</button>)}</nav>}
         {!snapshot?<div className="loading-view"><div className="empty-icon"><Server/></div><h2>正在连接本地服务</h2><p>{loadError||"等待守护进程返回实际状态。"}</p><Button variant="outline" onClick={()=>void refresh()}><RefreshCw/>重试</Button></div>:page==="nodes"?<NodesPage snapshot={snapshot} run={run} pending={!!pending} onNavigate={setPage} selectedId={selectedId||snapshot.status.active_profile_id||snapshot.settings.active_profile_id} setSelectedId={setSelectedId}/>:<div className="management-content"><ManagementPage page={page} snapshot={snapshot} refresh={refresh}/></div>}
       </div>
     </main>

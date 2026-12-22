@@ -105,7 +105,7 @@ type GlobalSettings struct {
 	LANUsername            string   `json:"lan_username"`
 	LANPassword            string   `json:"lan_password"`
 	ThemeMode              string   `json:"theme_mode"`   // "system" | "light" | "dark"
-	VisualStyle            string   `json:"visual_style"` // classic | modern | glass
+	VisualStyle            string   `json:"visual_style"` // classic | modern | glass | aurora
 	ReduceMotion           bool     `json:"reduce_motion"`
 	AccentColor            string   `json:"accent_color"`
 	TextScalePercent       int      `json:"text_scale_percent"`

@@ -88,8 +88,23 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 	}
 	initial := b.store.Snapshot()
 	var domOnce sync.Once
+	closeToTray := func(wctx context.Context) bool {
+		if quitting.Load() {
+			return false
+		}
+		s := b.store.Snapshot()
+		if s.Settings.MinimizeToTrayOnClose && !s.Settings.DisableTray && availableTray() {
+			hidden.Store(true)
+			b.store.SetVisible(false)
+			wruntime.WindowHide(wctx)
+			return true
+		}
+		quitting.Store(true)
+		return false
+	}
 	return wails.Run(&options.App{
 		Title: "Veyra", Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640,
+		Frameless:                true,
 		BackgroundColour:         options.NewRGB(18, 23, 34),
 		AssetServer:              &assetserver.Options{Assets: frontend.Assets, Middleware: strictAssets},
 		Bind:                     []interface{}{b},
@@ -101,6 +116,11 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 			quit := func() { quitting.Store(true); wruntime.Quit(wctx) }
 			b.hostMu.Lock()
 			b.quit = quit
+			b.closeWindow = func() {
+				if !closeToTray(wctx) {
+					quit()
+				}
+			}
 			b.emit = func(name string, value any) {
 				if value == nil {
 					wruntime.EventsEmit(wctx, name)
@@ -223,20 +243,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 				}()
 			})
 		},
-		OnBeforeClose: func(wctx context.Context) bool {
-			if quitting.Load() {
-				return false
-			}
-			s := b.store.Snapshot()
-			if s.Settings.MinimizeToTrayOnClose && !s.Settings.DisableTray && availableTray() {
-				hidden.Store(true)
-				b.store.SetVisible(false)
-				wruntime.WindowHide(wctx)
-				return true
-			}
-			quitting.Store(true)
-			return false
-		},
+		OnBeforeClose: closeToTray,
 		OnShutdown: func(_ context.Context) {
 			quitting.Store(true)
 			closeTray()

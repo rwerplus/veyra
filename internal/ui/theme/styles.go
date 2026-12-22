@@ -20,7 +20,7 @@ const (
 
 func NormalizeStyle(raw string) Style {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "glass", "frosted":
+	case "glass", "frosted", "aurora":
 		return StyleGlass
 	case "modern", "soft", "mica":
 		return StyleModern

@@ -54,6 +54,10 @@ public static class VeyraWindowCapture {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr dc, uint flags);
+    [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd,int cmd);
 }
 '@
         $rect=New-Object VeyraWindowCapture+RECT
@@ -71,8 +75,54 @@ public static class VeyraWindowCapture {
     }catch{
         "Native screenshot could not be obtained on hosted Windows; rendered browser screenshots remain separate visual evidence." | Set-Content (Join-Path $Report "react-native-capture.txt")
     }
-    "Actual packaged Wails window and authenticated first React snapshot verified; local network remained off. Native interactive click-through and real device TUN are separate gates." | Set-Content (Join-Path $Report "react-native-window-result.txt")
-    [void]$gui.CloseMainWindow()
+    # The named controls are real WebView2 accessibility elements. When
+    # the hosted desktop exposes them, invoke them and read actual HWND state
+    # rather than treating browser fixture calls as native window tests.
+    $nativeControls="native accessibility buttons unavailable; browser interaction coverage only"
+    $root=$null
+    function Find-WindowButton([string]$Name) {
+        try {
+            $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$Name)
+            $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+        } catch { $null }
+    }
+    function Wait-WindowCondition([scriptblock]$Predicate) {
+        $until=(Get-Date).AddSeconds(5)
+        do {
+            if (& $Predicate) {return $true}
+            Start-Sleep -Milliseconds 150
+        } while ((Get-Date) -lt $until)
+        return $false
+    }
+    try{
+        Add-Type -AssemblyName UIAutomationClient
+        Add-Type -AssemblyName UIAutomationTypes
+        $handle=$gui.MainWindowHandle
+        $root=[System.Windows.Automation.AutomationElement]::FromHandle($handle)
+        [void](Wait-WindowCondition { $null -ne (Find-WindowButton "最大化") })
+    }catch{
+        $root=$null
+    }
+    if($root -and ($maximize=Find-WindowButton "最大化")){
+        $maximize.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if(-not (Wait-WindowCondition {[VeyraWindowCapture]::IsZoomed($handle)})){throw "Custom maximize did not change native window state"}
+        if(-not (Wait-WindowCondition {$null -ne (Find-WindowButton "还原窗口")})){throw "Custom restore label not synchronized with native window"}
+        (Find-WindowButton "还原窗口").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if(-not (Wait-WindowCondition {-not [VeyraWindowCapture]::IsZoomed($handle)})){throw "Custom restore did not restore native window state"}
+        $minimize=Find-WindowButton "最小化"
+        if(-not $minimize){throw "Custom minimize control missing"}
+        $minimize.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if(-not (Wait-WindowCondition {[VeyraWindowCapture]::IsIconic($handle)})){throw "Custom minimize did not minimize native window"}
+        [void][VeyraWindowCapture]::ShowWindow($handle,9)
+        if(-not (Wait-WindowCondition {-not [VeyraWindowCapture]::IsIconic($handle)})){throw "Test could not restore window"}
+        if(-not (Wait-WindowCondition {$null -ne (Find-WindowButton "关闭窗口")})){throw "Custom close control missing"}
+        (Find-WindowButton "关闭窗口").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        if(-not (Wait-WindowCondition {$gui.HasExited -or -not [VeyraWindowCapture]::IsWindowVisible($handle)})){throw "Custom close neither hid nor closed window"}
+        $nativeControls="custom maximize, restore, minimize and close verified against actual HWND state"
+    }else{
+        [void]$gui.CloseMainWindow()
+    }
+    "Actual packaged Wails window and authenticated first React snapshot verified; local network remained off. $nativeControls. Real device TUN is a separate gate." | Set-Content (Join-Path $Report "react-native-window-result.txt")
     # Default tray behavior may hide instead of terminate. CI never enabled a
     # core, verified 'ctl stop', and cleans up only our unique unpacked copy.
     $gui.WaitForExit(3500) | Out-Null

@@ -68,7 +68,7 @@ export interface Snapshot {
   logs:LogEntry[]; download_series:number[]; upload_series:number[]; visible:boolean; last_error:string;
 }
 const METHODS = new Set([
-  "Snapshot","Quit","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","SetVisible","DismissError",
+  "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","SetVisible","DismissError",
   "StartProfile","StopCore","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
@@ -80,6 +80,9 @@ const METHODS = new Set([
 ])
 type NamedBridge = Record<string, (...args: unknown[]) => Promise<unknown>>
 type Runtime = {
+  WindowMinimise?: ()=>void;
+  WindowToggleMaximise?: ()=>void;
+  WindowIsMaximised?: ()=>Promise<boolean>;
   EventsOn?: (name:string,callback:(...args:unknown[])=>void)=>void|(()=>void);
   EventsOff?: (...names:string[])=>void;
 }

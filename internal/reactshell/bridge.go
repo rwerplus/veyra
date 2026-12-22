@@ -78,6 +78,7 @@ type Bridge struct {
 	openJSON    func() (string, error)
 	saveJSON    func(string, string) (string, error)
 	quit        func()
+	closeWindow func()
 	caps        Capabilities
 }
 
@@ -460,6 +461,18 @@ func (b *Bridge) NativeJSON(kind, raw string) (string, error) {
 func (b *Bridge) Quit() error {
 	b.hostMu.RLock()
 	f := b.quit
+	b.hostMu.RUnlock()
+	if f == nil {
+		return errors.New("桌面窗口尚未就绪")
+	}
+	f()
+	return nil
+}
+
+// CloseWindow follows the native window close policy, including close-to-tray.
+func (b *Bridge) CloseWindow() error {
+	b.hostMu.RLock()
+	f := b.closeWindow
 	b.hostMu.RUnlock()
 	if f == nil {
 		return errors.New("桌面窗口尚未就绪")

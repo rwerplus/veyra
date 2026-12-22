@@ -29,13 +29,13 @@ function fixture(theme="dark",style="modern",scale=120,running=true):Snapshot {
 }
 async function setup(page:Page,state:Snapshot){
  await page.addInitScript((initial)=>{
-  const qa={snapshot:initial,calls:[] as Array<{method:string;args:unknown[]}>,rejectTUN:false}
+  const qa={snapshot:initial,calls:[] as Array<{method:string;args:unknown[]}>,rejectTUN:false,maximized:false}
   const listeners=new Map<string,Set<(...args:unknown[])=>void>>()
   const emit=()=>{for(const f of listeners.get("veyra:state")??[])f(qa.snapshot)}
   const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
   const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
   const bridge:Record<string,(...args:any[])=>Promise<any>>={
-   Snapshot:async()=>clone(),RefreshAll:async()=>clone(),SetVisible:async()=>undefined,
+   Snapshot:async()=>clone(),RefreshAll:async()=>clone(),SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
    FontFamilies:async()=>{record("FontFamilies",[]);return ["Arial","Segoe UI","思源黑体 SC"]},
    SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean})=>{
     record("SetProxyMode",[req]);
@@ -51,7 +51,7 @@ async function setup(page:Page,state:Snapshot){
    UpdateSettings:async(next:any)=>{record("UpdateSettings",[next]);qa.snapshot.settings=next;emit()},
    DismissError:async()=>{},
   }
-  Object.assign(window,{go:{reactshell:{Bridge:bridge}},runtime:{EventsOn:(name:string,fn:(...args:unknown[])=>void)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name)!.add(fn);return()=>listeners.get(name)?.delete(fn)},EventsOff:(name:string)=>listeners.delete(name)},__veyraQA:qa})
+  Object.assign(window,{go:{reactshell:{Bridge:bridge}},runtime:{WindowMinimise:()=>record("WindowMinimise",[]),WindowToggleMaximise:()=>{qa.maximized=!qa.maximized;record("WindowToggleMaximise",[])},WindowIsMaximised:async()=>qa.maximized,EventsOn:(name:string,fn:(...args:unknown[])=>void)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name)!.add(fn);return()=>listeners.get(name)?.delete(fn)},EventsOff:(name:string)=>listeners.delete(name)},__veyraQA:qa})
  },state)
  await page.goto("/")
 }
@@ -94,12 +94,16 @@ test("real named bridge actions and failed TUN never fake state",async({page})=>
  await expect(tun).toHaveAttribute("aria-checked","false")
  await expect(page.getByText("测试：TUN 权限不足",{exact:false}).first()).toBeVisible()
 })
-for(const [theme,style] of [["dark","modern"],["light","modern"],["dark","glass"]]){
+for(const [theme,style] of [["dark","modern"],["light","modern"],["dark","glass"],["light","glass"],["dark","aurora"],["light","aurora"]]){
  test(`visual reference ${theme} ${style}`,async({page},info)=>{
   await page.setViewportSize({width:1220,height:780})
   await setup(page,fixture(theme,style))
   await inViewport(page.getByRole("switch",{name:"TUN 模式"}).first(),page)
   await expect(page.getByText("香港 · 测试节点",{exact:true}).first()).toBeVisible()
+  if(style==="glass"||style==="aurora"){
+   await expect.poll(async()=>{const a=await page.locator(".sidebar").boundingBox();const b=await page.locator(".network-header").boundingBox();return a&&b?Math.abs(a.y-b.y):100}).toBeLessThanOrEqual(1)
+   await expect.poll(()=>page.locator(".sidebar").evaluate(el=>getComputedStyle(el).backdropFilter)).not.toBe("none")
+  }
   await page.screenshot({path:info.outputPath(`workbench-${theme}-${style}.png`),animations:"disabled",fullPage:false})
  })
 }
@@ -116,8 +120,35 @@ test("installed font selection uses host list and persists full-app scaling",asy
  const slider=page.getByRole("slider").first()
  await slider.focus()
  await slider.press("End")
+ await page.getByRole("button",{name:"极光玻璃",exact:true}).click()
  await page.getByRole("button",{name:"保存设置",exact:true}).click()
+ await expect.poll(()=>page.evaluate(()=>document.documentElement.dataset.style)).toBe("aurora")
  await expect.poll(()=>page.evaluate(()=>{const c=(window as any).__veyraQA.calls.filter((x:any)=>x.method==="UpdateSettings").at(-1);return c?.args[0]?.ui_font_family})).toBe("Segoe UI")
  await expect.poll(()=>page.evaluate(()=>document.documentElement.style.getPropertyValue("--interface-font"))).toContain("Segoe UI")
  await expect.poll(()=>page.evaluate(()=>parseFloat(getComputedStyle(document.documentElement).fontSize))).toBe(21)
+})
+
+test("custom title bar binds window actions and routes related pages",async({page})=>{
+ await page.setViewportSize({width:960,height:640})
+ await setup(page,fixture("dark","glass",150))
+ const chrome=page.locator(".window-chrome")
+ await inViewport(chrome.getByRole("button",{name:"最小化",exact:true}),page)
+ await inViewport(chrome.getByRole("button",{name:"最大化",exact:true}),page)
+ await inViewport(chrome.getByRole("button",{name:"关闭窗口",exact:true}),page)
+ expect(await page.getByTestId("window-drag").evaluate(el=>getComputedStyle(el).getPropertyValue("--wails-draggable").trim())).toBe("drag")
+ await chrome.getByRole("button",{name:"最小化",exact:true}).click()
+ await chrome.getByRole("button",{name:"最大化",exact:true}).click()
+ await expect(chrome.getByRole("button",{name:"还原窗口",exact:true})).toBeVisible()
+ await chrome.getByRole("button",{name:"还原窗口",exact:true}).click()
+ await expect(chrome.getByRole("button",{name:"最大化",exact:true})).toBeVisible()
+ await chrome.getByRole("button",{name:"关闭窗口",exact:true}).click()
+ expect(await page.evaluate(()=> (window as any).__veyraQA.calls.filter((c:any)=>["WindowMinimise","WindowToggleMaximise","CloseWindow"].includes(c.method)).map((c:any)=>c.method))).toEqual(["WindowMinimise","WindowToggleMaximise","WindowToggleMaximise","CloseWindow"])
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ const sub=page.getByRole("navigation",{name:"当前工作区"})
+ await expect(sub.getByRole("button",{name:"内核管理",exact:true})).toBeVisible()
+ await expect(sub.getByRole("button",{name:"客户端更新",exact:true})).toBeVisible()
+ await expect(sub.getByRole("button",{name:"本地备份",exact:true})).toBeVisible()
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ await expect(sub.getByRole("button",{name:"代理组与覆写",exact:true})).toBeVisible()
+ await expect(sub.getByRole("button",{name:"路由规则",exact:true})).toBeVisible()
 })
