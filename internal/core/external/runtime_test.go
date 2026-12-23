@@ -60,7 +60,7 @@ func TestNativeChildEnvironmentAndVersion(t *testing.T) {
 	if strings.Contains(env, "unsafe") || !strings.Contains(env, "XRAY_LOCATION_ASSET=") {
 		t.Fatal("unexpected environment")
 	}
-	if !versionMatches("Xray 26.11.9 (arch)", "v26.12.22") || versionMatches("Xray 26.11.90", "v26.12.22") {
+	if !versionMatches("Xray 26.12.22 (arch)", "v26.12.22") || versionMatches("Xray 26.12.220", "v26.12.22") {
 		t.Fatal("version mismatch")
 	}
 }
