@@ -52,8 +52,8 @@ export function Choice({value,onChange,options,disabled=false}:{value:string,onC
   // Radix prohibits empty item values; map all options through stable indices.
   const i=options.findIndex(o=>o.value===value)
   return <Select value={i<0?"unlisted":String(i)} disabled={disabled} onValueChange={v=>{if(v!=="unlisted")onChange(options[Number(v)].value)}}>
-  <SelectTrigger className="w-full"><SelectValue placeholder={value||"请选择"}/></SelectTrigger>
-  <SelectContent>{i<0&&<SelectItem value="unlisted">{value||"请选择"}</SelectItem>}{options.map((o,j)=><SelectItem key={j} value={String(j)}>{o.label}</SelectItem>)}</SelectContent></Select>
+  <SelectTrigger className="w-full min-w-0"><SelectValue placeholder={value||"请选择"}/></SelectTrigger>
+  <SelectContent position="popper" className="max-h-72">{i<0&&<SelectItem value="unlisted">{value||"请选择"}</SelectItem>}{options.map((o,j)=><SelectItem key={j} value={String(j)}>{o.label}</SelectItem>)}</SelectContent></Select>
 }
 export function Toggle({value,onChange,disabled=false}:{value:boolean,onChange:(v:boolean)=>void,disabled?:boolean}) {
  return <Switch checked={value} disabled={disabled} onCheckedChange={onChange}/>

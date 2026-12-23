@@ -3,23 +3,19 @@ set -euo pipefail
 
 mkdir -p dist
 
-BUILD_TAGS="with_clash_api"
-if [[ "${1:-}" == "--full" ]]; then
+if [[ "${1:-}" == "--legacy" ]]; then
   BUILD_TAGS="with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api"
-  echo "[Veyra] Building Windows .exe with full protocol tags (${BUILD_TAGS})..."
+  echo "[Veyra] Building legacy Windows .exe (${BUILD_TAGS})..."
 else
-  echo "[Veyra] Building standard pure-Go Windows .exe (no console window)..."
+  echo "[Veyra] Building React frontend (frontend/dist)..."
+  (cd frontend && ([ -d node_modules ] || npm ci --ignore-scripts --no-fund --no-audit) && npm run build)
+  BUILD_TAGS="with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api,reactui,desktop,production"
+  echo "[Veyra] Building React Windows .exe (${BUILD_TAGS})..."
 fi
 
-if [[ -n "$BUILD_TAGS" ]]; then
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-    -tags "$BUILD_TAGS" \
-    -trimpath -ldflags "-s -w -H=windowsgui" \
-    -o dist/veyra.exe ./cmd/veyra
-else
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
-    -trimpath -ldflags "-s -w -H=windowsgui" \
-    -o dist/veyra.exe ./cmd/veyra
-fi
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build \
+  -tags "$BUILD_TAGS" \
+  -trimpath -ldflags "-s -w -H=windowsgui" \
+  -o dist/veyra.exe ./cmd/veyra
 
 ls -lh dist/veyra.exe

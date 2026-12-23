@@ -149,7 +149,7 @@ func DefaultSettings() GlobalSettings {
 		ThemeMode:              "dark",
 		VisualStyle:            "modern",
 		AccentColor:            "cyan",
-		TextScalePercent:       120,
+		TextScalePercent:       100,
 		UIFontMode:             "system",
 		ColorfulLogo:           true,
 		ExpertMode:             false,
@@ -184,7 +184,7 @@ func DefaultSettings() GlobalSettings {
 // NormalizeTextScale keeps persisted and older settings in a readable range.
 func NormalizeTextScale(percent int) int {
 	if percent == 0 {
-		return 120
+		return 100
 	}
 	if percent < 100 {
 		return 100

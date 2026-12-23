@@ -416,7 +416,7 @@ func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
 		t.Fatalf("rendered font did not grow: before=%v after=%v", before, got)
 	}
 	saved, err := h.client.GetSettings(context.Background())
-	if err != nil || saved.TextScalePercent != 130 {
+	if err != nil || saved.TextScalePercent != 110 {
 		t.Fatalf("font setting not persisted: %+v %v", saved, err)
 	}
 	h.clickLabel(t, "恢复默认")
@@ -424,7 +424,7 @@ func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err = h.client.GetSettings(context.Background())
-	if err != nil || saved.TextScalePercent != 120 {
+	if err != nil || saved.TextScalePercent != 100 {
 		t.Fatalf("default scale not restored: %+v %v", saved, err)
 	}
 }

@@ -770,6 +770,7 @@ func (d *Daemon) handleGroups(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		d.reconcileActiveProfileSetting(ctx)
 		d.appendLog("info", "groups", fmt.Sprintf("已删除分组 #%d", id))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
@@ -816,6 +817,7 @@ func (d *Daemon) handleProfiles(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		d.reconcileActiveProfileSetting(ctx)
 		d.appendLog("info", "profiles", fmt.Sprintf("已删除节点 #%d", id))
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
@@ -1111,8 +1113,53 @@ func (d *Daemon) handleRouting(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
+func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID int64) {
+	if !d.engine.Running() || d.external.State().Kind != "" {
+		return
+	}
+	d.mu.RLock()
+	activeProf, activeRoute := d.activeProfile, d.activeRouting
+	d.mu.RUnlock()
+	if activeProf == nil || activeRoute == nil || (changedRoutingID > 0 && activeRoute.ID != changedRoutingID) {
+		return
+	}
+	settings, err := d.repo.LoadSettings(ctx)
+	if err != nil {
+		return
+	}
+	rules, err := d.repo.ListRoutingRules(ctx, activeRoute.ID)
+	if err != nil {
+		return
+	}
+	policy, allProfiles, err := d.readPolicyInput(ctx)
+	if err != nil {
+		return
+	}
+	rawJSON, err := builder.Build(builder.BuildInput{
+		Profile:        activeProf,
+		RoutingProfile: activeRoute,
+		RoutingRules:   rules,
+		Settings:       settings,
+		Policy:         policy,
+		PolicyProfiles: allProfiles,
+	})
+	if err != nil {
+		d.appendLog("warn", "routing", "路由规则已保存，但在线编译未通过："+singbox.DiagnosticReason(err.Error()))
+		return
+	}
+	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON); err != nil {
+		d.appendLog("warn", "routing", "路由规则已保存，将在下次重连时生效："+err.Error())
+		return
+	}
+	d.emitStatus(ctx)
+}
+
 func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	if r.Method != http.MethodGet {
+		d.policyMu.Lock()
+		defer d.policyMu.Unlock()
+	}
 	switch r.Method {
 	case http.MethodGet:
 		rid, _ := strconv.ParseInt(r.URL.Query().Get("routing_profile_id"), 10, 64)
@@ -1150,6 +1197,7 @@ func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			d.appendLog("info", "routing", fmt.Sprintf("已更新路由规则 %q (%s)", rule.Name, rule.Action))
+			d.reloadRunningRoutingRules(ctx, rule.RoutingProfileID)
 			writeJSON(w, http.StatusOK, rule)
 			return
 		}
@@ -1159,6 +1207,7 @@ func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.appendLog("info", "routing", fmt.Sprintf("已新增路由规则 %q (%s)", created.Name, created.Action))
+		d.reloadRunningRoutingRules(ctx, created.RoutingProfileID)
 		writeJSON(w, http.StatusOK, created)
 	case http.MethodDelete:
 		id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
@@ -1175,6 +1224,7 @@ func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.appendLog("info", "routing", fmt.Sprintf("已删除路由规则 #%d", id))
+		d.reloadRunningRoutingRules(ctx, 0)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")

@@ -99,8 +99,9 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 	if e != nil {
 		return nil, e
 	}
-	if typ != "hysteria2" && typ != "hy2" {
-		return nil, ImportIssue("当前 Clash 节点导入仅支持 Hysteria 2；其他协议请使用分享链接")
+	lowerType := strings.ToLower(strings.TrimSpace(typ))
+	if lowerType != "hysteria2" && lowerType != "hy2" {
+		return parseClashStandardNode(lowerType, fields, scalar)
 	}
 	for k := range fields {
 		switch k {
@@ -179,4 +180,310 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 	}
 	p.ConfigJSON, e = cfg.Marshal()
 	return p, e
+}
+
+func yamlStringSeq(n *yaml.Node) ([]string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	if n.Kind != yaml.SequenceNode {
+		return nil, ImportIssue("Clash 列表字段格式无效")
+	}
+	var out []string
+	for _, item := range n.Content {
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return nil, ImportIssue("Clash 列表元素必须为字符串")
+		}
+		if s := strings.TrimSpace(item.Value); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func yamlStringMap(n *yaml.Node) (map[string]string, error) {
+	if n == nil {
+		return nil, nil
+	}
+	m, err := yamlMap(n)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if v.Kind != yaml.ScalarNode {
+			return nil, ImportIssue("Clash 映射值必须为标量")
+		}
+		out[k] = v.Value
+	}
+	return out, nil
+}
+
+func parseClashTransportOpts(fields map[string]*yaml.Node, cfg *NodeConfig) error {
+	netType := strings.ToLower(strings.TrimSpace(cfg.Network))
+	if netType == "" {
+		netType = "tcp"
+	}
+	if netType == "h2" {
+		netType = "http"
+	}
+	cfg.Network = netType
+
+	if wsNode := fields["ws-opts"]; wsNode != nil {
+		wsMap, err := yamlMap(wsNode)
+		if err != nil {
+			return err
+		}
+		if p := wsMap["path"]; p != nil && p.Kind == yaml.ScalarNode {
+			cfg.Path = p.Value
+		}
+		if h := wsMap["headers"]; h != nil {
+			hdrs, err := yamlStringMap(h)
+			if err != nil {
+				return err
+			}
+			for hk, hv := range hdrs {
+				if strings.EqualFold(hk, "Host") {
+					cfg.Host = hv
+				}
+			}
+			if len(hdrs) > 0 {
+				cfg.Headers = hdrs
+			}
+		}
+	}
+	if grpcNode := fields["grpc-opts"]; grpcNode != nil {
+		grpcMap, err := yamlMap(grpcNode)
+		if err != nil {
+			return err
+		}
+		if sn := grpcMap["grpc-service-name"]; sn != nil && sn.Kind == yaml.ScalarNode {
+			cfg.ServiceName = sn.Value
+		}
+	}
+	if h2Node := fields["h2-opts"]; h2Node != nil {
+		h2Map, err := yamlMap(h2Node)
+		if err != nil {
+			return err
+		}
+		if p := h2Map["path"]; p != nil && p.Kind == yaml.ScalarNode {
+			cfg.Path = p.Value
+		}
+		if h := h2Map["host"]; h != nil {
+			hosts, err := yamlStringSeq(h)
+			if err != nil {
+				return err
+			}
+			if len(hosts) > 0 {
+				cfg.Host = hosts[0]
+			}
+		}
+	}
+	if httpNode := fields["http-opts"]; httpNode != nil {
+		httpMap, err := yamlMap(httpNode)
+		if err != nil {
+			return err
+		}
+		if p := httpMap["path"]; p != nil {
+			if p.Kind == yaml.ScalarNode {
+				cfg.Path = p.Value
+			} else if paths, err := yamlStringSeq(p); err == nil && len(paths) > 0 {
+				cfg.Path = paths[0]
+			}
+		}
+		if h := httpMap["headers"]; h != nil {
+			if hdrMap, err := yamlMap(h); err == nil {
+				for hk, hv := range hdrMap {
+					if strings.EqualFold(hk, "Host") {
+						if hv.Kind == yaml.ScalarNode {
+							cfg.Host = hv.Value
+						} else if hosts, err := yamlStringSeq(hv); err == nil && len(hosts) > 0 {
+							cfg.Host = hosts[0]
+						}
+					}
+				}
+			}
+		}
+	}
+	if realityNode := fields["reality-opts"]; realityNode != nil {
+		rMap, err := yamlMap(realityNode)
+		if err != nil {
+			return err
+		}
+		cfg.Reality = true
+		cfg.TLS = true
+		if pk := rMap["public-key"]; pk != nil && pk.Kind == yaml.ScalarNode {
+			cfg.RealityPubKey = pk.Value
+		}
+		if sid := rMap["short-id"]; sid != nil && sid.Kind == yaml.ScalarNode {
+			cfg.RealityShortID = sid.Value
+		}
+	}
+	return nil
+}
+
+func parseClashStandardNode(typ string, fields map[string]*yaml.Node, scalar func(string) (string, error)) (*storage.Profile, error) {
+	if fields["fingerprint"] != nil || fields["pinSHA256"] != nil || fields["ech-opts"] != nil || fields["ech"] != nil {
+		return nil, ImportIssue("Clash 证书指纹或 ECH 需要原生内核配置，禁止静默忽略")
+	}
+	host, err := scalar("server")
+	if err != nil {
+		return nil, err
+	}
+	host = strings.TrimSpace(host)
+	if host == "" || strings.ContainsAny(host, "/@?# []\r\n\t") {
+		return nil, ImportIssue("Clash 节点缺少有效服务器地址")
+	}
+	portStr, err := scalar("port")
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(portStr))
+	if err != nil || port < 1 || port > 65535 {
+		return nil, ImportIssue("Clash 节点端口无效")
+	}
+	name, _ := scalar("name")
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = fmt.Sprintf("%s:%d", host, port)
+	}
+	alpn, err := yamlStringSeq(fields["alpn"])
+	if err != nil {
+		return nil, err
+	}
+	skipVerify, err := scalar("skip-cert-verify")
+	if err != nil {
+		return nil, err
+	}
+	sniVal, _ := scalar("sni")
+	serverNameVal, _ := scalar("servername")
+	fpVal, _ := scalar("client-fingerprint")
+	tlsVal, _ := scalar("tls")
+	netVal, _ := scalar("network")
+
+	cfg := NodeConfig{
+		Network:     netVal,
+		SNI:         firstNonEmpty(sniVal, serverNameVal),
+		ALPN:        alpn,
+		Fingerprint: fpVal,
+		Insecure:    parseTruthy(skipVerify),
+		TLS:         parseTruthy(tlsVal),
+	}
+
+	switch typ {
+	case "vless":
+		uuid, _ := scalar("uuid")
+		if strings.TrimSpace(uuid) == "" {
+			return nil, ImportIssue("Clash VLESS 节点缺少 uuid")
+		}
+		flow, _ := scalar("flow")
+		cfg.UUID = strings.TrimSpace(uuid)
+		cfg.Flow = strings.TrimSpace(flow)
+		if err := parseClashTransportOpts(fields, &cfg); err != nil {
+			return nil, err
+		}
+		if cfg.TLS && cfg.SNI == "" {
+			cfg.SNI = host
+		}
+		return buildProfile("vless", name, host, port, cfg)
+
+	case "vmess":
+		uuid, _ := scalar("uuid")
+		if strings.TrimSpace(uuid) == "" {
+			return nil, ImportIssue("Clash VMess 节点缺少 uuid")
+		}
+		cipher, _ := scalar("cipher")
+		aidStr, _ := scalar("alterId")
+		aid, _ := strconv.Atoi(strings.TrimSpace(aidStr))
+		cfg.UUID = strings.TrimSpace(uuid)
+		cfg.AlterID = aid
+		cfg.Security = defaultStr(strings.TrimSpace(cipher), "auto")
+		if err := parseClashTransportOpts(fields, &cfg); err != nil {
+			return nil, err
+		}
+		if cfg.TLS && cfg.SNI == "" {
+			cfg.SNI = host
+		}
+		return buildProfile("vmess", name, host, port, cfg)
+
+	case "trojan":
+		pw, _ := scalar("password")
+		if pw == "" {
+			return nil, ImportIssue("Clash Trojan 节点缺少密码")
+		}
+		cfg.Password = pw
+		cfg.TLS = true
+		if err := parseClashTransportOpts(fields, &cfg); err != nil {
+			return nil, err
+		}
+		if cfg.SNI == "" {
+			cfg.SNI = host
+		}
+		return buildProfile("trojan", name, host, port, cfg)
+
+	case "ss":
+		if fields["plugin"] != nil {
+			return nil, ImportIssue("Clash Shadowsocks 插件节点请使用原生 Mihomo 内核")
+		}
+		cipher, _ := scalar("cipher")
+		pw, _ := scalar("password")
+		if strings.TrimSpace(cipher) == "" || pw == "" {
+			return nil, ImportIssue("Clash Shadowsocks 节点缺少加密方式或密码")
+		}
+		return buildProfile("ss", name, host, port, NodeConfig{
+			Method:   strings.TrimSpace(cipher),
+			Password: pw,
+		})
+
+	case "tuic":
+		uuid, _ := scalar("uuid")
+		pw, _ := scalar("password")
+		if strings.TrimSpace(uuid) == "" {
+			return nil, ImportIssue("Clash TUIC 节点缺少 uuid")
+		}
+		cc, _ := scalar("congestion-controller")
+		udpMode, _ := scalar("udp-relay-mode")
+		reduceRTT, _ := scalar("reduce-rtt")
+		zeroRTT, _ := scalar("fast-open")
+		cfg.UUID = strings.TrimSpace(uuid)
+		cfg.Password = pw
+		cfg.TLS = true
+		if cfg.SNI == "" {
+			cfg.SNI = host
+		}
+		cfg.CongestionControl = defaultStr(strings.TrimSpace(cc), "bbr")
+		cfg.UDPRelayMode = defaultStr(strings.TrimSpace(udpMode), "native")
+		cfg.ZeroRTT = parseTruthy(reduceRTT) || parseTruthy(zeroRTT)
+		return buildProfile("tuic", name, host, port, cfg)
+
+	case "socks5", "socks":
+		user, _ := scalar("username")
+		pw, _ := scalar("password")
+		return buildProfile("socks", name, host, port, NodeConfig{
+			Username: user,
+			Password: pw,
+			TLS:      cfg.TLS,
+			SNI:      cfg.SNI,
+			Insecure: cfg.Insecure,
+		})
+
+	case "http", "https":
+		user, _ := scalar("username")
+		pw, _ := scalar("password")
+		isTLS := typ == "https" || cfg.TLS
+		sni := cfg.SNI
+		if isTLS && sni == "" {
+			sni = host
+		}
+		return buildProfile("http", name, host, port, NodeConfig{
+			Username: user,
+			Password: pw,
+			TLS:      isTLS,
+			SNI:      sni,
+			Insecure: cfg.Insecure,
+		})
+
+	default:
+		return nil, ImportIssue("当前内嵌核心暂不支持该 Clash 节点协议类型")
+	}
 }

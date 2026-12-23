@@ -163,9 +163,9 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 							next.TextScalePercent = storage.NormalizeTextScale(percent + 10)
 							act.OnSaveSettings(next)
 						}
-						if vcomp.Button("恢复默认").Small().Ghost().Disabled(percent == 120).Clicked() && act.OnSaveSettings != nil {
+						if vcomp.Button("恢复默认").Small().Ghost().Disabled(percent == 100).Clicked() && act.OnSaveSettings != nil {
 							next := s
-							next.TextScalePercent = 120
+							next.TextScalePercent = 100
 							act.OnSaveSettings(next)
 						}
 					})

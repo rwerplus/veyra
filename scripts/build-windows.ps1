@@ -3,12 +3,28 @@
 # 如需启用 QUIC / Hysteria2 / TUIC / WireGuard / gVisor：.\scripts\build-windows.ps1 -FullTags
 
 param(
-    [switch]$FullTags
+    [switch]$FullTags,
+    [switch]$LegacyUI
 )
 
 $ErrorActionPreference = "Stop"
 
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
+$uiTags = "reactui,desktop,production"
+if ($LegacyUI) {
+    $uiTags = ""
+} else {
+    Write-Host "[Veyra] 正在构建前端界面 (frontend/dist)..." -ForegroundColor Cyan
+    Push-Location frontend
+    try {
+        if (-not (Test-Path "node_modules")) { npm ci --ignore-scripts --no-fund --no-audit }
+        npm run build
+        if ($LASTEXITCODE -ne 0) { throw "前端构建失败" }
+    } finally {
+        Pop-Location
+    }
+}
 
 $env:GOOS = "windows"
 $env:GOARCH = "amd64"
@@ -17,15 +33,13 @@ $env:CGO_ENABLED = "0"
 $ldflags = "-s -w -H=windowsgui"
 $args = @("build", "-trimpath", "-ldflags", $ldflags)
 
-if ($FullTags) {
-    Write-Host "[Veyra] 正在构建完整协议版 Windows 桌面程序 (with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api)..." -ForegroundColor Cyan
-    $args += @("-tags", "with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api")
-} else {
-    Write-Host "[Veyra] 正在构建标准纯 Go Windows 桌面程序..." -ForegroundColor Cyan
-    $args += @("-tags", "with_clash_api")
+$protoTags = "with_quic,with_utls,with_wireguard,with_gvisor,with_clash_api"
+if (-not $FullTags -and $LegacyUI) {
+    $protoTags = "with_clash_api"
 }
-
-$args += @("-o", "dist/veyra.exe", "./cmd/veyra")
+$allTags = if ($uiTags) { "$protoTags,$uiTags" } else { $protoTags }
+Write-Host "[Veyra] 正在构建 Windows 桌面程序 ($allTags)..." -ForegroundColor Cyan
+$args += @("-tags", $allTags, "-o", "dist/veyra.exe", "./cmd/veyra")
 
 & go @args
 
@@ -35,4 +49,4 @@ if ($LASTEXITCODE -ne 0) {
 
 $sizeMB = [math]::Round((Get-Item "dist/veyra.exe").Length / 1MB, 2)
 Write-Host "[Veyra] 构建成功：dist\veyra.exe ($sizeMB MB)" -ForegroundColor Green
-Write-Host "[Veyra] 直接双击 dist\veyra.exe 即可运行（无控制台黑框、自定义无边框窗口）。" -ForegroundColor Green
+Write-Host "[Veyra] 直接双击 dist\veyra.exe 即可运行。" -ForegroundColor Green

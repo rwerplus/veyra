@@ -124,10 +124,14 @@ func (d *Daemon) refreshSubscription(ctx context.Context, id int64) (result api.
 	}
 	parsed, errs := parser.ParseBatch(string(body))
 	parsed, errs = validateImportedProfiles(parsed, errs)
-	if len(parsed) == 0 || len(errs) > 0 {
+	var errMsgs []string
+	for _, itemErr := range errs {
+		errMsgs = append(errMsgs, itemErr.Error())
+	}
+	if len(parsed) == 0 {
 		msg := "订阅没有可用节点，旧配置未变更"
-		if len(errs) > 0 {
-			msg = fmt.Sprintf("订阅存在 %d 条错误，旧配置未变更：%s", len(errs), errs[0].Error())
+		if len(errMsgs) > 0 {
+			msg = fmt.Sprintf("订阅无可用节点（共 %d 条错误），旧配置未变更：%s", len(errMsgs), errMsgs[0])
 		}
 		return result, subError(422, msg)
 	}
@@ -152,9 +156,14 @@ func (d *Daemon) refreshSubscription(ctx context.Context, id int64) (result api.
 	if e != nil {
 		return result, subError(500, "订阅保存后读取分组失败")
 	}
-	d.appendLog("info", "sub", fmt.Sprintf("订阅分组 #%d 同步 %d 个节点", id, imported))
+	d.reconcileActiveProfileSetting(ctx)
+	if len(errMsgs) > 0 {
+		d.appendLog("warn", "sub", fmt.Sprintf("订阅分组 #%d 同步 %d 个节点，跳过 %d 项：%s", id, imported, len(errMsgs), errMsgs[0]))
+	} else {
+		d.appendLog("info", "sub", fmt.Sprintf("订阅分组 #%d 同步 %d 个节点", id, imported))
+	}
 	d.broadcast(api.DaemonEvent{Type: "profiles_changed"}, nil)
-	return api.UpdateSubResp{Group: *current, Imported: imported}, nil
+	return api.UpdateSubResp{Group: *current, Imported: imported, Errors: errMsgs}, nil
 }
 
 func subscriptionDue(g storage.Group, now, lastAttempt time.Time) bool {

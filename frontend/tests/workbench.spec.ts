@@ -3,7 +3,7 @@ import type {Snapshot} from "../src/bridge"
 
 // ONLY Playwright injects this fixture. The production bundle must use the
 // Wails host bridge and never contain demo state or fallback mock traffic.
-function fixture(theme="dark",style="modern",scale=120,running=true):Snapshot {
+function fixture(theme="dark",style="modern",scale=100,running=true):Snapshot {
  return {
   app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true},
   status:{running,active_profile_id:1,active_name:running?"香港 · 测试节点":"",active_protocol:running?"vless":"",active_address:"192.0.2.10:443",active_latency_ms:38,

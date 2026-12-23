@@ -206,17 +206,30 @@ func (d *Daemon) protectedProfileIDs(ctx context.Context) (map[int64]bool, error
 		return nil, err
 	}
 	protected := p.ReferencedProfileIDs()
-	s, err := d.repo.LoadSettings(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if s.ActiveProfileID > 0 {
-		protected[s.ActiveProfileID] = true
-	}
+	running := d.engine.Running()
 	d.mu.RLock()
-	if d.activeProfile != nil {
+	if running && d.activeProfile != nil {
 		protected[d.activeProfile.ID] = true
 	}
 	d.mu.RUnlock()
 	return protected, nil
+}
+
+// reconcileActiveProfileSetting clears or re-points settings.ActiveProfileID if
+// a stopped node was removed by deletion or subscription refresh.
+func (d *Daemon) reconcileActiveProfileSetting(ctx context.Context) {
+	s, err := d.repo.LoadSettings(ctx)
+	if err != nil || s.ActiveProfileID <= 0 {
+		return
+	}
+	if _, err := d.repo.GetProfile(ctx, s.ActiveProfileID); err == nil {
+		return
+	}
+	profiles, _ := d.repo.ListProfiles(ctx, 0)
+	if len(profiles) > 0 {
+		s.ActiveProfileID = profiles[0].ID
+	} else {
+		s.ActiveProfileID = 0
+	}
+	_ = d.repo.SaveSettings(ctx, s)
 }

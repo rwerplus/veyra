@@ -141,7 +141,7 @@ func TestLegacyUnsafeSettingsMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	s, err := r.LoadSettings(ctx)
-	if err != nil || s.AllowLAN || s.MixedListenAddr != "127.0.0.1" || s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled || s.TextScalePercent != 120 {
+	if err != nil || s.AllowLAN || s.MixedListenAddr != "127.0.0.1" || s.DNSLeakProtect || s.StrictRoute || s.TLSFragmentEnabled || s.TextScalePercent != 100 {
 		t.Fatalf("legacy settings not safely normalized: %+v %v", s, err)
 	}
 }
