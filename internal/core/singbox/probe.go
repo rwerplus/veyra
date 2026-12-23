@@ -45,7 +45,10 @@ func probeConfig(ctx context.Context, raw []byte, endpoint string) (int, error) 
 	return probeConfigTimeout(ctx, raw, endpoint, 7*time.Second)
 }
 func probeConfigTimeout(ctx context.Context, raw []byte, endpoint string, timeout time.Duration) (int, error) {
-	ctx, cancel := context.WithTimeout(include.Context(ctx), timeout)
+	// The configured transfer deadline begins after initialization; allow
+	// bounded setup time rather than consuming all of the network budget
+	// while creating many temporary core instances.
+	ctx, cancel := context.WithTimeout(include.Context(ctx), timeout+5*time.Second)
 	defer cancel()
 	opts, err := builder.ParseAndValidate(ctx, raw)
 	if err != nil {

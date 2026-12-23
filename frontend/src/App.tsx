@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Activity, ArrowDownToLine, ArrowLeftRight, ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, CircleAlert,
-  Command, Ellipsis, LogOut, GitBranch, Globe2, Layers3, ListFilter, Monitor, Network, PanelLeft, Power, RefreshCw, Router, Server,
+  Ellipsis, LogOut, GitBranch, Globe2, Layers3, ListFilter, Monitor, Network, PanelLeft, Power, RefreshCw, Router, Server,
   Settings2, Shield, Terminal, Wrench, HardDriveDownload, DatabaseBackup, Minus, Square, Copy, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Switch } from "@/components/ui/switch"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
@@ -91,7 +90,7 @@ function NetworkBar({snapshot,pending,run,selectedId}:{snapshot:Snapshot;pending
       </div>
       <div className="connection-actions">
         {verified&&s.running&&<Button size="sm" variant="outline" disabled={!!pending} onClick={()=>void run("检测连接",()=>invoke("CheckConnection"))}>检测连接</Button>}
-        <span className="core-label"><span className={cn("status-dot",verified&&s.running&&"online")}/>{s.core_type||"内核待定"}{s.core_version&&<span className="core-version"> {s.core_version}</span>}</span>
+        {s.running&&<span className="core-label">{s.core_type}</span>}
         <Button className="connect-button" variant={s.running&&verified?"outline":"default"} disabled={!!pending||!canConnect} onClick={connect}><Power/>{s.running||s.core_external?"断开":"连接"}</Button>
       </div>
     </div>
@@ -106,12 +105,12 @@ function NetworkBar({snapshot,pending,run,selectedId}:{snapshot:Snapshot;pending
         </div>
         {!currentMode&&verified&&<span className="control-note">自定义 / 未提供模式</span>}
       </div>
-      <div className="access-control">
+      <div className="access-control" title={systemReason||"系统代理"}>
         <div className="access-icon"><Monitor/></div>
         <div className="access-text"><label htmlFor="system-proxy">系统代理</label><small>{systemReason||(s.system_proxy?"已接管":"未接管")}</small></div>
         <Switch id="system-proxy" aria-label="系统代理" checked={s.system_proxy} disabled={!!pending||!!systemReason} onCheckedChange={next=>void run("切换系统代理",()=>invoke("SetProxyMode",{system_proxy:next}))}/>
       </div>
-      <div className="access-control">
+      <div className="access-control" title={tunReason||"TUN 模式"}>
         <div className="access-icon"><Shield/></div>
         <div className="access-text"><label htmlFor="tun-mode">TUN 模式</label><small className={cn(s.tun_state==="restore_failed"&&"text-destructive")}>{tunReason||(s.tun_enabled?"已接管":"未接管")}</small></div>
         {s.tun_state==="restore_failed"&&verified?<Button size="sm" variant="outline" disabled={!!pending} onClick={()=>changeTun(false)}>恢复</Button>:<Switch id="tun-mode" aria-label="TUN 模式" checked={s.tun_enabled} disabled={!!pending||!!tunReason} onCheckedChange={changeTun}/>}
@@ -145,7 +144,7 @@ function BrandImage({snapshot,pending}:{snapshot:Snapshot|null;pending:string}){
   const asset=pending==="连接节点"?brandConnecting:!active?brandIdle:latency>0&&latency<120?brandFast:latency>=260?brandSlow:brandNormal
   return <img src={asset} alt="" className={cn("brand-image",(!verified||snapshot?.settings.colorful_logo===false)&&"monochrome")}/>
 }
-function WindowChrome({title,verified,onError}:{title:string;verified:boolean;onError:(s:string)=>void}){
+function WindowChrome({onError}:{onError:(s:string)=>void}){
   const [maximized,setMaximized]=useState(false)
   const sync=useCallback(async()=>{
     try {if(window.runtime?.WindowIsMaximised)setMaximized(await window.runtime.WindowIsMaximised())} catch {/* A failed read must not invent a maximized state. */}
@@ -159,8 +158,7 @@ function WindowChrome({title,verified,onError}:{title:string;verified:boolean;on
   const minimize=()=>{if(window.runtime?.WindowMinimise)window.runtime.WindowMinimise();else onError("桌面窗口控制尚未就绪")}
   const maximize=()=>{if(window.runtime?.WindowToggleMaximise){window.runtime.WindowToggleMaximise();window.setTimeout(()=>void sync(),140)}else onError("桌面窗口控制尚未就绪")}
   return <header className="workspace-top window-chrome">
-    <div className="chrome-drag" onDoubleClick={maximize} data-testid="window-drag"><strong className="chrome-product">Veyra</strong><ChevronRight className="size-3.5"/><span className="chrome-page">{title}</span></div>
-    <span className="local-indicator"><span className={cn("status-dot",verified&&"online")}/>{verified?"本地 IPC":"状态未知"}</span>
+    <div className="chrome-drag" onDoubleClick={maximize} data-testid="window-drag"><strong className="chrome-product">Veyra</strong></div>
     <div className="window-controls" aria-label="窗口控制">
       <button type="button" title="最小化" aria-label="最小化" onClick={minimize}><Minus/></button>
       <button type="button" title={maximized?"还原窗口":"最大化"} aria-label={maximized?"还原窗口":"最大化"} onClick={maximize}>{maximized?<Copy/>:<Square/>}</button>
@@ -174,6 +172,7 @@ export function App(){
   const [notice,setNotice]=useState("")
   const [pending,setPending]=useState("")
   const [page,setPage]=useState("nodes")
+  const [nodeGroup,setNodeGroup]=useState(0)
   const [collapsed,setCollapsed]=useState(false)
   const [selectedId,setSelectedId]=useState(0)
   const inFlight=useRef<Promise<void>|null>(null)
@@ -213,18 +212,17 @@ export function App(){
     finally{busy.current=false;setPending("")}
   }
   const activeSection=nav.find(section=>section.items.some(item=>item.id===page))||nav[0]
-  const title=activeSection.items.find(item=>item.id===page)?.label||activeSection.label
   return <div className={cn("app-shell",collapsed&&"collapsed")}>
-    <WindowChrome title={title} verified={snapshot?.status_verified===true} onError={setNotice}/>
+    <WindowChrome onError={setNotice}/>
     <aside className="sidebar">
-      <div className="brand"><div className="brand-mark"><BrandImage snapshot={snapshot} pending={pending}/></div><div className="brand-copy"><strong>Veyra<span>.</span></strong><small>PROXY WORKSPACE</small></div><Button variant="ghost" size="icon-sm" className="collapse-control" aria-label={collapsed?"展开侧栏":"收起侧栏"} title={collapsed?"展开侧栏":"收起侧栏"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight/>:<PanelLeft/>}</Button></div>
+      <div className="brand"><div className="brand-mark"><BrandImage snapshot={snapshot} pending={pending}/></div><div className="brand-copy"><strong>Veyra<span>.</span></strong></div><Button variant="ghost" size="icon-sm" className="collapse-control" aria-label={collapsed?"展开侧栏":"收起侧栏"} title={collapsed?"展开侧栏":"收起侧栏"} onClick={()=>setCollapsed(!collapsed)}>{collapsed?<ChevronRight/>:<PanelLeft/>}</Button></div>
       <nav className="nav-scroll" aria-label="应用导航">
         <div className="nav-section">{nav.map(section=>{
           const badge=section.id==="nodes"?snapshot?.profiles.length:section.id==="connections"?snapshot?.status.active_conns:undefined
           return <button key={section.id} type="button" title={section.label} aria-current={activeSection.id===section.id?"page":undefined} aria-label={section.label} className={cn("nav-item",activeSection.id===section.id&&"active")} onClick={()=>setPage(section.id)}><section.icon aria-hidden/><span>{section.label}</span>{badge!==undefined&&badge>0&&<small>{badge}</small>}</button>
         })}</div>
       </nav>
-      <div className="sidebar-footer"><span className="footer-logo"><Command/></span><div><strong>{snapshot?.app_version||"Veyra"}</strong><small>{snapshot?.status_verified?"本地服务已连接":"等待本地服务"}</small></div><DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-sm" aria-label="应用操作"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent side="top" align="start"><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("刷新状态",()=>invoke("RefreshAll"))}}><RefreshCw/>刷新状态</DropdownMenuItem><DropdownMenuItem disabled={!!pending} onSelect={()=>{void run("退出 Veyra",()=>invoke("Quit"))}}><LogOut/>退出 Veyra</DropdownMenuItem></DropdownMenuContent></DropdownMenu></div>
+      <div className="sidebar-footer"><Button variant="ghost" size="sm" className="app-exit" aria-label="退出 Veyra" disabled={!!pending} onClick={()=>void run("退出 Veyra",()=>invoke("Quit"))}><LogOut/><span>退出</span></Button></div>
     </aside>
     <main className="main-shell">
       {snapshot?<NetworkBar snapshot={snapshot} pending={pending} run={run} selectedId={selectedId}/>:<UnavailableNetworkBar/>}
@@ -232,7 +230,7 @@ export function App(){
       {pending&&<div role="status" className="pending-bar"><span/><small>{pending}…</small></div>}
       <div className="workspace-scroll">
         {activeSection.items.length>1&&<nav className="section-tabs" aria-label="当前工作区">{activeSection.items.map(item=><button type="button" key={item.id} aria-current={page===item.id?"page":undefined} className={cn("section-tab",page===item.id&&"active")} onClick={()=>setPage(item.id)}>{item.label}</button>)}</nav>}
-        {!snapshot?<div className="loading-view"><div className="empty-icon"><Server/></div><h2>正在连接本地服务</h2><p>{loadError||"等待守护进程返回实际状态。"}</p><Button variant="outline" onClick={()=>void refresh()}><RefreshCw/>重试</Button></div>:page==="nodes"?<NodesPage snapshot={snapshot} run={run} pending={!!pending} onNavigate={setPage} selectedId={selectedId||snapshot.status.active_profile_id||snapshot.settings.active_profile_id} setSelectedId={setSelectedId}/>:<div className="management-content"><ManagementPage page={page} snapshot={snapshot} refresh={refresh}/></div>}
+        {!snapshot?<div className="loading-view"><div className="empty-icon"><Server/></div><h2>正在连接本地服务</h2><p>{loadError||"等待守护进程返回实际状态。"}</p><Button variant="outline" onClick={()=>void refresh()}><RefreshCw/>重试</Button></div>:page==="nodes"?<NodesPage initialGroup={nodeGroup} snapshot={snapshot} run={run} pending={!!pending} onNavigate={setPage} selectedId={selectedId||snapshot.status.active_profile_id||snapshot.settings.active_profile_id} setSelectedId={setSelectedId}/>:<div className="management-content"><ManagementPage page={page} snapshot={snapshot} refresh={refresh} onOpenGroup={id=>{setNodeGroup(id);setPage("nodes")}}/></div>}
       </div>
     </main>
   </div>

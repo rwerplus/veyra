@@ -30,6 +30,7 @@ export interface Group {
   sub_userinfo_raw: string; sub_last_updated_at: number; routing_profile_id?: number;
   created_at: number; updated_at: number;
 }
+export interface PingResult {profile_id:number;latency_ms:number;error?:string}
 export interface Profile {
   id: number; group_id: number; name: string; protocol: string; core_type: string;
   address: string; port: number; config_json: string; latency_ms: number;
@@ -70,7 +71,7 @@ export interface Snapshot {
 const METHODS = new Set([
   "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
   "StartProfile","StopCore","CheckConnection","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
-  "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","SaveProfile","DeleteProfile",
+  "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",
   "ManagedCoreCatalog","CheckCoreRelease","InstallCore","NativeCoreConfig","SaveNativeCoreConfig","StartNativeCore",

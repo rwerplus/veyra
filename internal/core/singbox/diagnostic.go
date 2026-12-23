@@ -28,6 +28,10 @@ func (p platformDiagnostics) WriteMessage(level boxlog.Level, message string) {
 func DiagnosticReason(raw string) string {
 	s := strings.ToLower(raw)
 	switch {
+	case strings.Contains(s, "xhttp 传输要求"):
+		return "XHTTP 传输要求 Xray 内核，内嵌 sing-box 不支持"
+	case strings.Contains(s, "内嵌 sing-box 不支持此传输"):
+		return "内嵌 sing-box 不支持此传输类型"
 	case strings.Contains(s, "tls 记录分片"):
 		return "此节点的协议、TLS 模式或域名 SNI 不支持 TLS 记录分片"
 	case strings.Contains(s, "局域网认证监听回读失败"):

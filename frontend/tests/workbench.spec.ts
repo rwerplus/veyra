@@ -35,7 +35,8 @@ async function setup(page:Page,state:Snapshot){
   const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
   const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
   const bridge:Record<string,(...args:any[])=>Promise<any>>={
-   Snapshot:async()=>clone(),RefreshAll:async()=>clone(),SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
+   Snapshot:async()=>clone(),RefreshAll:async()=>clone(),
+   PingOne:async(id:number)=>{record("PingOne",[id]);await new Promise(r=>setTimeout(r,id===1?100:400));return id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"TLS 握手或证书校验失败"}},SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
    ListLiveConnections:async()=>{record("ListLiveConnections",[]);if(qa.rejectConnections)throw Error("测试：连接接口失效");return JSON.parse(JSON.stringify(qa.snapshot.connections))},
    FontFamilies:async()=>{record("FontFamilies",[]);return ["Arial","Segoe UI","思源黑体 SC"]},
    SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean})=>{
@@ -179,4 +180,57 @@ test("running core is not presented as verified connection before an explicit ch
  await expect(page.getByText("远端连通性未检测",{exact:true})).toBeVisible()
  await page.getByRole("button",{name:"检测连接",exact:true}).click()
  await expect(page.getByText("检测目标可达 · 42 ms",{exact:true})).toBeVisible()
+})
+
+test("per-node URL result shows actual failure rather than timeout",async({page})=>{
+ await page.setViewportSize({width:1220,height:780})
+ await setup(page,fixture("light","modern",100,false))
+ await page.getByRole("button",{name:"测速",exact:true}).click()
+ await expect(page.getByText("42 ms",{exact:true})).toBeVisible()
+ await expect(page.getByText("TLS 握手或证书校验失败",{exact:true})).toBeVisible()
+ await expect(page.getByText("2/2",{exact:false})).toBeVisible()
+ await expect(page.getByText("超时",{exact:true})).toHaveCount(0)
+})
+test("subscription cards reveal returned quota and open selected node group",async({page},info)=>{
+ const state=fixture("light","aurora",100,false)
+ state.groups.push({...state.groups[0],id:2,name:"测试订阅",type:"subscription",sub_url:"https://example.invalid/sub",sub_userinfo_raw:"upload=1073741824; download=1073741824; total=10737418240; expire=1800000000",sub_last_updated_at:1760000000})
+ state.profiles[1].group_id=2
+ await page.setViewportSize({width:1220,height:780});await setup(page,state)
+ await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"订阅管理",exact:true}).click()
+ await expect(page.getByText("2 GB / 10 GB",{exact:true})).toBeVisible()
+ await expect(page.getByRole("progressbar",{name:"已用流量"})).toBeVisible()
+ await page.screenshot({path:info.outputPath("subscription-card.png"),animations:"disabled"})
+ await page.getByRole("button",{name:"新增订阅",exact:true}).click()
+ await expect(page.getByRole("dialog")).toBeVisible()
+ await page.getByRole("button",{name:"取消",exact:true}).click()
+ await page.getByRole("button",{name:"查看节点",exact:true}).click()
+ await expect(page.getByText("东京 · 测试节点",{exact:true})).toBeVisible()
+ await expect(page.getByRole("table").getByText("香港 · 测试节点",{exact:true})).toHaveCount(0)
+})
+test("routing editor only displays configured conditions with Chinese labels",async({page},info)=>{
+ const state=fixture("light","aurora",100,false)
+ state.routing_rules=[{id:1,routing_profile_id:1,name:"局域网直连",enabled:true,invert:false,sort_order:0,conditions_json:JSON.stringify({ip_cidrs:["192.168.0.0/16"],domains:[]}),action:"direct"}]
+ await page.setViewportSize({width:1220,height:780});await setup(page,state)
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ await page.getByRole("button",{name:"路由规则",exact:true}).click()
+ await page.getByRole("button",{name:"编辑 局域网直连",exact:true}).click()
+ const dlg=page.getByRole("dialog")
+ await expect(dlg.getByRole("textbox",{name:"IP 地址段（CIDR）"})).toHaveValue("192.168.0.0/16")
+ await expect(dlg.getByRole("textbox",{name:"完整域名"})).toHaveCount(0)
+ await dlg.getByLabel("新增条件类型").selectOption("domains")
+ await dlg.getByRole("button",{name:"添加条件"}).click()
+ await expect(dlg.getByRole("textbox",{name:"完整域名"})).toBeVisible()
+ await page.screenshot({path:info.outputPath("routing-editor.png"),animations:"disabled"})
+})
+test("sidebar collapses without grid transition and technical labels are absent",async({page})=>{
+ await page.setViewportSize({width:1280,height:800});await setup(page,fixture("light","aurora",100,false))
+ await expect(page.locator(".window-chrome")).not.toContainText("本地 IPC")
+ await expect(page.locator(".sidebar")).not.toContainText("PROXY WORKSPACE")
+ const shell=page.locator(".app-shell")
+ const expanded=await shell.evaluate(e=>getComputedStyle(e).gridTemplateColumns)
+ await page.getByRole("button",{name:"收起侧栏"}).click()
+ await expect.poll(()=>shell.evaluate(e=>getComputedStyle(e).gridTemplateColumns)).not.toBe(expanded)
+ expect(await shell.evaluate(e=>getComputedStyle(e).transitionDuration)).toBe("0s")
+ await page.getByRole("button",{name:"展开侧栏"}).click()
+ await expect.poll(()=>shell.evaluate(e=>getComputedStyle(e).gridTemplateColumns)).toBe(expanded)
 })

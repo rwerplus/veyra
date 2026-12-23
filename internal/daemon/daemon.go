@@ -20,6 +20,7 @@ import (
 	"veyra/internal/api"
 	"veyra/internal/core/builder"
 	"veyra/internal/core/connection"
+	"veyra/internal/core/drivers/xray"
 	"veyra/internal/core/external"
 	"veyra/internal/core/manager"
 	"veyra/internal/core/singbox"
@@ -53,6 +54,7 @@ type Daemon struct {
 	sysproxy sysproxy.Manager
 	token    string
 	connection connection.Manager
+	xrayProbeSlots chan struct{}
 
 	policyMu      sync.Mutex // serializes start/stop and policy application
 	mu            sync.RWMutex
@@ -129,6 +131,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 		tunState:    "off",
 		subscribers: make(map[*subscriber]struct{}),
 	}
+	d.xrayProbeSlots = make(chan struct{}, 2)
 	d.engine = singbox.NewEngine(func(level, msg string) {
 		d.appendLog(level, "sing-box", msg)
 	})
@@ -1020,8 +1023,27 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 		wg.Add(1)
 		go func(idx int, prof storage.Profile) {
 			defer wg.Done()
-			sem <- struct{}{}
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: -1, Error: "测试已取消"}
+				return
+			}
 			defer func() { <-sem }()
+			if e := ctx.Err(); e != nil {
+				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: -1, Error: "测试已取消"}
+				return
+			}
+			if xray.XHTTPProfile(prof) && settings.TestMode=="url" {
+				ms, e := d.probeXHTTP(ctx, prof, settings)
+				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
+				if e != nil { results[idx].Error = e.Error() }
+				return
+			}
+			if e := builder.ValidateTransport(&prof); e != nil {
+				results[idx] = api.PingResult{ProfileID: prof.ID, Error: singbox.DiagnosticReason(e.Error())}
+				return
+			}
 
 			if settings.TestMode == "url" {
 				ms, e := singbox.ProbeProfile(ctx, &prof, settings.TestURL, time.Duration(settings.TestTimeoutSec)*time.Second)
@@ -1064,7 +1086,9 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 	okCount := 0
 	for i, res := range results {
 		prof := targets[i]
-		_ = d.repo.SetLatencyIfUnchanged(ctx, prof, res.LatencyMs)
+		if res.LatencyMs >= 0 && ctx.Err() == nil {
+			_ = d.repo.SetLatencyIfUnchanged(ctx, prof, res.LatencyMs)
+		}
 		if res.LatencyMs > 0 {
 			okCount++
 		}

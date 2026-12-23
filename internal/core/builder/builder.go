@@ -126,7 +126,28 @@ func ParseAndValidate(ctx context.Context, rawJSON []byte) (option.Options, erro
 	return opts, nil
 }
 
+// ValidateTransport prevents silent fallback to RAW/TCP when a share link
+// specifies a transport that this embedded core cannot generate.
+func ValidateTransport(p *storage.Profile) error {
+	switch strings.ToLower(p.Protocol) {
+	case "vless", "vmess", "trojan":
+	default:
+		return nil
+	}
+	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
+	if err != nil { return err }
+	switch strings.ToLower(strings.TrimSpace(cfg.Network)) {
+	case "", "tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade":
+		return nil
+	case "xhttp", "splithttp":
+		return fmt.Errorf("XHTTP 传输要求 Xray 内核，内嵌 sing-box 不支持")
+	default:
+		return fmt.Errorf("内嵌 sing-box 不支持此传输类型")
+	}
+}
+
 func buildOutbound(p *storage.Profile) (map[string]any, error) {
+	if err := ValidateTransport(p); err != nil { return nil, err }
 	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
 	if err != nil {
 		return nil, fmt.Errorf("decode profile config: %w", err)

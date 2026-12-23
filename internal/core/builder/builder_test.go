@@ -77,3 +77,9 @@ func TestBuildAndValidateAllProtocols(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectUnsupportedTransportInsteadOfSilentFallback(t *testing.T) {
+ profile, err := parser.ParseLink("vless://22222222-2222-2222-2222-222222222222@127.0.0.1:443?type=xhttp&security=reality&path=%2Ftest#fixture")
+ if err != nil { t.Fatal(err) }
+ if _, err = Build(BuildInput{Profile:profile,Settings:storage.DefaultSettings()}); err == nil || !strings.Contains(err.Error(), "XHTTP") { t.Fatalf("unsupported transport accepted: %v",err) }
+}

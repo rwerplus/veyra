@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
-import { invoke, type Profile, type Snapshot } from "@/bridge"
+import { invoke, type Profile, type Snapshot, type PingResult } from "@/bridge"
 import { cn } from "@/lib/utils"
 
 export type RunAction = (name:string, task:()=>Promise<unknown>)=>Promise<boolean>
@@ -20,7 +20,7 @@ export const bytes = (value:number) => {
   return n.toLocaleString("zh-CN",{maximumFractionDigits:i?1:0})+" "+units[i]
 }
 export const rate = (n:number) => bytes(n)+"/s"
-const latency = (n:number) => n<0?"未测试":n===0?"超时":n+" ms"
+const latency = (n:number) => n<0?"未测试":n===0?"失败":n+" ms"
 type Field = {key:string; label:string; kind?:"secret"|"number"|"bool"|"array"|"json"; protocols?:string[]}
 const fields:Field[] = [
   {key:"uuid",label:"UUID",kind:"secret",protocols:["vless","vmess","tuic"]},
@@ -123,9 +123,9 @@ function TrafficChart({snapshot}:{snapshot:Snapshot}){
     </div>
   </section>
 }
-export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelectedId}:{snapshot:Snapshot;run:RunAction;pending:boolean;onNavigate:(page:string)=>void;selectedId:number;setSelectedId:(id:number)=>void}){
+export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelectedId,initialGroup=0}:{snapshot:Snapshot;run:RunAction;pending:boolean;onNavigate:(page:string)=>void;selectedId:number;setSelectedId:(id:number)=>void;initialGroup?:number}){
   const [search,setSearch]=useState("")
-  const [group,setGroup]=useState(0)
+  const [group,setGroup]=useState(initialGroup)
   const [sort,setSort]=useState(false)
   const [editing,setEditing]=useState<Profile|null>(null)
   const [deleting,setDeleting]=useState<Profile|null>(null)
@@ -135,6 +135,46 @@ export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelecte
   const [clipboardBusy,setClipboardBusy]=useState(false)
   const [importGroup,setImportGroup]=useState(0)
   const [result,setResult]=useState("")
+  const [checks,setChecks]=useState<Record<number,PingResult|undefined>>({})
+  const [checking,setChecking]=useState<number[]>([])
+  const [testProgress,setTestProgress]=useState<{done:number,total:number,passed:number}|null>(null)
+  const needsXray=(p:Profile)=>{try{return ["xhttp","splithttp"].includes(String(JSON.parse(p.config_json||"{}").network||"").toLowerCase())}catch{return false}}
+  const installXray=()=>void run("安装官方 Xray",async()=>{
+    const release=await invoke<{version:string}>("CheckCoreRelease","xray")
+    if(!release.version)throw Error("未找到官方 Xray 稳定版本")
+    await invoke("InstallCore",{kind:"xray",version:release.version})
+    setResult("官方 Xray 已安装，可重新测试 XHTTP 节点")
+  })
+  const testNodes=(ids:number[])=>void run("节点延迟测试",async()=>{
+    const unique=[...new Set(ids)]
+    setChecking(unique);setTestProgress({done:0,total:unique.length,passed:0})
+    setChecks(prev=>{const next={...prev};for(const id of unique)delete next[id];return next})
+    const concurrency=Math.max(1,Math.min(16,snapshot.settings.test_concurrency||8))
+    let done=0,passed=0
+    const pool=async(items:number[],limit:number)=>{
+      let cursor=0
+      const worker=async()=>{while(cursor<items.length){
+        const id=items[cursor++]
+        let checked:PingResult
+        try{
+          checked=await invoke<PingResult>("PingOne",id)
+          if(checked.profile_id!==id)throw Error("测速返回了其他节点")
+        }catch(e){checked={profile_id:id,latency_ms:-1,error:e instanceof Error?e.message:String(e)}}
+        if(checked.latency_ms>0&&!checked.error)passed++
+        done++
+        setChecks(prev=>({...prev,[id]:checked}))
+        setChecking(prev=>prev.filter(p=>p!==id))
+        setTestProgress({done,total:unique.length,passed})
+      }}
+      await Promise.all(Array.from({length:Math.min(limit,items.length)},worker))
+    }
+    const native=unique.filter(id=>snapshot.profiles.some(p=>p.id===id&&needsXray(p)))
+    const standard=unique.filter(id=>!native.includes(id))
+    if(concurrency===1){await pool(standard,1);await pool(native,1)}
+    else{const nativeSlots=native.length?Math.min(2,standard.length?concurrency-1:concurrency):0
+      await Promise.all([pool(standard,concurrency-nativeSlots),pool(native,nativeSlots)])}
+    await invoke("RefreshAll")
+  })
   const shown=useMemo(()=>{
     const q=search.trim().toLowerCase()
     const list=snapshot.profiles.filter(p=>(!group||p.group_id===group)&&(!q||`${p.name} ${p.protocol} ${p.address} ${p.country_code}`.toLowerCase().includes(q)))
@@ -174,24 +214,29 @@ export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelecte
         <div className="group-tabs"><button className={cn("group-tab",group===0&&"active")} onClick={()=>setGroup(0)}>全部 <span>{snapshot.profiles.length}</span></button>{snapshot.groups.map(g=><button key={g.id} className={cn("group-tab",group===g.id&&"active")} onClick={()=>setGroup(g.id)}>{g.name}<span>{snapshot.profiles.filter(p=>p.group_id===g.id).length}</span></button>)}</div>
         <div className="node-search-row">
           <div className="relative min-w-0 flex-1 sm:max-w-xs"><Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"/><Input className="pl-9" placeholder="搜索节点、地址或协议" value={search} onChange={e=>setSearch(e.target.value)} aria-label="搜索节点"/></div>
-          <Button variant="outline" size="sm" disabled={!shown.length||pending} onClick={()=>run("节点延迟测试",()=>invoke("PingProfiles",shown.map(p=>p.id)))}><Gauge/> 测速</Button>
+          <Button variant="outline" size="sm" disabled={!shown.length||pending} onClick={()=>testNodes(shown.map(p=>p.id))}><Gauge/> 测速</Button>
           <Button variant={sort?"secondary":"outline"} size="sm" aria-pressed={sort} onClick={()=>setSort(!sort)}><ArrowUpDown/> 延迟排序</Button>
           <Badge variant="outline" className="ml-auto">{shown.length} 项</Badge>
         </div>
       </div>
+      {testProgress&&<div role="status" className="flex flex-wrap gap-2 items-center border-b px-3 py-2 text-xs text-muted-foreground"><span>{snapshot.settings.test_mode==="tcp"?"TCP 握手":"URL 延迟"} · {testProgress.done}/{testProgress.total}</span><span className="text-success">{testProgress.passed} 成功</span><span className="text-destructive">{testProgress.done-testProgress.passed} 失败</span>{checking.length>0&&<span>正在测试…</span>}</div>}
       {!shown.length?<div className="empty-node"><div className="empty-icon"><Server/></div><h2>{snapshot.profiles.length?"没有匹配的节点":"还没有代理节点"}</h2><p>{snapshot.profiles.length?"调整搜索词或选择其他分组。":"从已有订阅、分享链接或配置开始。"}</p><div className="flex gap-2 justify-center flex-wrap">
         {snapshot.profiles.length?<Button variant="outline" onClick={()=>{setSearch("");setGroup(0)}}><ListFilter/>清除筛选</Button>:<><Button onClick={openImport}><Upload/> 导入节点</Button><Button variant="outline" onClick={()=>onNavigate("subscriptions")}>添加订阅</Button></>}
       </div></div>:<Table className="node-grid">
         <TableHeader><TableRow><TableHead className="w-10"></TableHead><TableHead>节点名称</TableHead><TableHead>协议</TableHead><TableHead>服务器</TableHead><TableHead>延迟</TableHead><TableHead className="text-right">操作</TableHead></TableRow></TableHeader>
         <TableBody>{shown.map(p=>{
           const active=s.running&&s.active_profile_id===p.id,selected=p.id===selectedId
+          const checked=checks[p.id],busy=checking.includes(p.id)
+          const value=checked?checked.latency_ms:p.latency_ms
+          const requiresXray=needsXray(p)
+          const fail=!!checked?.error
           return <TableRow key={p.id} data-state={selected?"selected":undefined} onClick={()=>setSelectedId(p.id)} className={cn("cursor-pointer",active&&"active-node")}>
             <TableCell><button aria-label={`选择 ${p.name}`} aria-pressed={selected} onClick={()=>setSelectedId(p.id)} className={cn("row-radio",selected&&"checked")}>{selected&&<span/>}</button></TableCell>
             <TableCell><div className="flex items-center gap-2"><div className="node-icon"><Server className="size-4"/></div><div className="min-w-0"><div className="font-medium truncate max-w-48" title={p.name}>{p.name}</div><small className="text-muted-foreground">{p.country_code||snapshot.groups.find(g=>g.id===p.group_id)?.name||"未分组"}{active&&<span className="active-note"> · 使用中</span>}</small></div></div></TableCell>
-            <TableCell><Badge variant="secondary">{p.protocol.toUpperCase()}</Badge></TableCell><TableCell className="max-w-44 truncate font-mono text-xs" title={p.address+":"+p.port}>{p.address}:{p.port}</TableCell>
-            <TableCell><span className={cn("tabular-nums font-medium",p.latency_ms>0&&p.latency_ms<150?"text-success":p.latency_ms===0?"text-destructive":"text-muted-foreground")}>{latency(p.latency_ms)}</span></TableCell>
+            <TableCell><Badge variant="secondary">{p.protocol.toUpperCase()}{requiresXray?" · XHTTP":""}</Badge></TableCell><TableCell className="max-w-44 truncate font-mono text-xs" title={p.address+":"+p.port}>{p.address}:{p.port}</TableCell>
+            <TableCell><div className="min-w-0"><span title={checked?.error} className={cn("tabular-nums font-medium",busy?"text-muted-foreground":fail||value===0?"text-destructive":value>0&&value<150?"text-success":"text-muted-foreground")}>{busy?"测试中…":fail?(checked?.error?.includes("超时")?"超时":"失败"):latency(value)}</span>{fail&&<div title={checked?.error} className="max-w-44 truncate text-xs text-destructive">{checked?.error}</div>}{requiresXray&&!busy&&checked?.error?.includes("安装官方 Xray")&&<Button variant="link" size="sm" className="h-auto p-0 text-xs" disabled={pending} onClick={e=>{e.stopPropagation();installXray()}}>安装 Xray</Button>}</div></TableCell>
             <TableCell className="text-right"><div className="flex gap-1 justify-end"><Button size="icon-sm" variant={active?"secondary":"ghost"} title={active?"断开节点":"连接节点"} disabled={pending||!snapshot.status_verified||s.core_external&&!active} onClick={e=>{e.stopPropagation();void run(active?"断开连接":"连接节点",()=>active?invoke("StopCore"):invoke("StartProfile",p.id))}}><Power/></Button><DropdownMenu><DropdownMenuTrigger asChild><Button size="icon-sm" variant="ghost" title="节点操作"><Ellipsis/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={pending} onSelect={()=>setEditing(p)}><Pencil/> 编辑</DropdownMenuItem><DropdownMenuItem disabled={pending} onSelect={()=>run("节点延迟测试",()=>invoke("PingProfiles",[p.id]))}><Gauge/> 测速</DropdownMenuItem><DropdownMenuItem disabled={pending||active} variant="destructive" onSelect={()=>setDeleting(p)}><Trash2/> 删除</DropdownMenuItem>
+              <DropdownMenuItem disabled={pending} onSelect={()=>setEditing(p)}><Pencil/> 编辑</DropdownMenuItem><DropdownMenuItem disabled={pending} onSelect={()=>testNodes([p.id])}><Gauge/> 测速</DropdownMenuItem><DropdownMenuItem disabled={pending||active} variant="destructive" onSelect={()=>setDeleting(p)}><Trash2/> 删除</DropdownMenuItem>
             </DropdownMenuContent></DropdownMenu></div></TableCell>
           </TableRow>
         })}</TableBody>

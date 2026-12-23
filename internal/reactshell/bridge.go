@@ -70,6 +70,7 @@ type Bridge struct {
 	diagnostics *diagnostics.Exporter
 	version     string
 	mutations   sync.Mutex
+	pingSlots chan struct{}
 	ready       sync.Once
 	hostMu      sync.RWMutex
 	emit        func(string, any)
@@ -85,6 +86,7 @@ type Bridge struct {
 func newBridge(parent context.Context, client *api.Client, version, dataDir string) *Bridge {
 	ctx, cancel := context.WithCancel(parent)
 	b := &Bridge{ctx: ctx, cancel: cancel, client: client, version: version, updater: appupdate.New(filepath.Join(dataDir, "updates"), version), diagnostics: diagnostics.New(client, dataDir, version)}
+	b.pingSlots = make(chan struct{}, 16)
 	b.store = store.New(client, func() { b.event("veyra:state", nil) })
 	return b
 }
@@ -297,8 +299,54 @@ func (b *Bridge) ImportContent(groupID int64, content string) (*api.ImportResult
 		return b.store.ImportContent(ctx, groupID, content)
 	})
 }
+// PingOne requests exactly one node independently. Parallel workers can
+// return results immediately without holding the global mutation mutex.
+func (b *Bridge) PingOne(id int64) (api.PingResult, error) {
+	if id <= 0 { return api.PingResult{}, errors.New("无效节点") }
+	ctx, cancel := context.WithTimeout(b.ctx, 90*time.Second)
+	defer cancel()
+	select {
+	case b.pingSlots <- struct{}{}:
+		defer func() { <-b.pingSlots }()
+	case <-ctx.Done():
+		return api.PingResult{}, errors.New("测速请求已取消")
+	}
+	result, err := b.client.PingProfiles(ctx, api.PingReq{ProfileIDs: []int64{id}})
+	if err != nil { return api.PingResult{}, err }
+	if len(result) != 1 || result[0].ProfileID != id {
+		return api.PingResult{}, errors.New("未收到请求节点的测速结果")
+	}
+	return result[0], nil
+}
+
+// Legacy batch bridge remains available, but divides requests into waves
+// with independent deadlines rather than imposing one 25-second budget.
 func (b *Bridge) PingProfiles(ids []int64) ([]api.PingResult, error) {
-	return mutate(b, func(ctx context.Context) ([]api.PingResult, error) { return b.store.PingProfiles(ctx, ids) })
+	b.mutations.Lock()
+	defer b.mutations.Unlock()
+	ctx, cancel := context.WithTimeout(b.ctx, 8*time.Second)
+	settings, err := b.client.GetSettings(ctx)
+	if err != nil { cancel(); return nil, err }
+	if len(ids) == 0 {
+		profiles, e := b.client.ListProfiles(ctx, 0)
+		if e != nil { cancel(); return nil, e }
+		for _, p := range profiles { ids = append(ids, p.ID) }
+	}
+	cancel()
+	if len(ids) > 1000 { return nil, errors.New("单次最多测试 1000 个节点") }
+	concurrency := settings.TestConcurrency
+	if concurrency < 1 || concurrency > 16 { concurrency = 8 }
+	out := make([]api.PingResult, 0, len(ids))
+	for i := 0; i < len(ids); i += concurrency {
+		end := i + concurrency
+		if end > len(ids) { end = len(ids) }
+		batch, done := context.WithTimeout(b.ctx, 90*time.Second)
+		results, e := b.store.PingProfiles(batch, ids[i:end])
+		done()
+		if e != nil { return out, e }
+		out = append(out, results...)
+	}
+	return out, nil
 }
 func (b *Bridge) SaveProfile(p storage.Profile) (*storage.Profile, error) {
 	return mutate(b, func(ctx context.Context) (*storage.Profile, error) { return b.store.SaveProfile(ctx, p) })
