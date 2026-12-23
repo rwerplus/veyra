@@ -318,7 +318,7 @@ func TestOfficialCoreRuntime(t *testing.T) {
 		dir:=filepath.Join(root,"xhttp-server")
 		if err=api.PreparePrivateDir(dir);err!=nil{t.Fatal(err)}
 		const uuid="11111111-1111-1111-1111-111111111111"
-		cfg:=fmt.Sprintf(`{"log":{"loglevel":"info"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h2"],"certificates":[{"certificate":%s,"key":%s}]},"xhttpSettings":{"path":"/fixture","mode":"auto"}}}],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`,serverPort,uuid,mustJSONLines(certPEM),mustJSONLines(keyPEM))
+		cfg:=fmt.Sprintf(`{"log":{"loglevel":"info"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h2"],"certificates":[{"certificate":%s,"key":%s}]},"xhttpSettings":{"path":"/fixture","mode":"auto"}}}],"outbounds":[{"protocol":"freedom","tag":"direct","settings":{"firewall":[{"action":"allow","ip":["127.0.0.0/8"]}]}}]}`,serverPort,uuid,mustJSONLines(certPEM),mustJSONLines(keyPEM))
 		path:=filepath.Join(dir,"config.json")
 		if err=os.WriteFile(path,[]byte(cfg),0600);err!=nil{t.Fatal(err)}
 		cmd:=exec.CommandContext(ctx,v.Path,xray.RunArgs(path,dir)...)
