@@ -18,7 +18,7 @@ import brandIdle from "@/assets/app-disconnected.png"
 import brandConnecting from "@/assets/app-connecting.png"
 
 const nav = [
-  {label:"连接工作台",id:"nodes",icon:Server,items:[{id:"nodes",label:"代理节点"}]},
+  {label:"代理节点",id:"nodes",icon:Server,items:[{id:"nodes",label:"代理节点"}]},
   {label:"订阅管理",id:"subscriptions",icon:Layers3,items:[{id:"subscriptions",label:"订阅管理"}]},
   {label:"路由策略",id:"groups",icon:GitBranch,items:[{id:"groups",label:"代理组与覆写"},{id:"rules",label:"路由规则"}]},
   {label:"连接监控",id:"connections",icon:Activity,items:[{id:"connections",label:"实时连接"},{id:"logs",label:"运行日志"},{id:"tools",label:"诊断工具"}]},

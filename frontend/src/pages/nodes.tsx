@@ -200,7 +200,7 @@ export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelecte
     }
   }
   return <div className="nodes-page">
-    <div className="page-heading"><div><p className="eyebrow">NETWORK / WORKSPACE</p><h1>代理节点</h1><span className="text-sm text-muted-foreground">{snapshot.profiles.length} 个节点 · {snapshot.groups.length} 个分组</span></div><div className="flex gap-2 flex-wrap justify-end">
+    <div className="page-heading"><div><h1>代理节点</h1><span className="text-sm text-muted-foreground">{snapshot.profiles.length} 个节点 · {snapshot.groups.length} 个分组</span></div><div className="flex gap-2 flex-wrap justify-end">
       <Button variant="outline" disabled={pending} onClick={()=>onNavigate("subscriptions")}><FolderOpen/>订阅管理</Button>
       <DropdownMenu><DropdownMenuTrigger asChild><Button disabled={pending}><Plus/> 添加节点<ChevronDown/></Button></DropdownMenuTrigger><DropdownMenuContent align="end">
         <DropdownMenuItem onSelect={openImport}><ClipboardPaste/> 导入链接 / 配置</DropdownMenuItem>
@@ -241,7 +241,7 @@ export function NodesPage({snapshot,run,pending,onNavigate,selectedId,setSelecte
           </TableRow>
         })}</TableBody>
       </Table>}
-      <footer className="table-footer"><span>{shown.length} / {snapshot.profiles.length} 个节点</span><span className="flex items-center gap-1.5"><span className="status-dot"/> 本地节点库</span></footer>
+      <footer className="table-footer"><span>{shown.length} / {snapshot.profiles.length} 个节点</span></footer>
     </section>
     {editing&&<NodeEditor key={editing.id} profile={editing} groups={snapshot.groups} pending={pending} run={run} onClose={()=>setEditing(null)}/>}
     <Dialog open={importOpen} onOpenChange={v=>{if(!pending)setImportOpen(v)}}>

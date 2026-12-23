@@ -60,7 +60,7 @@ func TestNativeChildEnvironmentAndVersion(t *testing.T) {
 	if strings.Contains(env, "unsafe") || !strings.Contains(env, "XRAY_LOCATION_ASSET=") {
 		t.Fatal("unexpected environment")
 	}
-	if !versionMatches("Xray 26.11.9 (arch)", "v26.11.9") || versionMatches("Xray 26.11.90", "v26.11.9") {
+	if !versionMatches("Xray 26.11.9 (arch)", "v26.12.22") || versionMatches("Xray 26.11.90", "v26.12.22") {
 		t.Fatal("version mismatch")
 	}
 }
@@ -169,7 +169,7 @@ func TestOfficialCoreRuntime(t *testing.T) {
 	target := strings.TrimPrefix(h.URL, "http://")
 	tests := []struct{ kind, version, raw string }{
 		{"mihomo", "v1.19.35", "mode: rule\nproxies: []\nproxy-groups: []\nrules: [\"MATCH,DIRECT\"]\n"},
-		{"xray", "v26.11.9", `{"outbounds":[{"protocol":"freedom","tag":"direct"}],"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"direct"}]}}`},
+		{"xray", "v26.12.22", `{"outbounds":[{"protocol":"freedom","tag":"direct"}],"routing":{"rules":[{"type":"field","network":"tcp","outboundTag":"direct"}]}}`},
 		{"sing-box", "v1.14.10", `{"outbounds":[{"type":"direct","tag":"direct"}],"route":{"final":"direct"}}`},
 	}
 	for _, row := range tests {
@@ -298,7 +298,7 @@ func TestOfficialCoreRuntime(t *testing.T) {
 	t.Run("xhttp-tls",func(t *testing.T){
 		ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 		defer cancel()
-		v,err:=m.Resolve("xray","v26.11.9");if err!=nil{t.Fatal(err)}
+		v,err:=m.Resolve("xray","v26.12.22");if err!=nil{t.Fatal(err)}
 		var delivered atomic.Int64
 		targetTLS:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 			if r.URL.Path!="/probe204"{http.NotFound(w,r);return}
