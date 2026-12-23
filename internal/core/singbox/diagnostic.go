@@ -6,6 +6,8 @@ import (
 	boxlog "github.com/sagernet/sing-box/log"
 )
 
+const RealityVerificationFailed = "REALITY 验证失败，请核对服务端公钥、短 ID 和 SNI"
+
 // The core can include credentials, addresses, URLs and user-controlled node
 // names in raw errors. Classify real diagnostics rather than forwarding raw
 // output into the daemon ring or IPC. No silently ignored warnings/errors.
@@ -38,6 +40,8 @@ func DiagnosticReason(raw string) string {
 		return "局域网认证监听回读失败，请检查私网地址与端口"
 	case strings.Contains(s, "跳过 tls") || strings.Contains(s, "跳过 tls 证书"):
 		return "节点要求跳过 TLS 证书验证；当前安全模式不允许"
+	case strings.Contains(s, "reality verification failed"):
+		return RealityVerificationFailed
 	case strings.Contains(s, "certificate") || strings.Contains(s, "x509") || strings.Contains(s, "tls handshake"):
 		return "TLS 握手或证书校验失败，请核对服务器证书和 SNI"
 	case strings.Contains(s, "authentication") || strings.Contains(s, "unauthorized") || strings.Contains(s, "auth failed") || strings.Contains(s, "status code: 401") || strings.Contains(s, "status code: 403"):

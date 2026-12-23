@@ -180,6 +180,12 @@ func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
 		}
 	}
 	stopErr := d.engine.Stop()
+	if d.profileXray != nil {
+		if err := d.profileXray.Stop(); err != nil {
+			return errors.Join(stopErr, err)
+		}
+		d.profileXray = nil
+	}
 	if d.tunSession == nil {
 		return stopErr
 	}

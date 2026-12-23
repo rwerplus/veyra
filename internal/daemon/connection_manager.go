@@ -9,6 +9,7 @@ import (
 
 	"veyra/internal/core/builder"
 	"veyra/internal/core/connection"
+	"veyra/internal/core/external"
 	"veyra/internal/core/singbox"
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
@@ -57,7 +58,13 @@ func (d *Daemon) verifyRunningPath(ctx context.Context, s storage.GlobalSettings
 				return connection.ProbePath(c, ep, url, timeout, nil)
 			}
 		}
+		// The mixed listener may only report EOF for upstream failures.
+		// Include the bounded core diagnostic only if new during this probe.
+		before := d.realityFailures.Load()
 		evidence.LatencyMS, err = test(ctx, ep, s.TestURL, timeout)
+		if err != nil && d.realityFailures.Load() != before {
+			err = fmt.Errorf("%w。检测期间内核报告 %s", err, singbox.RealityVerificationFailed)
+		}
 	}
 	evidence.CheckedAt = time.Now().Unix()
 	if err != nil {
@@ -129,7 +136,7 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 // attempting to reapply the original system-proxy mode.
 //
 // Caller owns policyMu; recovery does not inherit the IPC request cancellation.
-func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte) (int, error) {
+func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte, relay *external.Supervisor) (int, error) {
 	if _, err := builder.ParseAndValidate(ctx, raw); err != nil {
 		return 400, errors.New("节点配置未通过内核校验")
 	}
@@ -196,6 +203,9 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 		}
 	}
 
+	if relay != nil && !relay.State().Running {
+		return reject(errors.New("Xray 传输进程在启动时退出"))
+	}
 	settings.ActiveProfileID = profile.ID
 	if route != nil {
 		settings.ActiveRoutingID = route.ID
@@ -208,6 +218,16 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	d.activeRouting = route
 	d.lanVerified = settings.AllowLAN
 	d.mu.Unlock()
+	previousRelay := d.profileXray
+	d.profileXray = relay
+	if previousRelay != nil && previousRelay != relay {
+		if err := previousRelay.Stop(); err != nil {
+			d.appendLog("error", "core", "旧 Xray 传输进程未确认停止")
+		}
+	}
+	if relay != nil {
+		d.appendLog("info", "core", "当前节点使用 Xray 处理 XHTTP 传输")
+	}
 
 	if needProxy {
 		// Route has already been verified before commit. If OS application

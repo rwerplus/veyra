@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"veyra/internal/api"
@@ -55,6 +56,8 @@ type Daemon struct {
 	token    string
 	connection connection.Manager
 	xrayProbeSlots chan struct{}
+	profileXray *external.Supervisor // primary XHTTP transport, owned under policyMu
+	realityFailures atomic.Uint64
 
 	policyMu      sync.Mutex // serializes start/stop and policy application
 	mu            sync.RWMutex
@@ -133,6 +136,9 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	}
 	d.xrayProbeSlots = make(chan struct{}, 2)
 	d.engine = singbox.NewEngine(func(level, msg string) {
+		if msg == singbox.RealityVerificationFailed {
+			d.realityFailures.Add(1)
+		}
 		d.appendLog(level, "sing-box", msg)
 	})
 	d.cores = manager.New(filepath.Join(opts.Endpoint.DataDir, "cores"))
@@ -512,14 +518,32 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	rawJSON, err := builder.Build(builder.BuildInput{
+	var relay *external.Supervisor
+	if xray.XHTTPProfile(*profile) {
+		if d.tunSession != nil {
+			writeError(w, 409, "XHTTP 使用独立 Xray 传输，请先关闭 TUN")
+			return
+		}
+		relay, err = d.startXHTTP(ctx, *profile, settings, d.profileXrayExited)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		// Keep the old transport alive through validation and rollback.
+		defer func() {
+			if d.profileXray != relay {
+				_ = relay.Stop()
+			}
+		}()
+	}
+	rawJSON, err := buildWithTransport(builder.BuildInput{
 		Profile:        profile,
 		RoutingProfile: rp,
 		RoutingRules:   rules,
 		Settings:       settings,
 		Policy:         policy,
 		PolicyProfiles: allProfiles,
-	})
+	}, relay)
 	if err != nil {
 		reason := singbox.DiagnosticReason(err.Error())
 		d.appendLog("error", "core", "节点配置校验失败："+reason)
@@ -527,7 +551,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON); err != nil {
+	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON, relay); err != nil {
 		d.appendLog("error", "connection", err.Error())
 		d.emitStatus(ctx)
 		writeError(w, code, err.Error())
@@ -595,6 +619,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.TUNEnabled != nil {
+		if *req.TUNEnabled && d.profileXray != nil {
+			writeError(w, 409, "XHTTP 的独立 Xray 传输暂不支持 TUN")
+			return
+		}
 		if *req.TUNEnabled && (d.external.State().Kind != "" || settings.AllowLAN || !d.engine.Running()) {
 			writeError(w, http.StatusConflict, "TUN 需要运行中的内嵌 sing-box，且不能同时启用局域网共享")
 			return
@@ -1135,19 +1163,19 @@ func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID
 	if err != nil {
 		return
 	}
-	rawJSON, err := builder.Build(builder.BuildInput{
+	rawJSON, err := buildWithTransport(builder.BuildInput{
 		Profile:        activeProf,
 		RoutingProfile: activeRoute,
 		RoutingRules:   rules,
 		Settings:       settings,
 		Policy:         policy,
 		PolicyProfiles: allProfiles,
-	})
+	}, d.profileXray)
 	if err != nil {
 		d.appendLog("warn", "routing", "路由规则已保存，但在线编译未通过："+singbox.DiagnosticReason(err.Error()))
 		return
 	}
-	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON); err != nil {
+	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON, d.profileXray); err != nil {
 		d.appendLog("warn", "routing", "路由规则已保存，将在下次重连时生效："+err.Error())
 		return
 	}

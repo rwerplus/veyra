@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -100,18 +101,40 @@ func ProbePath(ctx context.Context, ep Endpoint, target string, timeout time.Dur
 	start := time.Now()
 	resp, err := client.Do(req)
 	if err != nil {
-		// Errors from TLS, URL, proxies may contain addresses or secrets.
-		return 0, errors.New("经过本地代理的 HTTPS 请求失败，请检查节点、DNS 和路由")
+		return 0, probeError(err, timeout)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNoContent {
-		return 0, errors.New("代理检测目标未返回预期 HTTP 204")
+		return 0, fmt.Errorf("代理检测目标返回 HTTP %d，预期为 204", resp.StatusCode)
 	}
 	ms := int(time.Since(start).Milliseconds())
 	if ms < 1 {
 		ms = 1
 	}
 	return ms, nil
+}
+
+// Never forward a URL, certificate, proxy response text or endpoint to IPC.
+func probeError(err error, timeout time.Duration) error {
+	var cert *tls.CertificateVerificationError
+	var dns *net.DNSError
+	var op *net.OpError
+	var network net.Error
+	switch {
+	case errors.Is(err, context.Canceled):
+		return errors.New("代理 HTTPS 检测已取消")
+	case errors.As(err, &cert):
+		return errors.New("HTTPS 检测目标的 TLS 证书校验失败")
+	case errors.As(err, &dns):
+		return errors.New("HTTPS 检测时 DNS 解析失败")
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &network) && network.Timeout()):
+		return fmt.Errorf("经本地代理的 HTTPS 检测超时（超时设置 %s），请检查节点和检测地址的可达性", timeout)
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
+		errors.As(err, &op) && (op.Op == "read" || op.Op == "write"):
+		return errors.New("代理连接在 HTTPS 检测完成前中断，请查看内核运行日志")
+	default:
+		return errors.New("经过本地代理的 HTTPS 请求失败，请检查节点、DNS 和路由")
+	}
 }
 
 // Evidence belongs to a concrete runtime generation, not merely a profile ID.

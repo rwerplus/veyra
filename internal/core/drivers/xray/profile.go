@@ -23,10 +23,11 @@ func XHTTPProfile(p storage.Profile) bool {
 func BuildXHTTPProfile(p storage.Profile)([]byte,error){
  c,e:=parser.DecodeNodeConfig(p.ConfigJSON)
  if e!=nil||!XHTTPProfile(p)||!strings.EqualFold(p.Protocol,"vless"){
-  return nil,errors.New("仅支持 VLESS XHTTP 节点的原生 Xray 测速")
+  return nil,errors.New("Xray 节点连接与测速仅支持 VLESS XHTTP")
  }
  if c.UUID==""||p.Address==""||p.Port<1||p.Port>65535{return nil,errors.New("XHTTP 节点认证或服务器参数无效")}
  if c.Insecure{return nil,errors.New("节点要求跳过 TLS 证书验证；当前安全模式不允许")}
+ if c.TLSRecordFragment{return nil,errors.New("XHTTP 不支持内嵌 TLS 记录分片设置")}
  if !c.TLS&&!c.Reality{return nil,errors.New("当前仅支持经过 TLS 或 REALITY 认证的 XHTTP 节点")}
  if c.Flow!=""{return nil,errors.New("XHTTP 节点含不兼容的 VLESS flow 参数")}
  q:=url.Values{}

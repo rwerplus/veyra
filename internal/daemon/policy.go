@@ -24,7 +24,7 @@ func (d *Daemon) buildPolicyConfig(ctx context.Context, profile *storage.Profile
 			return nil, err
 		}
 	}
-	raw, err := builder.Build(builder.BuildInput{Profile: profile, RoutingProfile: rp, RoutingRules: rules, Settings: settings, Policy: policy, PolicyProfiles: profiles})
+	raw, err := buildWithTransport(builder.BuildInput{Profile: profile, RoutingProfile: rp, RoutingRules: rules, Settings: settings, Policy: policy, PolicyProfiles: profiles}, d.profileXray)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if active != nil {
 			ruleProfile := &storage.RoutingProfile{Name: "规则校验", FinalOutbound: "proxy"}
-			raw, err := builder.Build(builder.BuildInput{Profile: active, RoutingProfile: ruleProfile, Settings: settings, Policy: next, PolicyProfiles: profiles})
+			raw, err := buildWithTransport(builder.BuildInput{Profile: active, RoutingProfile: ruleProfile, Settings: settings, Policy: next, PolicyProfiles: profiles}, d.profileXray)
 			if err == nil {
 				_, err = builder.ParseAndValidate(ctx, raw)
 			}
