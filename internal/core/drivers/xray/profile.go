@@ -72,7 +72,7 @@ func BuildXHTTPProfile(p storage.Profile)([]byte,error){
   stream["security"]="tls";stream["tlsSettings"]=tls
  }
  out:=map[string]any{"protocol":"vless","tag":"proxy",
-  "settings":map[string]any{"vnext":[]any{map[string]any{"address":p.Address,"port":p.Port,"users":[]any{map[string]any{"id":c.UUID,"encryption":"none"}}}}},
+  "settings":map[string]any{"address":p.Address,"port":p.Port,"id":c.UUID,"encryption":"none"},
   "streamSettings":stream}
  return json.Marshal(map[string]any{"outbounds":[]any{out}})
 }
