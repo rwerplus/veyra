@@ -1,7 +1,7 @@
 // Wails host bridge: local, typed methods only. No HTTP fallback, raw request
 // forwarding, token exposure, browser persistence or simulated demo data.
 export interface RuntimeStatus {
-  running: boolean; active_profile_id: number; active_name: string;
+  running: boolean; connectivity_state?: string; connectivity_checked_at?: number; connectivity_latency_ms?: number; connectivity_detail?: string; active_profile_id: number; active_name: string;
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
   tun_enabled: boolean; tun_state: string; kill_switch: boolean;
@@ -69,7 +69,7 @@ export interface Snapshot {
 }
 const METHODS = new Set([
   "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
-  "StartProfile","StopCore","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
+  "StartProfile","StopCore","CheckConnection","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",

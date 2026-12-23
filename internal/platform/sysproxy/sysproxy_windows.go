@@ -180,6 +180,19 @@ func (m *windowsManager) Current() Config {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cfg := m.cur
+	if cfg.Enabled && m.orig != nil {
+		k, err := m.openKey()
+		if err != nil {
+			return Config{}
+		}
+		defer k.Close()
+		observed, err := readWindowsSnapshot(k)
+		if err != nil || observed != m.last {
+			// Never report cached ownership as confirmed OS state. Preserve
+			// the original snapshot so Restore can still resolve/retry.
+			return Config{}
+		}
+	}
 	cfg.Bypass = append([]string(nil), cfg.Bypass...)
 	return cfg
 }

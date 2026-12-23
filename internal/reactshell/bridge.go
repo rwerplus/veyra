@@ -207,6 +207,7 @@ func (b *Bridge) stopCore(ctx context.Context) error {
 	return b.store.RefreshAll(ctx)
 }
 func (b *Bridge) StopCore() error { return mutation(b, b.stopCore) }
+func (b *Bridge) CheckConnection() (*api.RuntimeStatus, error) { return mutate(b, b.client.CheckConnection) }
 func (b *Bridge) ToggleConnection() (ToggleResult, error) {
 	return mutate(b, func(ctx context.Context) (ToggleResult, error) {
 		actual, err := b.client.GetStatus(ctx)

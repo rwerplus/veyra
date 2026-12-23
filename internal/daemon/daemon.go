@@ -19,6 +19,7 @@ import (
 
 	"veyra/internal/api"
 	"veyra/internal/core/builder"
+	"veyra/internal/core/connection"
 	"veyra/internal/core/external"
 	"veyra/internal/core/manager"
 	"veyra/internal/core/singbox"
@@ -34,6 +35,8 @@ type Options struct {
 	DBPath    string
 	SysProxy  sysproxy.Manager
 	StatsTick time.Duration
+	// Test-only injection of trusted local HTTPS fixtures. Production always uses system roots.
+	connectionProbe func(context.Context, connection.Endpoint, string, time.Duration) (int, error)
 }
 
 type subscriber struct {
@@ -49,6 +52,7 @@ type Daemon struct {
 	cores    *manager.Manager
 	sysproxy sysproxy.Manager
 	token    string
+	connection connection.Manager
 
 	policyMu      sync.Mutex // serializes start/stop and policy application
 	mu            sync.RWMutex
@@ -178,6 +182,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/cores/rules", d.handleManagedRules)
 	mux.HandleFunc("/v1/core/start", d.handleStartProfile)
 	mux.HandleFunc("/v1/core/stop", d.handleStopCore)
+	mux.HandleFunc("/v1/core/check", d.handleCheckConnection)
 	mux.HandleFunc("/v1/proxy/mode", d.handleProxyMode)
 	mux.HandleFunc("/v1/groups", d.handleGroups)
 	mux.HandleFunc("/v1/groups/update", d.handleUpdateSubscription)
@@ -369,12 +374,15 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		}
 	}
 	proxyCfg := d.sysproxy.Current()
+	_, generation, _ := d.connectionEndpoint(settings)
+	evidence := d.connection.Status(generation)
 
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
 	st := api.RuntimeStatus{
 		Running:     d.engine.Running(),
+		ConnectivityState: evidence.State, ConnectivityCheckedAt: evidence.CheckedAt, ConnectivityLatencyMs: evidence.LatencyMS, ConnectivityDetail: evidence.Detail,
 		SystemProxy: proxyCfg.Enabled,
 		TUNEnabled:  d.tunEnabled && d.engine.Running(),
 		TUNState:    d.tunState,
@@ -391,7 +399,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	if st.Running {
 		st.StartedAt = d.engine.StartedAt().Unix()
 	}
-	if d.activeProfile != nil {
+	if st.Running && d.activeProfile != nil {
 		st.ActiveProfileID = d.activeProfile.ID
 		st.ActiveName = d.activeProfile.Name
 		st.ActiveProtocol = d.activeProfile.Protocol
@@ -516,90 +524,12 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	previousRaw := d.engine.CurrentConfig()
-	d.mu.Lock()
-	d.lanVerified = false
-	d.mu.Unlock()
-	var tunRollback func() error
-	hadTUN := d.tunSession != nil
-	if hadTUN {
-		tunRollback, err = d.applyEmbeddedTUN(ctx, rawJSON, directRouting(rp))
-	} else {
-		err = d.engine.Start(context.Background(), rawJSON)
-		if err == nil && settings.AllowLAN {
-			if verifyErr := singbox.VerifyLANListener(ctx, settings); verifyErr != nil {
-				_ = d.engine.Stop()
-				err = verifyErr
-			}
-		}
-	}
-	if err != nil {
-		if hadTUN {
-			d.appendLog("error", "tun", err.Error())
-			d.emitStatus(ctx)
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		if len(previousRaw) > 0 && !d.engine.Running() {
-			if restoreErr := d.restoreEmbeddedWithLAN(previousRaw, settings); restoreErr != nil {
-				d.emitStatus(ctx)
-				d.appendLog("error", "core", "启动失败且原配置恢复失败，请检查系统代理")
-				writeError(w, http.StatusInternalServerError, "启动失败且原配置恢复失败，请检查系统代理")
-				return
-			}
-		}
-		reason := singbox.DiagnosticReason(err.Error())
-		d.appendLog("error", "core", "启动节点失败："+reason)
+	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON); err != nil {
+		d.appendLog("error", "connection", err.Error())
 		d.emitStatus(ctx)
-		writeError(w, http.StatusInternalServerError, reason)
+		writeError(w, code, err.Error())
 		return
 	}
-
-	settings.ActiveProfileID = profile.ID
-	if rp != nil {
-		settings.ActiveRoutingID = rp.ID
-	}
-	if err := d.repo.SaveSettings(ctx, settings); err != nil {
-		var restoreErr error
-		if tunRollback != nil {
-			restoreErr = tunRollback()
-		} else if len(previousRaw) > 0 {
-			restoreErr = d.restoreEmbeddedWithLAN(previousRaw, settings)
-		} else {
-			restoreErr = d.engine.Stop()
-		}
-		d.emitStatus(ctx)
-		if restoreErr != nil {
-			writeError(w, http.StatusInternalServerError, "保存失败且恢复失败: "+restoreErr.Error())
-			return
-		}
-		writeError(w, http.StatusInternalServerError, "保存失败，运行配置已恢复: "+err.Error())
-		return
-	}
-
-	d.mu.Lock()
-	d.activeProfile = profile
-	d.activeRouting = rp
-	d.lanVerified = settings.AllowLAN
-	d.mu.Unlock()
-
-	if settings.AutoSetSystemProxy && !req.PreserveProxyMode {
-		if err := d.sysproxy.Apply(sysproxy.Config{
-			Enabled: true,
-			Host:    settings.MixedListenAddr,
-			Port:    settings.MixedPort,
-			Bypass:  settings.SystemProxyBypass,
-		}); err != nil {
-			// The core did start, but the operating system did not accept
-			// our proxy settings. Publish the actual state and surface failure.
-			d.appendLog("error", "sysproxy", "核心已启动，但系统代理设置失败")
-			d.emitStatus(ctx)
-			writeError(w, http.StatusInternalServerError, "核心已启动，但系统代理设置失败: "+err.Error())
-			return
-		}
-	}
-
-	d.appendLog("info", "daemon", fmt.Sprintf("本地代理核心已启动，混合端口 %d；远端连通性尚待实际流量验证", settings.MixedPort))
 	d.emitStatus(ctx)
 	writeJSON(w, http.StatusOK, d.currentStatus(ctx))
 }
@@ -662,11 +592,37 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.TUNEnabled != nil {
+		if *req.TUNEnabled && (d.external.State().Kind != "" || settings.AllowLAN || !d.engine.Running()) {
+			writeError(w, http.StatusConflict, "TUN 需要运行中的内嵌 sing-box，且不能同时启用局域网共享")
+			return
+		}
+		// Preflight before changing routes. A ready core is not evidence of
+		// an operational outbound. Existing active TUN may still be disabled.
+		wasTUN := d.tunVerified()
+		if *req.TUNEnabled && !wasTUN {
+			if err := d.verifyRunningPath(ctx, settings); err != nil {
+				d.emitStatus(ctx)
+				writeError(w, http.StatusConflict, "未修改 TUN 路由："+err.Error())
+				return
+			}
+		}
 		if err := d.setManagedTUN(ctx, *req.TUNEnabled, settings); err != nil {
 			d.appendLog("error", "tun", err.Error())
 			d.emitStatus(ctx)
 			writeError(w, http.StatusConflict, err.Error())
 			return
+		}
+		if *req.TUNEnabled && !wasTUN {
+			if err := d.verifyRunningPath(ctx, settings); err != nil {
+				restoreErr := d.setManagedTUN(context.Background(), false, settings)
+				d.emitStatus(ctx)
+				if restoreErr != nil {
+					writeError(w, 500, "TUN 启用后连通性失败，路由恢复未确认")
+				} else {
+					writeError(w, 409, "TUN 启用后连通性失败，已恢复原路由")
+				}
+				return
+			}
 		}
 		d.emitStatus(ctx)
 		writeJSON(w, http.StatusOK, d.currentStatus(ctx))
@@ -690,7 +646,7 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 				host = "127.0.0.1"
 				port = native.Port
 			}
-			proxyErr = d.sysproxy.Apply(sysproxy.Config{
+			proxyErr = d.applyVerifiedSystemProxy(ctx, settings, sysproxy.Config{
 				Enabled: true, Host: host, Port: port,
 				Bypass: settings.SystemProxyBypass,
 			})
@@ -1579,13 +1535,25 @@ func (d *Daemon) handleCheckServices(w http.ResponseWriter, r *http.Request) {
 		{Name: "Cloudflare DoH", URL: "https://1.1.1.1/cdn-cgi/trace", Category: "DNS 连通性"},
 	}
 
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	ctx := r.Context()
-	httpClient := &http.Client{
-		Timeout: 4 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	settings, err := d.repo.LoadSettings(ctx)
+	if err != nil {
+		writeError(w, 500, "无法读取连接设置")
+		return
 	}
+	ep, _, err := d.connectionEndpoint(settings)
+	if err != nil {
+		writeError(w, http.StatusConflict, "请先启动代理核心，检测必须经过 Veyra")
+		return
+	}
+	httpClient, err := connection.HTTPClient(ep, 4*time.Second, nil)
+	if err != nil {
+		writeError(w, 409, err.Error())
+		return
+	}
+	defer httpClient.CloseIdleConnections()
 
 	results := make([]api.ServiceCheckResult, len(targets))
 	var wg sync.WaitGroup

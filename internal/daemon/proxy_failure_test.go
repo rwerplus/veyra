@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"veyra/internal/api"
+	"veyra/internal/core/connection"
 	"veyra/internal/platform/sysproxy"
 )
 
@@ -48,7 +49,7 @@ func TestSystemProxyFailuresDoNotReportSuccessOrStrandNetwork(t *testing.T) {
 		ep.Address = filepath.Join(socketDir, "test.sock")
 	}
 	manager := &failingSystemProxy{MemoryManager: sysproxy.NewMemoryManager()}
-	d, err := New(ctx, Options{Endpoint: ep, DBPath: filepath.Join(dir, "veyra.db"), SysProxy: manager})
+	d, err := New(ctx, Options{Endpoint: ep, DBPath: filepath.Join(dir, "veyra.db"), SysProxy: manager, connectionProbe: func(context.Context, connection.Endpoint, string, time.Duration) (int, error) { return 1, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

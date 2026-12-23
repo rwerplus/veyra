@@ -1,0 +1,224 @@
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"veyra/internal/core/builder"
+	"veyra/internal/core/connection"
+	"veyra/internal/core/singbox"
+	"veyra/internal/platform/sysproxy"
+	"veyra/internal/storage"
+)
+
+// Source reference: Throne 1.4.7 ConnectionManager / StartCoordinator.
+// Veyra uses its own Go runtime and IPC. The coordinator serializes transitions
+// under policyMu; no Throne executable or API is part of this architecture.
+func (d *Daemon) connectionEndpoint(settings storage.GlobalSettings) (connection.Endpoint, string, error) {
+	if native := d.external.State(); native.Kind != "" {
+		if !native.Running {
+			return connection.Endpoint{}, "", errors.New("独立代理核心未运行")
+		}
+		return connection.Endpoint{Host: "127.0.0.1", Port: native.Port}, fmt.Sprintf("%s:%s:%d:%d:%s", native.Kind, native.Mode, native.StartedAt.UnixNano(), native.Port, settings.TestURL), nil
+	}
+	if !d.engine.Running() {
+		return connection.Endpoint{}, "", errors.New("代理核心未运行")
+	}
+	return connection.Endpoint{Host: settings.MixedListenAddr, Port: settings.MixedPort}, fmt.Sprintf("sing-box:%d:%s:%d:%s", d.engine.StartedAt().UnixNano(), settings.MixedListenAddr, settings.MixedPort, settings.TestURL), nil
+}
+
+func (d *Daemon) verifyLocalProxy(ctx context.Context, s storage.GlobalSettings) error {
+	ep, _, err := d.connectionEndpoint(s)
+	if err != nil {
+		return err
+	}
+	return connection.VerifyListener(ctx, ep)
+}
+
+// verifyRunningPath tests the actual mixed inbound of the current session;
+// no system proxy changes, no environment proxy or fallback to the direct path.
+func (d *Daemon) verifyRunningPath(ctx context.Context, s storage.GlobalSettings) error {
+	ep, generation, err := d.connectionEndpoint(s)
+	if err != nil {
+		return err
+	}
+	evidence := connection.Evidence{State: "failed", CheckedAt: time.Now().Unix()}
+	if err = connection.VerifyListener(ctx, ep); err == nil {
+		timeout := time.Duration(s.TestTimeoutSec) * time.Second
+		if timeout < 3*time.Second || timeout > 20*time.Second {
+			timeout = 7*time.Second
+		}
+		test := d.opts.connectionProbe
+		if test == nil {
+			test = func(c context.Context, ep connection.Endpoint, url string, timeout time.Duration) (int, error) {
+				return connection.ProbePath(c, ep, url, timeout, nil)
+			}
+		}
+		evidence.LatencyMS, err = test(ctx, ep, s.TestURL, timeout)
+	}
+	evidence.CheckedAt = time.Now().Unix()
+	if err != nil {
+		evidence.Detail = err.Error()
+		d.connection.Record(generation, evidence)
+		d.appendLog("warn", "connection", evidence.Detail)
+		return err
+	}
+	evidence.State = "verified"
+	evidence.Detail = "检测目标经当前本地代理返回 HTTPS 204"
+	d.connection.Record(generation, evidence)
+	d.appendLog("info", "connection", evidence.Detail)
+	return nil
+}
+
+func (d *Daemon) handleCheckConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, 405, "method not allowed")
+		return
+	}
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
+	ctx := r.Context()
+	settings, err := d.repo.LoadSettings(ctx)
+	if err != nil {
+		writeError(w, 500, "无法读取连接设置")
+		return
+	}
+	if err = d.verifyRunningPath(ctx, settings); err != nil {
+		d.emitStatus(ctx)
+		writeError(w, 409, err.Error())
+		return
+	}
+	d.emitStatus(ctx)
+	writeJSON(w, 200, d.currentStatus(ctx))
+}
+
+// applyVerifiedSystemProxy makes a failing route a precondition error, never
+// a system proxy takeover. Only an explicit enable or reapply calls this.
+func (d *Daemon) applyVerifiedSystemProxy(ctx context.Context, settings storage.GlobalSettings, cfg sysproxy.Config) error {
+	if err := d.verifyRunningPath(ctx, settings); err != nil {
+		return fmt.Errorf("未接管系统代理：%w", err)
+	}
+	if err := d.sysproxy.Apply(cfg); err != nil {
+		return fmt.Errorf("系统代理设置失败: %w", err)
+	}
+	return nil
+}
+
+func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg sysproxy.Config) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	// A cancelled UI request cannot cancel network recovery. Never reapply a
+	// proxy pointing at an unverified old listener.
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	if err := d.applyVerifiedSystemProxy(ctx, settings, cfg); err != nil {
+		d.appendLog("error", "connection", "原代理未重新接管系统网络，已保持系统代理恢复状态")
+		return err
+	}
+	return nil
+}
+
+// activateEmbedded is the profile transition coordinator. Configuration is
+// built and checked before disturbing the current session. An owned system
+// proxy is restored before replacing its listener; only a verified new session
+// may take over the OS. A rejected candidate restores the old runtime before
+// attempting to reapply the original system-proxy mode.
+//
+// Caller owns policyMu; recovery does not inherit the IPC request cancellation.
+func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte) (int, error) {
+	if _, err := builder.ParseAndValidate(ctx, raw); err != nil {
+		return 400, errors.New("节点配置未通过内核校验")
+	}
+	if err := ctx.Err(); err != nil {
+		return 409, errors.New("连接请求已取消")
+	}
+
+	previousRaw := d.engine.CurrentConfig()
+	previousProxy := d.sysproxy.Current()
+	hadTUN := d.tunSession != nil
+	needProxy := previousProxy.Enabled || (settings.AutoSetSystemProxy && !preserveProxy)
+	if err := d.sysproxy.Restore(); err != nil {
+		return 409, fmt.Errorf("切换前无法恢复原系统代理：%w", err)
+	}
+	d.mu.Lock()
+	d.lanVerified = false
+	d.mu.Unlock()
+
+	var tunRollback func() error
+	rollback := func() error {
+		var err error
+		if hadTUN {
+			if tunRollback != nil {
+				err = tunRollback()
+			} else if !d.tunVerified() {
+				err = errors.New("原 TUN 恢复未确认")
+			}
+		} else if len(previousRaw) > 0 {
+			err = d.restoreEmbeddedWithLAN(previousRaw, settings)
+		} else {
+			err = d.engine.Stop()
+		}
+		if err != nil {
+			return err
+		}
+		return d.restorePreviousProxy(settings, previousProxy)
+	}
+	reject := func(cause error) (int, error) {
+		if err := rollback(); err != nil {
+			d.appendLog("error", "connection", "候选运行失败，原网络状态未完整恢复："+singbox.DiagnosticReason(err.Error()))
+			return 500, errors.New("新节点验证失败，原网络状态未完整恢复，请检查日志")
+		}
+		return 409, fmt.Errorf("新节点验证失败，未接管系统代理：%w", cause)
+	}
+
+	var err error
+	if hadTUN {
+		tunRollback, err = d.applyEmbeddedTUN(ctx, raw, directRouting(route))
+	} else {
+		err = d.engine.Start(context.Background(), raw)
+		if err == nil {
+			err = singbox.VerifyLANListener(ctx, settings)
+		}
+	}
+	if err != nil {
+		return reject(errors.New(singbox.DiagnosticReason(err.Error())))
+	}
+	if err = d.verifyLocalProxy(ctx, settings); err != nil {
+		return reject(err)
+	}
+	if needProxy || hadTUN {
+		if err = d.verifyRunningPath(ctx, settings); err != nil {
+			return reject(err)
+		}
+	}
+
+	settings.ActiveProfileID = profile.ID
+	if route != nil {
+		settings.ActiveRoutingID = route.ID
+	}
+	if err = d.repo.SaveSettings(ctx, settings); err != nil {
+		return reject(errors.New("无法保存当前节点设置"))
+	}
+	d.mu.Lock()
+	d.activeProfile = profile
+	d.activeRouting = route
+	d.lanVerified = settings.AllowLAN
+	d.mu.Unlock()
+
+	if needProxy {
+		// Route has already been verified before commit. If OS application
+		// fails, the local core stays available for an explicit retry, and
+		// the caller receives the failure, never a connected success.
+		if err = d.sysproxy.Apply(sysproxy.Config{
+			Enabled: true, Host: settings.MixedListenAddr, Port: settings.MixedPort, Bypass: settings.SystemProxyBypass,
+		}); err != nil {
+			return 500, fmt.Errorf("核心已启动，但系统代理设置失败：%w", err)
+		}
+	}
+	d.appendLog("info", "connection", fmt.Sprintf("混合端口 %d 已通过本地协议回读；远端连通性以独立检测结果为准", settings.MixedPort))
+	return 200, nil
+}

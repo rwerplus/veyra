@@ -71,7 +71,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	}
 
 	client := c.httpClient
-	if req.URL.Path == "/v1/backup/create" || req.URL.Path == "/v1/backup/preview" || req.URL.Path == "/v1/backup/restore" || req.URL.Path == "/v1/groups/update" || path == "/v1/profiles/ping" || path == "/v1/proxy/mode" || path == "/v1/core/stop" || path == "/v1/core/start" || path == "/v1/policy" || path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" || path == "/v1/cores/rules" {
+	if req.URL.Path == "/v1/backup/create" || req.URL.Path == "/v1/backup/preview" || req.URL.Path == "/v1/backup/restore" || req.URL.Path == "/v1/groups/update" || path == "/v1/profiles/ping" || path == "/v1/proxy/mode" || path == "/v1/core/stop" || path == "/v1/core/start" || path == "/v1/core/check" || path == "/v1/policy" || path == "/v1/cores/install" || path == "/v1/cores/start" || path == "/v1/cores/config" || path == "/v1/cores/rules" {
 		// Only these explicit, cancellable user operations may wait for a
 		// package download or candidate validation/rollback.
 		copyClient := *client
@@ -114,6 +114,11 @@ func (c *Client) StartProfile(ctx context.Context, req StartProfileReq) (*Runtim
 		return nil, err
 	}
 	return &out, nil
+}
+
+func (c *Client) CheckConnection(ctx context.Context) (*RuntimeStatus, error) {
+ var out RuntimeStatus
+ if err := c.doJSON(ctx, http.MethodPost, "/v1/core/check", nil, &out); err != nil { return nil, err }; return &out, nil
 }
 
 func (c *Client) StopCore(ctx context.Context) error {

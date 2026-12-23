@@ -87,8 +87,10 @@ function NetworkBar({snapshot,pending,run,selectedId}:{snapshot:Snapshot;pending
       <div className="connection-copy">
         <div className="flex items-center gap-2 flex-wrap"><strong>{!verified?"状态待核实":s.running?"代理核心运行中":"代理未连接"}</strong><span className={cn("connection-badge",verified&&s.running?"online":"")}>{!verified?"未知":s.running?"运行中":"待机"}</span></div>
         <span className="connection-detail">{s.running?s.active_name||s.core_type:selected?.name||"请选择或导入代理节点"}</span>
+        {verified&&s.running&&<span className="connection-detail" title={s.connectivity_detail}>{s.connectivity_state==="verified"?`检测目标可达 · ${s.connectivity_latency_ms||0} ms`:s.connectivity_state==="failed"?"检测失败 · 本地核心仍在运行":"远端连通性未检测"}</span>}
       </div>
       <div className="connection-actions">
+        {verified&&s.running&&<Button size="sm" variant="outline" disabled={!!pending} onClick={()=>void run("检测连接",()=>invoke("CheckConnection"))}>检测连接</Button>}
         <span className="core-label"><span className={cn("status-dot",verified&&s.running&&"online")}/>{s.core_type||"内核待定"}{s.core_version&&<span className="core-version"> {s.core_version}</span>}</span>
         <Button className="connect-button" variant={s.running&&verified?"outline":"default"} disabled={!!pending||!canConnect} onClick={connect}><Power/>{s.running||s.core_external?"断开":"连接"}</Button>
       </div>

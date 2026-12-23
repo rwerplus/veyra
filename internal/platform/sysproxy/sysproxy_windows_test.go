@@ -291,3 +291,15 @@ func TestWindowsExternalBypassChangeKeepsRecoveryBaseline(t *testing.T) {
 	}
 	assertWininetSnapshot(t, f, windowsSnapshot{enable: fakeDWord(0)})
 }
+
+func TestWindowsCurrentReadsBackActualRegistry(t *testing.T) {
+	f := newFakeWininet(windowsSnapshot{enable: fakeDWord(0)})
+	m := fakeWindowsManager(f)
+	if err := m.Apply(testWindowsConfig); err != nil {
+		t.Fatal(err)
+	}
+	f.values["ProxyEnable"] = fakeDWord(0)
+	if m.Current().Enabled || m.orig == nil {
+		t.Fatal("cached state presented as actual settings or recovery baseline lost")
+	}
+}

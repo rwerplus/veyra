@@ -4,6 +4,10 @@ import "veyra/internal/storage"
 
 type RuntimeStatus struct {
 	Running                 bool   `json:"running"`
+ ConnectivityState string `json:"connectivity_state"`
+ ConnectivityCheckedAt int64 `json:"connectivity_checked_at"`
+ ConnectivityLatencyMs int `json:"connectivity_latency_ms"`
+ ConnectivityDetail string `json:"connectivity_detail"`
 	ActiveProfileID         int64  `json:"active_profile_id"`
 	ActiveName              string `json:"active_name"`
 	ActiveProtocol          string `json:"active_protocol"`

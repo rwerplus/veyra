@@ -48,6 +48,7 @@ async function setup(page:Page,state:Snapshot){
    SelectRouting:async(id:number)=>{record("SelectRouting",[id]);const p=qa.snapshot.routing_profiles.find(v=>v.id===id);if(p){qa.snapshot.settings.active_routing_id=id;qa.snapshot.status.active_routing_id=id;qa.snapshot.status.routing_name=p.name;qa.snapshot.status.core_mode=id===3?"direct":id===2?"global":"rule"}emit();return qa.snapshot.status},
    ToggleConnection:async()=>{record("ToggleConnection",[]);qa.snapshot.status.running=!qa.snapshot.status.running;emit();return {running:qa.snapshot.status.running}},
    StartProfile:async(id:number)=>{record("StartProfile",[id]);qa.snapshot.status.running=true;qa.snapshot.status.active_profile_id=id;emit();return qa.snapshot.status},
+   CheckConnection:async()=>{record("CheckConnection",[]);qa.snapshot.status.connectivity_state="verified";qa.snapshot.status.connectivity_latency_ms=42;emit();return qa.snapshot.status},
    StopCore:async()=>{record("StopCore",[]);qa.snapshot.status.running=false;qa.snapshot.status.tun_enabled=false;qa.snapshot.status.system_proxy=false;emit()},
    UpdateSettings:async(next:any)=>{record("UpdateSettings",[next]);qa.snapshot.settings=next;emit()},
    DismissError:async()=>{},
@@ -170,4 +171,12 @@ test("connection monitor polls active backend data, clears closed sessions and s
  const count=await page.evaluate(()=> (window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)
  await page.waitForTimeout(1300)
  expect(await page.evaluate(()=> (window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)).toBe(count)
+})
+
+test("running core is not presented as verified connection before an explicit check",async({page})=>{
+ await page.setViewportSize({width:1220,height:780})
+ await setup(page,fixture("dark","modern",100,true))
+ await expect(page.getByText("远端连通性未检测",{exact:true})).toBeVisible()
+ await page.getByRole("button",{name:"检测连接",exact:true}).click()
+ await expect(page.getByText("检测目标可达 · 42 ms",{exact:true})).toBeVisible()
 })

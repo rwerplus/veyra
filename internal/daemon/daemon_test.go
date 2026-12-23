@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"veyra/internal/api"
+	"veyra/internal/core/connection"
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
 )
@@ -51,6 +52,7 @@ func TestDaemonIPCLifecycleAuthAndVisibilityEvents(t *testing.T) {
 		DBPath:    filepath.Join(tmpDir, "veyra.db"),
 		SysProxy:  memProxy,
 		StatsTick: 40 * time.Millisecond,
+        connectionProbe: func(context.Context, connection.Endpoint, string, time.Duration) (int, error) { return 1, nil },
 	})
 	if err != nil {
 		t.Fatalf("daemon.New failed: %v", err)

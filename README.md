@@ -1,6 +1,8 @@
 # Veyra
 
-**Veyra** 是一款纯 Go、GPU 原生渲染、零 WebView / Electron 依赖的跨平台代理与网络管理桌面客户端，基于 [Viva](https://github.com/vivaui/viva) 原生 GUI 引擎与内嵌 [sing-box](https://github.com/SagerNet/sing-box) 核心构建。支持直接打包为无控制台黑框、自定义无边框标题栏的 **Windows 单文件 `.exe`** 桌面程序，并统一架构支持 **Windows / macOS / Linux** 三端。
+**Veyra** 是跨平台代理与网络管理桌面客户端。当前 develop 的 Windows 测试构建使用 React + shadcn/ui + Wails 桌面界面、Go 守护进程及官方 [sing-box](https://github.com/SagerNet/sing-box) 内嵌核心；独立内核按其能力分别管理。历史 Viva 原生界面仍在仓库中，不是本次 React 构建的入口。
+
+第一阶段连接管理重构见 [连接生命周期与验收](docs/connection-lifecycle.md)。
 
 ---
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"veyra/internal/core/builder"
+	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
 )
 
@@ -99,60 +100,86 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		var previousRaw []byte
+		var previousProxy sysproxy.Config
 		var tunRollback func() error
+		hadTUN := d.tunSession != nil
 		applyNow := running && active != nil && (activeRoute == nil || !activeRoute.IsPreset || activeRoute.Name != "直连模式")
+		rollback := func() error {
+			var restoreErr error
+			if tunRollback != nil {
+				restoreErr = tunRollback()
+			} else if hadTUN {
+				if !d.tunVerified() {
+					return fmt.Errorf("原 TUN 未确认恢复")
+				}
+			} else {
+				restoreErr = d.restoreEmbeddedWithLAN(previousRaw, settings)
+			}
+			if restoreErr == nil {
+				restoreErr = d.restorePreviousProxy(settings, previousProxy)
+			}
+			return restoreErr
+		}
+		reject := func(cause error) {
+			restoreErr := rollback()
+			d.emitStatus(ctx)
+			if restoreErr != nil {
+				writeError(w, 500, "覆写未保存，原网络状态未完整恢复")
+				return
+			}
+			writeError(w, 409, "覆写未生效，原运行状态已恢复："+cause.Error())
+		}
 		if applyNow {
 			previousRaw = d.engine.CurrentConfig()
 			if len(previousRaw) == 0 {
 				writeError(w, http.StatusConflict, "无法取得当前运行配置的回退副本，覆写未应用")
 				return
 			}
-			nextRaw, err := d.buildPolicyConfig(ctx, active, activeRoute, settings, next, profiles)
-			if err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
+			nextRaw, buildErr := d.buildPolicyConfig(ctx, active, activeRoute, settings, next, profiles)
+			if buildErr != nil {
+				writeError(w, 400, buildErr.Error())
 				return
 			}
-			if d.tunSession != nil {
-				tunRollback, err = d.applyEmbeddedTUN(ctx, nextRaw, directRouting(activeRoute))
-				if err != nil {
-					d.emitStatus(ctx)
-					d.appendLog("error", "tun", err.Error())
-					writeError(w, http.StatusConflict, err.Error())
-					return
-				}
-			} else if bytes.Equal(previousRaw, nextRaw) {
+			if d.tunSession == nil && bytes.Equal(previousRaw, nextRaw) {
 				applyNow = false
-			} else if err = d.engine.Reload(context.Background(), nextRaw); err != nil {
-				var restoreErr error
-				if !bytes.Equal(d.engine.CurrentConfig(), previousRaw) {
-					restoreErr = d.engine.Reload(context.Background(), previousRaw)
-				}
-				d.emitStatus(ctx)
-				if restoreErr != nil {
-					writeError(w, http.StatusInternalServerError, fmt.Sprintf("应用失败且原配置恢复失败: %v / %v", err, restoreErr))
+			} else {
+				previousProxy = d.sysproxy.Current()
+				if err = d.sysproxy.Restore(); err != nil {
+					writeError(w, 409, "覆写前无法恢复系统代理")
 					return
 				}
-				writeError(w, http.StatusInternalServerError, "应用失败，原配置已恢复: "+err.Error())
-				return
+				if d.tunSession != nil {
+					tunRollback, err = d.applyEmbeddedTUN(ctx, nextRaw, directRouting(activeRoute))
+				} else {
+					err = d.restoreEmbeddedWithLAN(nextRaw, settings)
+				}
+				if err == nil {
+					err = d.verifyLocalProxy(ctx, settings)
+				}
+				if err == nil && (previousProxy.Enabled || d.tunSession != nil) {
+					err = d.verifyRunningPath(ctx, settings)
+				}
+				if err != nil {
+					reject(err)
+					return
+				}
 			}
 		}
 		next.Revision++
 		if err = d.repo.SavePolicy(ctx, next); err != nil {
 			if applyNow {
-				var restoreErr error
-				if tunRollback != nil {
-					restoreErr = tunRollback()
-				} else {
-					restoreErr = d.engine.Reload(context.Background(), previousRaw)
-				}
-				d.emitStatus(ctx)
-				if restoreErr != nil {
-					writeError(w, http.StatusInternalServerError, "保存失败且原配置恢复失败: "+restoreErr.Error())
-					return
-				}
+				reject(err)
+				return
 			}
-			writeError(w, http.StatusInternalServerError, "保存覆写失败: "+err.Error())
+			writeError(w, 500, "保存覆写失败")
 			return
+		}
+		if applyNow && previousProxy.Enabled {
+			if err = d.sysproxy.Apply(previousProxy); err != nil {
+				d.emitStatus(ctx)
+				writeError(w, 500, "覆写已保存，但重新启用系统代理失败")
+				return
+			}
 		}
 		d.appendLog("info", "policy", fmt.Sprintf("已保存覆写 v%d：%d 个代理组，%d 条规则", next.Revision, len(next.Groups), len(next.Rules)))
 		d.emitStatus(ctx)
