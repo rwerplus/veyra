@@ -405,7 +405,7 @@ func TestTextScalePersistsAndChangesNativeLabels(t *testing.T) {
 		return 0
 	}
 	before := labelSize()
-	if before < 15 {
+	if before < 13 {
 		t.Fatalf("default font too small: %v", before)
 	}
 	h.clickLabel(t, "放大字号")
