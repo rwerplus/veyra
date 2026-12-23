@@ -10,6 +10,8 @@ import (
 	"io"
 	"strings"
 	"time"
+
+	"veyra/internal/tunname"
 )
 
 const backupMarkerKey = "local_backup_restore_epoch"
@@ -185,6 +187,9 @@ func ValidateBackup(b BackupSnapshot) error {
 	}
 	s, e := b.Settings()
 	if e != nil {
+		return e
+	}
+	if e := tunname.Validate(s.TUNInterfaceName); e != nil {
 		return e
 	}
 	if s.ActiveProfileID != 0 && !ps[s.ActiveProfileID] || s.ActiveGroupID != 0 && !gs[s.ActiveGroupID] || s.ActiveRoutingID != 0 && !rs[s.ActiveRoutingID] {

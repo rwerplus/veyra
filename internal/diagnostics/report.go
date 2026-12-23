@@ -149,7 +149,7 @@ func classify(e api.LogEntry) (Event, bool) {
 	switch category {
 	case "daemon", "core", "sing-box", "tun", "sysproxy":
 		for _, pattern := range []struct{ prefix, code string }{
-			{"Veyra 核心守护进程已初始化", "daemon_initialized"},
+			{"Velora 核心守护进程已初始化", "daemon_initialized"},
 			{"本地代理核心已启动", "local_core_started"},
 			{"已断开核心连接并恢复系统代理", "core_stopped"},
 			{"节点配置校验失败", "configuration_invalid"},

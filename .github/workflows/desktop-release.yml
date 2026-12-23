@@ -186,7 +186,7 @@ jobs:
           test "${#packages[@]}" = 1
           test -s "${packages[0]}"
           tar -xzf "${packages[0]}" -C "$stage"
-          timeout 180 xvfb-run -a -s '-screen 0 1440x900x24' bash scripts/smoke-linux-desktop.sh "$stage/veyra" qa-report
+          timeout 180 xvfb-run -a -s '-screen 0 1440x900x24' bash scripts/smoke-linux-desktop.sh "$stage/velora" qa-report
 
       - name: Scan exact build configuration for Go vulnerabilities
         if: ${{ !cancelled() }}
@@ -230,7 +230,7 @@ jobs:
         name: Upload package only after platform acceptance
         if: success() && hashFiles('LICENSE') != ''
         with:
-          name: veyra-${{ matrix.os }}-${{ matrix.arch }}
+          name: velora-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/release/*
           if-no-files-found: error
           retention-days: 14
@@ -313,7 +313,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: veyra-*
+          pattern: velora-*
           path: packages
           merge-multiple: true
 
@@ -329,14 +329,14 @@ jobs:
           test "$source_sha" = "$QA_SHA"
 
           expected=(
-            "Veyra-$version-windows-amd64.zip"
-            "Veyra-$version-windows-arm64.zip"
-            "Veyra-$version-macos-amd64.dmg"
-            "Veyra-$version-macos-arm64.dmg"
-            "Veyra-$version-linux-amd64.tar.gz"
-            "Veyra-$version-linux-arm64.tar.gz"
-            "Veyra-$version-linux-amd64.deb"
-            "Veyra-$version-linux-arm64.deb"
+            "Velora-$version-windows-amd64.zip"
+            "Velora-$version-windows-arm64.zip"
+            "Velora-$version-macos-amd64.dmg"
+            "Velora-$version-macos-arm64.dmg"
+            "Velora-$version-linux-amd64.tar.gz"
+            "Velora-$version-linux-arm64.tar.gz"
+            "Velora-$version-linux-amd64.deb"
+            "Velora-$version-linux-arm64.deb"
           )
           for asset in "${expected[@]}"; do test -s "packages/$asset"; done
           [[ "$(find packages -maxdepth 1 -type f | wc -l)" -eq "${#expected[@]}" ]]
@@ -358,7 +358,7 @@ jobs:
           if gh release view "$TAG" --json isDraft > release-state.json 2>/dev/null; then
             test "$(jq -r .isDraft release-state.json)" = true
           else
-            gh release create "$TAG" --verify-tag --draft --prerelease --title "Veyra $TAG (测试版)" --notes-file docs/desktop-test-release.md
+            gh release create "$TAG" --verify-tag --draft --prerelease --title "Velora $TAG (测试版)" --notes-file docs/desktop-test-release.md
           fi
           gh release upload "$TAG" "${files[@]}" --clobber
           for asset in "${expected[@]}" SHA256SUMS; do

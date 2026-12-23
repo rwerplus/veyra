@@ -383,7 +383,7 @@ func renderTestSettings(state *State, s storage.GlobalSettings, t theme.Tokens, 
 }
 func renderSubscriptionSettings(state *State, s storage.GlobalSettings, t theme.Tokens, act Actions) {
 	vcomp.SectionCard("订阅请求", "", t, nil, func() {
-		ui.TextField(&state.SubAgent, "User-Agent", "Veyra/1.0 sing-box").FillWidth()
+		ui.TextField(&state.SubAgent, "User-Agent", "Velora/1.0 sing-box").FillWidth()
 		ui.TextField(&state.SubTimeout, "HTTP 超时秒数 (5–60)", "12").Width(200)
 		timeout, e := strconv.Atoi(state.SubTimeout)
 		valid := storage.ValidSubscriptionAgent(strings.TrimSpace(state.SubAgent)) && e == nil && timeout >= 5 && timeout <= 60

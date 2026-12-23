@@ -220,14 +220,14 @@ func (t *windowsTray) onReady(initial store.Snapshot) {
 		return
 	}
 	t.ready.Store(true)
-	header := systray.AddMenuItem("Veyra", "代理状态")
+	header := systray.AddMenuItem("Velora", "代理状态")
 	header.Disable()
-	show := systray.AddMenuItem("显示主窗口", "打开 Veyra")
+	show := systray.AddMenuItem("显示主窗口", "打开 Velora")
 	connect := systray.AddMenuItem("一键连接", "启动或停止核心")
 	system := systray.AddMenuItemCheckbox("系统代理", "切换系统代理", false)
 	tun := systray.AddMenuItemCheckbox("TUN 模式", "切换 TUN 模式", false)
 	systray.AddSeparator()
-	quit := systray.AddMenuItem("退出 Veyra", "退出桌面客户端")
+	quit := systray.AddMenuItem("退出 Velora", "退出桌面客户端")
 	lastKey := ""
 	s := initial
 	update := func() {
@@ -241,13 +241,13 @@ func (t *windowsTray) onReady(initial store.Snapshot) {
 		}
 		t.setAvailable(nativeTrayRegistered())
 		if s.Status.Running {
-			header.SetTitle("Veyra · 已连接")
+			header.SetTitle("Velora · 已连接")
 			connect.SetTitle("断开连接")
 		} else {
-			header.SetTitle("Veyra · 未连接")
+			header.SetTitle("Velora · 未连接")
 			connect.SetTitle("一键连接")
 		}
-		systray.SetTooltip("Veyra · " + map[bool]string{true: "已连接", false: "未连接"}[s.Status.Running])
+		systray.SetTooltip("Velora · " + map[bool]string{true: "已连接", false: "未连接"}[s.Status.Running])
 		if s.Status.SystemProxy {
 			system.Check()
 		} else {

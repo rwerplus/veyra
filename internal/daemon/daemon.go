@@ -27,7 +27,9 @@ import (
 	"veyra/internal/core/singbox"
 	"veyra/internal/parser"
 	"veyra/internal/platform/sysproxy"
+	platformtun "veyra/internal/platform/tun"
 	"veyra/internal/storage"
+	"veyra/internal/tunname"
 )
 
 const maxLogRingSize = 5000
@@ -143,7 +145,7 @@ func New(ctx context.Context, opts Options) (*Daemon, error) {
 	})
 	d.cores = manager.New(filepath.Join(opts.Endpoint.DataDir, "cores"))
 	d.external = external.New(filepath.Join(opts.Endpoint.DataDir, "core-sessions"), d.externalExited)
-	d.appendLog("info", "daemon", "Veyra 核心守护进程已初始化")
+	d.appendLog("info", "daemon", "Velora 核心守护进程已初始化")
 	return d, nil
 }
 
@@ -1652,7 +1654,7 @@ func (d *Daemon) handleCheckServices(w http.ResponseWriter, r *http.Request) {
 	}
 	ep, _, err := d.connectionEndpoint(settings)
 	if err != nil {
-		writeError(w, http.StatusConflict, "请先启动代理核心，检测必须经过 Veyra")
+		writeError(w, http.StatusConflict, "请先启动代理核心，检测必须经过 Velora")
 		return
 	}
 	httpClient, err := connection.HTTPClient(ep, 4*time.Second, nil)
@@ -1679,7 +1681,7 @@ func (d *Daemon) handleCheckServices(w http.ResponseWriter, r *http.Request) {
 				}
 				return
 			}
-			req.Header.Set("User-Agent", "Veyra/1.0")
+			req.Header.Set("User-Agent", "Velora/1.0")
 			start := time.Now()
 			resp, err := httpClient.Do(req)
 			ms := int(time.Since(start).Milliseconds())
@@ -1742,6 +1744,13 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		storage.NormalizeInterfaceFont(&s)
+		if s.TUNInterfaceName == "" {
+			s.TUNInterfaceName = tunname.Default
+		}
+		if err := tunname.Validate(s.TUNInterfaceName); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		if s.TestURL != "" && !storage.ValidTestURL(s.TestURL) {
 			writeError(w, 400, "URL 测试地址必须为 HTTPS 且不包含凭据")
 			return
@@ -1768,16 +1777,22 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotImplemented, "当前版本的 TUN 路由/DNS 接管不等于全系统防泄漏保证，不能直接启用旧全局保护标记")
 			return
 		}
+		old, e := d.repo.LoadSettings(ctx)
+		if e != nil {
+			writeError(w, http.StatusInternalServerError, "读取当前设置失败")
+			return
+		}
 		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {
-			old, e := d.repo.LoadSettings(ctx)
-			if e != nil {
-				writeError(w, http.StatusInternalServerError, "读取当前设置失败")
-				return
-			}
-			if old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
+			if old.TUNInterfaceName != s.TUNInterfaceName || old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
 				old.AllowLAN != s.AllowLAN || old.LANListenAddr != s.LANListenAddr || old.LANPort != s.LANPort ||
 				old.LANUsername != s.LANUsername || old.LANPassword != s.LANPassword || old.AdBlockEnabled != s.AdBlockEnabled || strings.Join(old.AdBlockDomains, "\n") != strings.Join(s.AdBlockDomains, "\n") {
 				writeError(w, 409, "请停止核心并恢复路由后再修改网络监听、TUN 或广告域名过滤")
+				return
+			}
+		}
+		if old.TUNInterfaceName != s.TUNInterfaceName {
+			if err := platformtun.CheckNameAvailable(s.TUNInterfaceName); err != nil {
+				writeError(w, http.StatusConflict, err.Error())
 				return
 			}
 		}

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"runtime"
+	"strings"
 	"time"
 
 	coretun "veyra/internal/core/tun"
@@ -100,15 +101,41 @@ func interfacePrefixes(i net.Interface) ([]netip.Prefix, error) {
 	}
 	return out, nil
 }
+func sameName(platform, name, other string) bool {
+	return name == other || (platform == "windows" && strings.EqualFold(name, other))
+}
+
+// CheckNameAvailable is an early, read-only check for the settings editor.
+// Capture checks again before enabling TUN in case an adapter appeared later.
+func CheckNameAvailable(name string) error {
+	if runtime.GOOS == "darwin" {
+		return nil
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return errors.New("无法读取本机网卡")
+	}
+	return checkName(ifaces, runtime.GOOS, name)
+}
+
+func checkName(ifaces []net.Interface, platform, name string) error {
+	for _, i := range ifaces {
+		if name != "" && sameName(platform, name, i.Name) {
+			return errors.New("TUN 网卡名称已被占用，请换一个名称")
+		}
+	}
+	return nil
+}
+
 func unusedInterface(spec coretun.Spec) error {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return errors.New("无法读取本机网卡")
 	}
+	if err := checkName(ifaces, spec.Platform, spec.InterfaceName); err != nil {
+		return err
+	}
 	for _, i := range ifaces {
-		if spec.InterfaceName != "" && i.Name == spec.InterfaceName {
-			return errors.New("TUN 网卡名称已被其他应用占用")
-		}
 		prefixes, err := interfacePrefixes(i)
 		if err != nil {
 			return err
@@ -144,7 +171,7 @@ func activeInterface(spec coretun.Spec) (int, error) {
 		if !has4 && !has6 {
 			continue
 		}
-		if !has4 || !has6 || i.Flags&net.FlagUp == 0 || (spec.InterfaceName != "" && i.Name != spec.InterfaceName) || index != 0 {
+		if !has4 || !has6 || i.Flags&net.FlagUp == 0 || (spec.InterfaceName != "" && !sameName(spec.Platform, spec.InterfaceName, i.Name)) || index != 0 {
 			return 0, errors.New("TUN 网卡双栈地址、名称或状态未通过检查")
 		}
 		index = i.Index

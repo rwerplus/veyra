@@ -23,7 +23,7 @@ function Invoke-ScopedCTL([string[]]$Arguments,[string]$Name) {
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Expand-Archive -LiteralPath $Package -DestinationPath $stage
-    $binary=Join-Path $stage "veyra.exe"
+    $binary=Join-Path $stage "velora.exe"
     if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {throw "React binary not found"}
     $env:VEYRA_DATA_DIR=$data
     $stdout=Join-Path $Report "react-window.stdout.txt"
@@ -34,7 +34,7 @@ try {
     do {
         if ($gui.HasExited) {throw "React desktop exited before frontend initialization: exit $($gui.ExitCode)"}
         $gui.Refresh()
-        $bridge=(Test-Path -LiteralPath $stderr) -and ((Get-Content -Raw -LiteralPath $stderr) -match 'Veyra React bridge ready')
+        $bridge=(Test-Path -LiteralPath $stderr) -and ((Get-Content -Raw -LiteralPath $stderr) -match 'Velora React bridge ready')
         if ($gui.MainWindowHandle -ne 0 -and $bridge) {$ready=$true;break}
         Start-Sleep -Milliseconds 350
     } while ((Get-Date) -lt $deadline)
@@ -50,7 +50,7 @@ try {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class VeyraWindowCapture {
+public static class VeloraWindowCapture {
     [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr dc, uint flags);
@@ -60,14 +60,14 @@ public static class VeyraWindowCapture {
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd,int cmd);
 }
 '@
-        $rect=New-Object VeyraWindowCapture+RECT
-        if ([VeyraWindowCapture]::GetWindowRect($gui.MainWindowHandle,[ref]$rect)) {
+        $rect=New-Object VeloraWindowCapture+RECT
+        if ([VeloraWindowCapture]::GetWindowRect($gui.MainWindowHandle,[ref]$rect)) {
             $width=$rect.Right-$rect.Left; $height=$rect.Bottom-$rect.Top
             if ($width -gt 300 -and $height -gt 200 -and $width -lt 4096 -and $height -lt 2160) {
                 $bitmap=New-Object System.Drawing.Bitmap($width,$height)
                 try{
                     $g=[System.Drawing.Graphics]::FromImage($bitmap)
-                    try{$dc=$g.GetHdc();try{$ok=[VeyraWindowCapture]::PrintWindow($gui.MainWindowHandle,$dc,2)}finally{$g.ReleaseHdc($dc)}}finally{$g.Dispose()}
+                    try{$dc=$g.GetHdc();try{$ok=[VeloraWindowCapture]::PrintWindow($gui.MainWindowHandle,$dc,2)}finally{$g.ReleaseHdc($dc)}}finally{$g.Dispose()}
                     if ($ok){$bitmap.Save((Join-Path $Report "react-native-window.png"),[System.Drawing.Imaging.ImageFormat]::Png)}
                 }finally{$bitmap.Dispose()}
             }
@@ -105,19 +105,19 @@ public static class VeyraWindowCapture {
     }
     if($root -and ($maximize=Find-WindowButton "最大化")){
         $maximize.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if(-not (Wait-WindowCondition {[VeyraWindowCapture]::IsZoomed($handle)})){throw "Custom maximize did not change native window state"}
+        if(-not (Wait-WindowCondition {[VeloraWindowCapture]::IsZoomed($handle)})){throw "Custom maximize did not change native window state"}
         if(-not (Wait-WindowCondition {$null -ne (Find-WindowButton "还原窗口")})){throw "Custom restore label not synchronized with native window"}
         (Find-WindowButton "还原窗口").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if(-not (Wait-WindowCondition {-not [VeyraWindowCapture]::IsZoomed($handle)})){throw "Custom restore did not restore native window state"}
+        if(-not (Wait-WindowCondition {-not [VeloraWindowCapture]::IsZoomed($handle)})){throw "Custom restore did not restore native window state"}
         $minimize=Find-WindowButton "最小化"
         if(-not $minimize){throw "Custom minimize control missing"}
         $minimize.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if(-not (Wait-WindowCondition {[VeyraWindowCapture]::IsIconic($handle)})){throw "Custom minimize did not minimize native window"}
-        [void][VeyraWindowCapture]::ShowWindow($handle,9)
-        if(-not (Wait-WindowCondition {-not [VeyraWindowCapture]::IsIconic($handle)})){throw "Test could not restore window"}
+        if(-not (Wait-WindowCondition {[VeloraWindowCapture]::IsIconic($handle)})){throw "Custom minimize did not minimize native window"}
+        [void][VeloraWindowCapture]::ShowWindow($handle,9)
+        if(-not (Wait-WindowCondition {-not [VeloraWindowCapture]::IsIconic($handle)})){throw "Test could not restore window"}
         if(-not (Wait-WindowCondition {$null -ne (Find-WindowButton "关闭窗口")})){throw "Custom close control missing"}
         (Find-WindowButton "关闭窗口").GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-        if(-not (Wait-WindowCondition {$gui.HasExited -or -not [VeyraWindowCapture]::IsWindowVisible($handle)})){throw "Custom close neither hid nor closed window"}
+        if(-not (Wait-WindowCondition {$gui.HasExited -or -not [VeloraWindowCapture]::IsWindowVisible($handle)})){throw "Custom close neither hid nor closed window"}
         $nativeControls="custom maximize, restore, minimize and close verified against actual HWND state"
     }else{
         [void]$gui.CloseMainWindow()
@@ -140,7 +140,7 @@ finally {
             try { if ((Invoke-ScopedCTL @("ctl","stop") "react-cleanup-stop") -eq 0) {$safeCleanup=$true} } catch {}
         }
         # The path is under a freshly created GUID directory on a disposable
-        # runner, so no user process or other installed Veyra is affected.
+        # runner, so no user process or other installed Velora is affected.
         $owned=@(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -eq $binary })
         foreach($proc in $owned){Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue}
     }

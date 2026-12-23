@@ -113,7 +113,7 @@ func NewForPackage(root, currentVersion, packageType string) (*Manager, error) {
 	}
 	if defaultType == "" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") ||
 		(packageType != defaultType && !(runtime.GOOS == "linux" && packageType == "deb")) {
-		return nil, errors.New("unsupported Veyra package format or platform")
+		return nil, errors.New("unsupported Velora package format or platform")
 	}
 	tr := &http.Transport{
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
@@ -142,8 +142,13 @@ func (m *Manager) packageName(tag string) string {
 	if osname == "darwin" {
 		osname = "macos"
 	}
-	return "Veyra-" + strings.TrimPrefix(tag, "v") + "-" + osname + "-" + m.arch + "." + m.packageType
+	return "Velora-" + strings.TrimPrefix(tag, "v") + "-" + osname + "-" + m.arch + "." + m.packageType
 }
+// Releases published before the rename still use their exact original filenames.
+func (m *Manager) legacyPackageName(tag string) string {
+	return "Veyra-" + strings.TrimPrefix(m.packageName(tag), "Velora-")
+}
+
 func assetURL(tag, name string) string {
 	return "https://github.com/" + officialRepo + "/releases/download/" + tag + "/" + name
 }
@@ -173,30 +178,30 @@ func candidate(raw githubRelease, channel string) (semanticVersion, bool) {
 	return v, true
 }
 func (m *Manager) assets(raw githubRelease) (Release, asset, error) {
-	name := m.packageName(raw.Tag)
+	name, legacy := m.packageName(raw.Tag), m.legacyPackageName(raw.Tag)
 	var pkg, sums *asset
 	for i := range raw.Assets {
 		a := &raw.Assets[i]
 		switch a.Name {
-		case name:
+		case name, legacy:
 			if pkg != nil {
-				return Release{}, asset{}, errors.New("duplicate Veyra package asset")
+				return Release{}, asset{}, errors.New("duplicate Velora package asset")
 			}
 			pkg = a
 		case "SHA256SUMS":
 			if sums != nil {
-				return Release{}, asset{}, errors.New("duplicate Veyra checksum asset")
+				return Release{}, asset{}, errors.New("duplicate Velora checksum asset")
 			}
 			sums = a
 		}
 	}
-	if pkg == nil || !verifiedAsset(*pkg, raw.Tag, name, maxPackage) {
+	if pkg == nil || !verifiedAsset(*pkg, raw.Tag, pkg.Name, maxPackage) {
 		return Release{}, asset{}, errors.New("official release is missing a matching verified platform package")
 	}
 	if sums == nil || !verifiedAsset(*sums, raw.Tag, "SHA256SUMS", maxChecksum) {
 		return Release{}, asset{}, errors.New("official release is missing a verified SHA256SUMS asset")
 	}
-	return Release{Version: strings.TrimPrefix(raw.Tag, "v"), Tag: raw.Tag, Name: name, URL: pkg.URL,
+	return Release{Version: strings.TrimPrefix(raw.Tag, "v"), Tag: raw.Tag, Name: pkg.Name, URL: pkg.URL,
 		SHA256: strings.ToLower(strings.TrimPrefix(pkg.Digest, "sha256:")), Size: pkg.Size,
 		Prerelease: raw.Prerelease, PackageType: m.packageType, PublishedAt: raw.PublishedAt,
 		ReleaseURL: releaseURL(raw.Tag)}, *sums, nil
@@ -207,7 +212,7 @@ func strictHTTPS(u *url.URL) bool {
 }
 func checkRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) == 0 || len(via) >= 5 || !strictHTTPS(req.URL) {
-		return errors.New("untrusted Veyra update redirect")
+		return errors.New("untrusted Velora update redirect")
 	}
 	origin := via[0].URL
 	if origin.Host == "api.github.com" && req.URL.Host == origin.Host &&
@@ -220,7 +225,7 @@ func checkRedirect(req *http.Request, via []*http.Request) error {
 			return nil
 		}
 	}
-	return errors.New("untrusted Veyra update redirect")
+	return errors.New("untrusted Velora update redirect")
 }
 func (m *Manager) get(ctx context.Context, address string, metadata bool) (*http.Response, error) {
 	if err := ctx.Err(); err != nil {
@@ -230,9 +235,9 @@ func (m *Manager) get(ctx context.Context, address string, metadata bool) (*http
 	if err != nil || !strictHTTPS(req.URL) ||
 		(metadata && req.URL.Host != "api.github.com") ||
 		(!metadata && (req.URL.Host != "github.com" || req.URL.RawQuery != "")) {
-		return nil, errors.New("invalid official Veyra update URL")
+		return nil, errors.New("invalid official Velora update URL")
 	}
-	req.Header.Set("User-Agent", "Veyra-App-Updater")
+	req.Header.Set("User-Agent", "Velora-App-Updater")
 	if metadata {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -243,11 +248,11 @@ func (m *Manager) get(ctx context.Context, address string, metadata bool) (*http
 			return nil, ctx.Err()
 		}
 		// Signed GitHub asset redirect query strings must not leak into logs.
-		return nil, errors.New("official Veyra update request failed")
+		return nil, errors.New("official Velora update request failed")
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, fmt.Errorf("official Veyra update returned HTTP %d", resp.StatusCode)
+		return nil, fmt.Errorf("official Velora update returned HTTP %d", resp.StatusCode)
 	}
 	return resp, nil
 }
@@ -255,10 +260,10 @@ func decodeResponse(resp *http.Response, out any, max int64) error {
 	defer resp.Body.Close()
 	bytes, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil || int64(len(bytes)) > max {
-		return errors.New("oversized or incomplete Veyra release response")
+		return errors.New("oversized or incomplete Velora release response")
 	}
 	if err := json.Unmarshal(bytes, out); err != nil {
-		return errors.New("invalid Veyra release metadata")
+		return errors.New("invalid Velora release metadata")
 	}
 	return nil
 }
@@ -270,7 +275,7 @@ func (m *Manager) Check(ctx context.Context, channel string) (Status, error) {
 	current, comparable := parseVersion(m.current)
 	status := Status{CurrentVersion: m.current, Channel: channel, Comparable: comparable}
 	if !m.platformOK() || !channelValid(channel) {
-		return status, errors.New("invalid Veyra update platform/channel")
+		return status, errors.New("invalid Velora update platform/channel")
 	}
 	var highest *githubRelease
 	var version semanticVersion
@@ -326,14 +331,14 @@ func (m *Manager) Check(ctx context.Context, channel string) (Status, error) {
 
 func (m *Manager) exact(ctx context.Context, channel, requested string) (Release, asset, error) {
 	if !m.platformOK() || !channelValid(channel) {
-		return Release{}, asset{}, errors.New("invalid Veyra update platform/channel")
+		return Release{}, asset{}, errors.New("invalid Velora update platform/channel")
 	}
 	tag, version, ok := canonicalTag(requested)
 	if !ok {
-		return Release{}, asset{}, errors.New("invalid exact Veyra release version")
+		return Release{}, asset{}, errors.New("invalid exact Velora release version")
 	}
 	if current, known := parseVersion(m.current); known && version.compare(current) <= 0 {
-		return Release{}, asset{}, errors.New("selected release is not newer than the current Veyra version")
+		return Release{}, asset{}, errors.New("selected release is not newer than the current Velora version")
 	}
 	resp, err := m.get(ctx, releaseAPI+"/tags/"+tag, true)
 	if err != nil {
@@ -410,7 +415,7 @@ func checkSums(text, name, digest string) error {
 
 func (m *Manager) privateRoot(create bool) (string, error) {
 	if strings.TrimSpace(m.root) == "" {
-		return "", errors.New("missing private Veyra update directory")
+		return "", errors.New("missing private Velora update directory")
 	}
 	root, err := filepath.Abs(m.root)
 	if err != nil {
@@ -422,7 +427,7 @@ func (m *Manager) privateRoot(create bool) (string, error) {
 		}
 	}
 	if err := api.PreparePrivateDir(root); err != nil {
-		return "", errors.New("invalid private Veyra update directory")
+		return "", errors.New("invalid private Velora update directory")
 	}
 	return root, nil
 }
@@ -553,7 +558,7 @@ func (m *Manager) downloadPackage(ctx context.Context, pkg Release, path string,
 	}
 	defer resp.Body.Close()
 	if resp.ContentLength >= 0 && resp.ContentLength != pkg.Size {
-		return errors.New("Veyra package size mismatch")
+		return errors.New("Velora package size mismatch")
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
@@ -570,10 +575,10 @@ func (m *Manager) downloadPackage(ctx context.Context, pkg Release, path string,
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return errors.New("failed to download Veyra package")
+		return errors.New("failed to download Velora package")
 	}
 	if n != pkg.Size || hex.EncodeToString(hash.Sum(nil)) != pkg.SHA256 {
-		return errors.New("Veyra package SHA-256 or size verification failed")
+		return errors.New("Velora package SHA-256 or size verification failed")
 	}
 	if err := f.Sync(); err != nil {
 		return err

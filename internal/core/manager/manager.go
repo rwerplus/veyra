@@ -250,7 +250,7 @@ func (m *Manager) get(ctx context.Context, location string, metadata bool) (*htt
 		(metadata && req.URL.Host != "api.github.com") || (!metadata && req.URL.Host != "github.com") {
 		return nil, errors.New("invalid official core URL")
 	}
-	req.Header.Set("User-Agent", "Veyra-Core-Manager")
+	req.Header.Set("User-Agent", "Velora-Core-Manager")
 	if metadata {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")

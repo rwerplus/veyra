@@ -198,6 +198,7 @@ function NetworkBar({
     else void run("恢复 TUN", () => invoke("SetProxyMode", { tun_enabled: false }))
   }
 
+  const tunName = snapshot.capabilities.default_tun_name ? snapshot.settings.tun_interface_name : ""
   const takeoverActive = verified && s.running && (s.system_proxy || s.tun_enabled)
 
   return (
@@ -335,7 +336,7 @@ function NetworkBar({
           <div className="access-text">
             <label htmlFor="tun-mode">TUN 模式</label>
             <small className={cn(s.tun_state === "restore_failed" && "text-destructive")}>
-              {tunReason || (s.tun_enabled ? `已接管全局虚拟网卡 (${snapshot.settings.tun_stack})` : "未启用虚拟网卡接管")}
+              {tunReason || (s.tun_enabled ? `已接管 ${tunName || "虚拟网卡"} · ${snapshot.settings.tun_stack}` : "未启用虚拟网卡接管")}
             </small>
           </div>
           {s.tun_state === "restore_failed" && verified ? (
@@ -359,7 +360,7 @@ function NetworkBar({
           <DialogHeader>
             <DialogTitle>启用 TUN 模式</DialogTitle>
             <DialogDescription>
-              TUN 虚拟网卡将接管系统全局网络路由与 DNS，需要管理员/系统网络权限。Veyra 会在确认路由就绪后才启用接管。
+              TUN 虚拟网卡{tunName && `「${tunName}」`}将接管系统全局网络路由与 DNS，需要管理员/系统网络权限。Velora 会在确认路由就绪后才启用接管。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -496,7 +497,7 @@ function WindowChrome({ currentLabel, onError }: { currentLabel: string; onError
   return (
     <header className="workspace-top window-chrome">
       <div className="chrome-drag" onDoubleClick={maximize} data-testid="window-drag">
-        <strong className="chrome-product">Veyra</strong>
+        <strong className="chrome-product">Velora</strong>
         {currentLabel && (
           <>
             <span className="chrome-divider">/</span>
@@ -622,7 +623,7 @@ export function App() {
           </div>
           <div className="brand-copy">
             <strong>
-              Veyra<span>.</span>
+              Velora<span>.</span>
             </strong>
           </div>
           <Button

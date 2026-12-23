@@ -1,6 +1,10 @@
-# Veyra
+# Velora
 
-**Veyra** 是跨平台代理与网络管理桌面客户端。当前 develop 的 Windows 测试构建使用 React + shadcn/ui + Wails 桌面界面、Go 守护进程及官方 [sing-box](https://github.com/SagerNet/sing-box) 内嵌核心；独立内核按其能力分别管理。历史 Viva 原生界面仍在仓库中，不是本次 React 构建的入口。
+Velora 原名 Veyra。升级前请从托盘退出旧版。新版沿用原有数据目录，节点、订阅和设置无需迁移。Windows 可直接打开 `velora.exe`。
+
+在「系统设置 → 网络与代理」中可更改 TUN 网卡名称，默认值为 `velora-tun`。先停止内核并恢复路由，再修改和保存。名称须以英文字母开头，后续可使用英文字母、数字、下划线或短横线，最多 15 个字符。下次启用 TUN 时生效。macOS 由系统分配设备名称。
+
+**Velora** 是跨平台代理与网络管理桌面客户端。当前 develop 的 Windows 测试构建使用 React + shadcn/ui + Wails 桌面界面、Go 守护进程及官方 [sing-box](https://github.com/SagerNet/sing-box) 内嵌核心；独立内核按其能力分别管理。历史 Viva 原生界面仍在仓库中，不是本次 React 构建的入口。
 
 第一阶段连接管理重构见 [连接生命周期与验收](docs/connection-lifecycle.md)。
 
@@ -19,7 +23,7 @@
   6. **实用工具**：并发 **Cloudflare WARP 端点优选**、真实 HTTPS **AI / 流媒体 / DNS 连通性检测**与一键综合体检。
   7. **系统设置**：6 款主题强调色（赛博青 / 翡翠绿 / 极光紫 / 琥珀橙 / 珊瑚红 / 深海蓝）+ 深色/浅色/跟随系统、本地混合端口、TUN、DNS 与严格路由相关配置入口（高级网络能力尚待完整实现和验证），及关闭最小化到托盘。
 - **严格的 GUI / Core 进程隔离与 0% 闲置占用**
-  - 单一多用途二进制（`veyra` 桌面端 / `veyra daemon` 守护进程 / `veyra ctl` CLI 控制端）。
+  - 单一多用途二进制（`velora` 桌面端 / `velora daemon` 守护进程 / `velora ctl` CLI 控制端）。
   - Windows 使用 Named Pipe（`\\.\pipe\veyra-daemon`），macOS / Linux 使用 Unix Domain Socket（`0600`），强制 256-bit Bearer Token 鉴权。
   - 最小化或隐藏至系统托盘后自动退订高频流量与日志流，保持后台接近 0% CPU 占用。
 - **零 CGO 纯 Go 持久化**
@@ -75,7 +79,7 @@ veyra/
 go test -race -p 1 ./...
 ```
 
-### 一键打包 Windows 桌面程序 (`dist/veyra.exe`)
+### 一键打包 Windows 桌面程序 (`dist/velora.exe`)
 
 - **Windows PowerShell**：
   ```powershell
@@ -89,13 +93,13 @@ go test -race -p 1 ./...
   # 或完整协议栈：
   bash scripts/build-windows.sh --full
   ```
-- 构建完成后直接双击 `dist/veyra.exe` 即可运行（无命令行黑框，采用原生标题栏与系统托盘）。
+- 构建完成后直接双击 `dist/velora.exe` 即可运行（无命令行黑框，采用原生标题栏与系统托盘）。
 
 ### 构建 Linux / macOS 本地可执行文件
 
 ```bash
 mkdir -p dist
-go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
+go build -trimpath -ldflags "-s -w" -o dist/velora ./cmd/veyra
 ```
 
 ---
@@ -104,18 +108,18 @@ go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 
 ```bash
 # 启动桌面端（自动拉起隔离的 Core Daemon）
-./dist/veyra
+./dist/velora
 
 # 独立启动后台核心守护进程
-./dist/veyra daemon
+./dist/velora daemon
 
 # CLI 快捷控制
-./dist/veyra ctl status
-./dist/veyra ctl import "vless://uuid@example.com:443?security=tls#HK-01"
-./dist/veyra ctl list
-./dist/veyra ctl start 1
-./dist/veyra ctl proxy on
-./dist/veyra ctl stop
+./dist/velora ctl status
+./dist/velora ctl import "vless://uuid@example.com:443?security=tls#HK-01"
+./dist/velora ctl list
+./dist/velora ctl start 1
+./dist/velora ctl proxy on
+./dist/velora ctl stop
 ```
 
 可通过环境变量 `VEYRA_DATA_DIR` 指定自定义数据目录（默认使用系统用户配置目录下的 `veyra/`）。
@@ -127,7 +131,7 @@ go build -trimpath -ldflags "-s -w" -o dist/veyra ./cmd/veyra
 - 代理组支持可视化增删改、JSON 导入预览及导出；连接页支持按应用查看并配置应用、域名和目标地址的分流目标。可编辑的组类型以当前内嵌 sing-box 支持的 selector / urltest 为准，不兼容的 Mihomo 字段只做可视化查看，不会静默转换。
 - 当前测试版尚未实现 TUN / Kill Switch 的实际启用；系统代理、GUI 和其他平台行为仍需在实体设备验证。
 
-Veyra 以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）开源。第三方组件及其各自的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+Velora 以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）开源。第三方组件及其各自的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ### 独立多内核开发候选
 

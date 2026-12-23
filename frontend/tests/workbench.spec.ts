@@ -5,14 +5,14 @@ import type {Snapshot} from "../src/bridge"
 // Wails host bridge and never contain demo state or fallback mock traffic.
 function fixture(theme="dark",style="modern",scale=100,running=true):Snapshot {
  return {
-  app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true},
+  app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true,default_tun_name:"velora-tun"},
   status:{running,active_profile_id:1,active_name:running?"香港 · 测试节点":"",active_protocol:running?"vless":"",active_address:"192.0.2.10:443",active_latency_ms:38,
    active_routing_id:1,routing_name:"规则模式",system_proxy:false,tun_enabled:false,tun_state:"off",kill_switch:false,allow_lan:false,mixed_port:2080,core_type:"sing-box",core_version:"1.12.12",core_external:false,
    core_mode:"rule",core_modes_available:true,core_stats_available:true,core_connection_available:true,started_at:running?Math.floor(Date.now()/1000)-1750:0,upload_bytes:234567,download_bytes:34567890,upload_rate_bps:16530,download_rate_bps:920431,active_conns:4},
-  settings:{mixed_listen_addr:"127.0.0.1",mixed_port:2080,allow_lan:false,lan_listen_addr:"",lan_port:2081,lan_username:"veyra",lan_password:"",
+  settings:{mixed_listen_addr:"127.0.0.1",mixed_port:2080,allow_lan:false,lan_listen_addr:"",lan_port:2081,lan_username:"velora",lan_password:"",
    theme_mode:theme,visual_style:style,reduce_motion:false,accent_color:"cyan",text_scale_percent:scale,ui_font_mode:"system",ui_font_family:"",colorful_logo:true,expert_mode:false,
-   subscription_user_agent:"Veyra/CI",subscription_timeout_sec:12,test_mode:"url",test_url:"https://example.invalid/generate_204",test_concurrency:8,test_timeout_sec:7,
-   log_level:"info",active_group_id:1,active_profile_id:1,active_routing_id:1,system_proxy_bypass:[],auto_set_system_proxy:false,start_hidden:false,disable_tray:false,skip_delete_confirm:false,minimize_to_tray_on_close:true,tun_stack:"mixed",dns_leak_protect:false,strict_route:false,ad_block_enabled:false,ad_block_domains:[],tls_fragment_enabled:false,tls_fragment_range:""},
+   subscription_user_agent:"Velora/CI",subscription_timeout_sec:12,test_mode:"url",test_url:"https://example.invalid/generate_204",test_concurrency:8,test_timeout_sec:7,
+   log_level:"info",active_group_id:1,active_profile_id:1,active_routing_id:1,system_proxy_bypass:[],auto_set_system_proxy:false,start_hidden:false,disable_tray:false,skip_delete_confirm:false,minimize_to_tray_on_close:true,tun_stack:"mixed",tun_interface_name:"velora-tun",dns_leak_protect:false,strict_route:false,ad_block_enabled:false,ad_block_domains:[],tls_fragment_enabled:false,tls_fragment_range:""},
   policy:{revision:1,groups:[],rules:[]},
   groups:[{id:1,name:"默认分组",type:"basic",sort_order:0,sub_url:"",sub_auto_update_min:0,sub_use_proxy:false,sub_userinfo_raw:"",sub_last_updated_at:0,created_at:0,updated_at:0}],
   profiles:[
@@ -191,7 +191,7 @@ test("test progress counts settled nodes and survives navigation",async({page},i
  const footer=page.locator(".sidebar-footer")
  await expect(footer).toContainText("sing-box + Xray")
  await expect(footer).toContainText("运行中")
- await expect(page.getByRole("button",{name:"退出 Veyra"})).toHaveCount(0)
+ await expect(page.getByRole("button",{name:"退出 Velora"})).toHaveCount(0)
  await expect(page.getByRole("switch",{name:"TUN 模式"})).toBeDisabled()
  await page.evaluate(()=>{
   const qa=(window as any).__veyraQA
@@ -288,4 +288,55 @@ test("sidebar collapses without grid transition and technical labels are absent"
  expect(await shell.evaluate(e=>getComputedStyle(e).transitionDuration)).toBe("0s")
  await page.getByRole("button",{name:"展开侧栏"}).click()
  await expect.poll(()=>shell.evaluate(e=>getComputedStyle(e).gridTemplateColumns)).toBe(expanded)
+})
+
+test("Velora lets the user save, review and reset a custom TUN adapter", async ({page},info) => {
+ await page.setViewportSize({width:1250,height:820})
+ await setup(page,fixture("light","modern",100,false))
+ await expect(page).toHaveTitle("Velora")
+ await expect(page.locator(".chrome-product")).toHaveText("Velora")
+ const network = async () => {
+  await page.getByRole("button",{name:"系统设置",exact:true}).click()
+  await page.getByRole("tab",{name:"网络与代理"}).click()
+ }
+ await network()
+ const name=page.getByRole("textbox",{name:"TUN 网卡名称"})
+ const save=page.getByRole("button",{name:"保存设置",exact:true})
+ await expect(name).toHaveValue("velora-tun")
+ for (const invalid of ["","7test","a b","vpn-123456789012"]) {
+  await name.fill(invalid)
+  await expect(name).toHaveAttribute("aria-invalid","true")
+  await expect(save).toBeDisabled()
+ }
+ await name.fill("Office_2-VPN")
+ await name.blur()
+ await expect(name).toHaveAttribute("aria-invalid","false")
+ await page.screenshot({path:info.outputPath("velora-tun.png")})
+ await save.click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings.tun_interface_name)).toBe("Office_2-VPN")
+ await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"连接工作台",exact:true}).click()
+ await network()
+ await expect(name).toHaveValue("Office_2-VPN")
+ await page.getByRole("button",{name:"恢复默认",exact:true}).click()
+ await expect(name).toHaveValue("velora-tun")
+ await save.click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings.tun_interface_name)).toBe("velora-tun")
+})
+
+test("TUN adapter stays locked while running or where assigned by the OS", async ({page}) => {
+ const state=fixture()
+ state.settings.tun_interface_name="Office_VPN"
+ await setup(page,state)
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await page.getByRole("tab",{name:"网络与代理"}).click()
+ const name=page.getByRole("textbox",{name:"TUN 网卡名称"})
+ await expect(name).toHaveValue("Office_VPN")
+ await expect(name).toBeDisabled()
+ await page.evaluate(async()=>{
+  const qa=(window as any).__veyraQA
+  qa.snapshot.capabilities.default_tun_name=""
+  await (window as any).go.reactshell.Bridge.StopCore()
+ })
+ await expect(name).toHaveValue("由操作系统分配")
+ await expect(name).toBeDisabled()
 })

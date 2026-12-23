@@ -103,7 +103,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		return false
 	}
 	return wails.Run(&options.App{
-		Title: "Veyra", Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640,
+		Title: "Velora", Width: 1280, Height: 820, MinWidth: 960, MinHeight: 640,
 		Frameless:                true,
 		BackgroundColour:         options.NewRGB(18, 23, 34),
 		AssetServer:              &assetserver.Options{Assets: frontend.Assets, Middleware: strictAssets},
@@ -159,7 +159,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 				report := func(err error) {
 					if err != nil {
 						show()
-						_, _ = wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{Type: wruntime.ErrorDialog, Title: "Veyra", Message: err.Error()})
+						_, _ = wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{Type: wruntime.ErrorDialog, Title: "Velora", Message: err.Error()})
 					}
 				}
 				if !initial.Settings.DisableTray {

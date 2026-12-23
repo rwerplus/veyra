@@ -260,7 +260,7 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if settings.AllowLAN || settings.AdBlockEnabled {
-		writeError(w, 409, "独立内核不使用 Veyra 内嵌的局域网及广告域名设置；请在连接设置关闭后启动，并在原生配置中定义相应功能")
+		writeError(w, 409, "独立内核不使用 Velora 内嵌的局域网及广告域名设置；请在连接设置关闭后启动，并在原生配置中定义相应功能")
 		return
 	}
 	// Do not strand OS traffic during replacement; no auto system proxy is

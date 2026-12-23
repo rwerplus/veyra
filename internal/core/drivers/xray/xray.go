@@ -136,7 +136,7 @@ func Prepare(raw []byte, mixedPort int, controllerPort int, secret string) ([]by
 					}
 					for _, t := range refs {
 						if t != tag {
-							return nil, errors.New("Xray routing references an inbound not managed by Veyra")
+							return nil, errors.New("Xray routing references an inbound not managed by Velora")
 						}
 					}
 				}

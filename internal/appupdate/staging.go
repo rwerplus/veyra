@@ -14,7 +14,7 @@ import (
 	"veyra/internal/api"
 )
 
-var ErrNotDownloaded = errors.New("Veyra release package not downloaded")
+var ErrNotDownloaded = errors.New("Velora release package not downloaded")
 
 func readPrivate(file string, limit int64) ([]byte, error) {
 	if err := validatePrivateFile(file); err != nil {
@@ -27,7 +27,7 @@ func readPrivate(file string, limit int64) ([]byte, error) {
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(b)) > limit {
-		return nil, errors.New("invalid staged Veyra update file")
+		return nil, errors.New("invalid staged Velora update file")
 	}
 	return b, nil
 }
@@ -43,7 +43,7 @@ func fileDigest(file string, size int64) (string, error) {
 	hash := sha256.New()
 	n, err := io.Copy(hash, io.LimitReader(f, size+1))
 	if err != nil || n != size {
-		return "", errors.New("staged Veyra package size mismatch")
+		return "", errors.New("staged Velora package size mismatch")
 	}
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -59,7 +59,7 @@ func verifyPackageFormat(file, kind string, size int64) error {
 	defer f.Close()
 	var header [8]byte
 	if _, err := io.ReadFull(f, header[:]); err != nil {
-		return errors.New("invalid Veyra package format")
+		return errors.New("invalid Velora package format")
 	}
 	ok := false
 	switch kind {
@@ -78,18 +78,22 @@ func verifyPackageFormat(file, kind string, size int64) error {
 		}
 	}
 	if !ok {
-		return errors.New("verified Veyra asset does not match its package format")
+		return errors.New("verified Velora asset does not match its package format")
 	}
 	return nil
 }
 
-func (m *Manager) installInstructions() string {
-	prefix := "下载包已通过 GitHub 官方发行资产 SHA-256 和 SHA256SUMS 完整性校验，但未验证独立发布者数字签名。请先备份配置并从系统托盘完全退出 Veyra，确认核心守护进程停止。"
+func (m *Manager) installInstructions(name string) string {
+	exe, app := "velora.exe", "Velora.app"
+	if strings.HasPrefix(name, "Veyra-") {
+		exe, app = "veyra.exe", "Veyra.app"
+	}
+	prefix := "下载包已通过 GitHub 官方发行资产 SHA-256 和 SHA256SUMS 完整性校验，但未验证独立发布者数字签名。请先备份配置并从系统托盘完全退出 Velora，确认核心守护进程停止。"
 	switch m.packageType {
 	case "zip":
-		return prefix + "将 ZIP 解压到新的目录，保留旧版本目录作为回退，再手动运行新版 veyra.exe。请勿覆盖正在运行的程序或关闭系统安全保护。"
+		return prefix + "将 ZIP 解压到新的目录，保留旧版本目录作为回退，再手动运行新版 " + exe + "。请勿覆盖正在运行的程序或关闭系统安全保护。"
 	case "dmg":
-		return prefix + "打开 DMG，按系统正常流程将 Veyra.app 安装到 Applications。保留原版本备份；不要绕过 Gatekeeper 或安全提示。"
+		return prefix + "打开 DMG，按系统正常流程将 " + app + " 安装到 Applications。保留原版本备份；不要绕过 Gatekeeper 或安全提示。"
 	case "deb":
 		return prefix + "通过系统的软件包管理器安装已下载的 DEB（可能需要管理员授权），先保留旧安装包作为回退。"
 	default:
@@ -105,11 +109,11 @@ func (m *Manager) Resolve(version string) (Downloaded, error) {
 }
 func (m *Manager) resolve(version string, expected *Release, expectedSums *asset) (Downloaded, error) {
 	if !m.platformOK() {
-		return Downloaded{}, errors.New("unsupported Veyra update platform")
+		return Downloaded{}, errors.New("unsupported Velora update platform")
 	}
 	tag, semantic, ok := canonicalTag(version)
 	if !ok {
-		return Downloaded{}, errors.New("invalid staged Veyra release version")
+		return Downloaded{}, errors.New("invalid staged Velora release version")
 	}
 	root, err := m.privateRoot(false)
 	if os.IsNotExist(err) {
@@ -125,7 +129,7 @@ func (m *Manager) resolve(version string, expected *Release, expectedSums *asset
 		return Downloaded{}, err
 	}
 	if err := api.PreparePrivateDir(dir); err != nil {
-		return Downloaded{}, errors.New("invalid staged Veyra version directory")
+		return Downloaded{}, errors.New("invalid staged Velora version directory")
 	}
 	b, err := readPrivate(filepath.Join(dir, "manifest.json"), maxManifest)
 	if err != nil {
@@ -133,32 +137,32 @@ func (m *Manager) resolve(version string, expected *Release, expectedSums *asset
 	}
 	var r record
 	if err := json.Unmarshal(b, &r); err != nil {
-		return Downloaded{}, errors.New("invalid staged Veyra manifest")
+		return Downloaded{}, errors.New("invalid staged Velora manifest")
 	}
 	pkg := r.Release
 	if r.OS != m.goos || r.Arch != m.arch || pkg.Tag != tag || pkg.Version != strings.TrimPrefix(tag, "v") ||
 		pkg.Prerelease != (len(semantic.pre) > 0) || pkg.PackageType != m.packageType ||
-		pkg.Name != m.packageName(tag) || pkg.URL != assetURL(tag, pkg.Name) || pkg.ReleaseURL != releaseURL(tag) ||
+		(pkg.Name != m.packageName(tag) && pkg.Name != m.legacyPackageName(tag)) || pkg.URL != assetURL(tag, pkg.Name) || pkg.ReleaseURL != releaseURL(tag) ||
 		pkg.Size <= 0 || pkg.Size > maxPackage || !validDigest(pkg.SHA256) ||
 		!verifiedAsset(r.Checksum, tag, "SHA256SUMS", maxChecksum) {
-		return Downloaded{}, errors.New("staged Veyra manifest identity mismatch")
+		return Downloaded{}, errors.New("staged Velora manifest identity mismatch")
 	}
 	if expected != nil && (pkg.Name != expected.Name || pkg.Size != expected.Size || pkg.SHA256 != expected.SHA256) {
-		return Downloaded{}, errors.New("staged Veyra package differs from current official asset; retained copy was not overwritten")
+		return Downloaded{}, errors.New("staged Velora package differs from current official asset; retained copy was not overwritten")
 	}
 	if expectedSums != nil && r.Checksum != *expectedSums {
-		return Downloaded{}, errors.New("staged Veyra checksums differ from current official asset")
+		return Downloaded{}, errors.New("staged Velora checksums differ from current official asset")
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return Downloaded{}, err
 	}
 	if len(entries) != 3 {
-		return Downloaded{}, errors.New("unexpected files in staged Veyra update directory")
+		return Downloaded{}, errors.New("unexpected files in staged Velora update directory")
 	}
 	for _, entry := range entries {
 		if entry.Name() != pkg.Name && entry.Name() != "manifest.json" && entry.Name() != "SHA256SUMS" {
-			return Downloaded{}, errors.New("unexpected file in staged Veyra update directory")
+			return Downloaded{}, errors.New("unexpected file in staged Velora update directory")
 		}
 	}
 	sums, err := readPrivate(filepath.Join(dir, "SHA256SUMS"), maxChecksum)
@@ -175,13 +179,13 @@ func (m *Manager) resolve(version string, expected *Release, expectedSums *asset
 	local := filepath.Join(dir, pkg.Name)
 	digest, err := fileDigest(local, pkg.Size)
 	if err != nil || digest != pkg.SHA256 {
-		return Downloaded{}, errors.New("staged Veyra package failed SHA-256 verification")
+		return Downloaded{}, errors.New("staged Velora package failed SHA-256 verification")
 	}
 	if err := verifyPackageFormat(local, pkg.PackageType, pkg.Size); err != nil {
 		return Downloaded{}, err
 	}
 	return Downloaded{
-		Release: pkg, Path: local, DownloadedAt: r.DownloadedAt, InstallInstructions: m.installInstructions(),
+		Release: pkg, Path: local, DownloadedAt: r.DownloadedAt, InstallInstructions: m.installInstructions(pkg.Name),
 		// SHA256 verifies package integrity against official GitHub release
 		// metadata. It is not an independent publisher-signature attestation.
 		SignatureVerified: false, AutoInstallSupported: false,

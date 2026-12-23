@@ -21,7 +21,7 @@ export interface Settings {
   log_level: string; active_group_id: number; active_profile_id: number; active_routing_id: number;
   system_proxy_bypass: string[]; auto_set_system_proxy: boolean; start_hidden: boolean;
   disable_tray: boolean; skip_delete_confirm: boolean; minimize_to_tray_on_close: boolean;
-  tun_stack: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
+  tun_stack: string; tun_interface_name: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
   ad_block_domains: string[]; tls_fragment_enabled: boolean; tls_fragment_range: string;
 }
 export interface Group {
@@ -62,7 +62,7 @@ export interface LogEntry { timestamp:number; level:string; source:string; messa
 export interface WARPResult {endpoint:string;latency_ms:number;reachable:boolean;error?:string}
 export interface ServiceResult {name:string;url:string;category:string;status:string;latency_ms:number;detail:string}
 export interface Snapshot {
-  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean};
+  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean; default_tun_name:string};
   status:RuntimeStatus; settings:Settings; policy:PolicyDocument;
   groups:Group[]; profiles:Profile[]; routing_profiles:RoutingProfile[]; routing_rules:RoutingRule[];
   connections:ActiveConnection[]; warp_results:WARPResult[]; service_results:ServiceResult[];

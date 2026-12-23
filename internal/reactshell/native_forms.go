@@ -168,11 +168,11 @@ func (b *Bridge) SaveJSONFile(kind, text string) (string, error) {
 	name := ""
 	switch kind {
 	case "policy":
-		name = "veyra-policy.json"
+		name = "velora-policy.json"
 	case "groups":
-		name = "veyra-groups.json"
+		name = "velora-groups.json"
 	case "native":
-		name = "veyra-native.yaml"
+		name = "velora-native.yaml"
 	default:
 		return "", errors.New("未知的导出类型")
 	}

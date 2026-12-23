@@ -97,7 +97,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		var statusItem *vivaapp.StatusItem
 		if !initial.Settings.DisableTray {
 			statusItem, _ = application.AddStatusItem(vivaapp.StatusItemConfig{
-				Tooltip: "Veyra — 跨平台代理工作台",
+				Tooltip: "Velora — 跨平台代理工作台",
 				Icon:    brand.TrayIconFor(lastTray, lastDark, lastColorful),
 				OnClick: func(_ vivaapp.StatusClick) {
 					showWindow()
@@ -111,7 +111,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 					return []vivaapp.MenuItem{
 						{
 							ID:       "header",
-							Title:    "Veyra 核心 — " + trayStatusLine(snap),
+							Title:    "Velora 核心 — " + trayStatusLine(snap),
 							Disabled: true,
 						},
 						{Separator: true},
@@ -147,7 +147,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 						{Separator: true},
 						{
 							ID:    "quit",
-							Title: "退出 Veyra",
+							Title: "退出 Velora",
 							OnSelect: func() {
 								winMu.Lock()
 								quitting = true
@@ -168,7 +168,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		w, err := desktop.OpenWindow(
 			application,
 			vivaapp.Config{
-				Title:     "Veyra",
+				Title:     "Velora",
 				Width:     1220,
 				Height:    780,
 				MinWidth:  960,
@@ -215,7 +215,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 						if tray != lastTray || dark != lastDark || colorful != lastColorful {
 							statusItem.SetIcon(brand.TrayIconFor(tray, dark, colorful))
 						}
-						statusItem.SetTooltip("Veyra — " + trayStatusLine(snap))
+						statusItem.SetTooltip("Velora — " + trayStatusLine(snap))
 					}
 					lastTray, lastDark, lastColorful = tray, dark, colorful
 				},

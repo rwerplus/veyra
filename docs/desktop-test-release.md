@@ -1,14 +1,14 @@
-## Veyra 桌面客户端测试版
+## Velora 桌面客户端测试版
 
 请在 GitHub Releases 中根据自己的系统和处理器下载相应文件。这是原生 Go/Viva 客户端，而非浏览器预览。
 
 | 系统 | 架构 | 下载格式 |
 |---|---|---|
-| Windows 10/11 | x64 (amd64)、ARM64（Windows on ARM） | ZIP，解压运行 `veyra.exe` |
+| Windows 10/11 | x64 (amd64)、ARM64（Windows on ARM） | ZIP，解压运行 `velora.exe` |
 | macOS 13+ | Intel (amd64)、Apple Silicon (arm64) | DMG，拖入 Applications |
 | Linux（X11/XWayland） | x64 (amd64)、ARM64 | tar.gz 便携包或 Debian/Ubuntu .deb |
 
-Linux 需要 X11/XWayland、系统 XCB、Pango 与 Cairo；Vulkan 渲染需要系统 Vulkan Loader 与对应显卡驱动。Debian/Ubuntu 可使用 `sudo apt install ./Veyra-...deb` 安装依赖和桌面快捷方式；其他发行版请使用便携包并安装相应系统库。建议安装 Noto CJK 字体。
+Linux 需要 X11/XWayland、系统 XCB、Pango 与 Cairo；Vulkan 渲染需要系统 Vulkan Loader 与对应显卡驱动。Debian/Ubuntu 可使用 `sudo apt install ./Velora-...deb` 安装依赖和桌面快捷方式；其他发行版请使用便携包并安装相应系统库。建议安装 Noto CJK 字体。
 
 **注意：** 此版本用于功能测试，Windows 未经 Authenticode 签名，macOS 仅使用本地 ad-hoc 签名、未经过 Apple 公证。系统可能提示无法验证开发者，请先确认下载来自项目官方仓库。不要为安装或运行关闭系统安全保护。系统代理/TUN 功能仍须在目标操作系统中验证；测试时请先关闭可能冲突的其他代理客户端。
 
@@ -26,4 +26,4 @@ Actions runner 参考：[GitHub-hosted runners](https://docs.github.com/en/actio
 
 ### 开源与对应源代码
 
-Veyra 采用 GPL-3.0-only 开源。每个 Release 附带该标签对应的 GitHub 源码归档（Source code ZIP / tar.gz）。完整构建及打包脚本、精确依赖版本和校验信息均在对应源码版本内；第三方源码定位及许可见 `THIRD_PARTY_NOTICES.md`，可使用 `go mod download` 从锁定的模块版本获取。二进制包附带项目及依赖的许可证与声明。
+Velora 采用 GPL-3.0-only 开源。每个 Release 附带该标签对应的 GitHub 源码归档（Source code ZIP / tar.gz）。完整构建及打包脚本、精确依赖版本和校验信息均在对应源码版本内；第三方源码定位及许可见 `THIRD_PARTY_NOTICES.md`，可使用 `go mod download` 从锁定的模块版本获取。二进制包附带项目及依赖的许可证与声明。

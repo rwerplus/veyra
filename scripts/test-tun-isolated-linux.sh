@@ -236,7 +236,7 @@ run_case() {
 }
 stats() { jq -er "$1" "$WORK/fixture-stats.json"; }
 assert_clean() {
-  if sudo -n ip -n "$CLIENT" link show sbtun0 >/dev/null 2>&1; then
+  if sudo -n ip -n "$CLIENT" link show velora-tun >/dev/null 2>&1; then
     echo 'TUN adapter remained after stop.' >&2
     exit 1
   fi

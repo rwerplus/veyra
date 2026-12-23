@@ -14,7 +14,7 @@ func validatePrivateFile(file string) error {
 		return err
 	}
 	if !st.Mode().IsRegular() {
-		return errors.New("staged Veyra file is not regular")
+		return errors.New("staged Velora file is not regular")
 	}
 	return api.SecurePrivateFile(file)
 }

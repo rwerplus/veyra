@@ -100,3 +100,51 @@ func TestTUNWithoutRunningCoreRejected(t *testing.T) {
 		t.Fatalf("TUN enabled without running embedded core: %d", rec.Code)
 	}
 }
+
+func TestTUNNameSettingsAndRuntime(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "private")
+	d, err := New(ctx, Options{Endpoint: api.DefaultEndpoint(dir), DBPath: filepath.Join(dir, "veyra.db"), SysProxy: sysproxy.NewMemoryManager()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(ctx)
+	s := storage.DefaultSettings()
+	if s.TUNInterfaceName != "velora-tun" {
+		t.Fatal("unexpected default")
+	}
+	save := func(name string, want int) {
+		t.Helper()
+		s.TUNInterfaceName = name
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		d.handleSettings(rec, httptest.NewRequest(http.MethodPost, "/v1/settings", strings.NewReader(string(raw))))
+		if rec.Code != want {
+			t.Fatalf("name %q: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+	for _, name := range []string{"7bad", "tun name", "x\n", "long-12345678901", "bad/adapter", "中文"} {
+		save(name, http.StatusBadRequest)
+	}
+	save("QA_net-001", http.StatusOK)
+	d.tunSession = &managedTUNSession{}
+	func() {
+		defer func() { d.tunSession = nil }()
+		save("QA_net-002", http.StatusConflict)
+	}()
+	got, err := d.repo.LoadSettings(ctx)
+	if err != nil || got.TUNInterfaceName != "QA_net-001" {
+		t.Fatalf("saved adapter: %q %v", got.TUNInterfaceName, err)
+	}
+	opts := managedTUNOptions(got)
+	if opts.Spec.Platform == "darwin" {
+		if opts.Spec.InterfaceName != "" {
+			t.Fatal("macOS must choose utun name")
+		}
+	} else if opts.Spec.InterfaceName != got.TUNInterfaceName {
+		t.Fatal("custom name not used by core")
+	}
+}

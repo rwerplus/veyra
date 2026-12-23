@@ -61,7 +61,7 @@ func (s *State) exportGroups(p storage.PolicyDocument, nodes []storage.Profile) 
 		s.FileStatus = err.Error()
 		return
 	}
-	s.writeJSON(raw, "veyra-groups.json")
+	s.writeJSON(raw, "velora-groups.json")
 }
 func (s *State) exportPolicy(p storage.PolicyDocument) {
 	raw, err := json.MarshalIndent(p, "", "  ")
@@ -69,7 +69,7 @@ func (s *State) exportPolicy(p storage.PolicyDocument) {
 		s.FileStatus = err.Error()
 		return
 	}
-	s.writeJSON(raw, "veyra-policy.json")
+	s.writeJSON(raw, "velora-policy.json")
 }
 func (s *State) writeJSON(raw []byte, name string) {
 	path, err := vivaapp.SaveFile(vivaapp.SaveFileOptions{Title: "导出 JSON", SuggestedName: name, DefaultExtension: "json", Filters: jsonFilters})
@@ -96,7 +96,7 @@ func (s *State) importModal(p storage.PolicyDocument, nodes []storage.Profile, t
 				s.readImportFile()
 			}
 			ui.TextArea(&s.ImportJSON, "或粘贴 JSON", "{}").FillWidth().Height(270)
-			ui.Text("Veyra 完整覆写替换；sing-box 组按 tag 合并；其他合法 JSON 可只读查看。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
+			ui.Text("Velora 完整覆写替换；sing-box 组按 tag 合并；其他合法 JSON 可只读查看。").FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 		} else {
 			candidate := *s.ImportCandidate
 			ui.Text(fmt.Sprintf("应用后：%d 个代理组 · %d 条规则", len(candidate.Groups), len(candidate.Rules))).FontSize(ui.PageTheme().Metrics.ScaledText(13)).Color(t.TextPrimary)

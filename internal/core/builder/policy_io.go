@@ -80,7 +80,7 @@ func ImportPolicyJSON(raw []byte, current storage.PolicyDocument, nodes []storag
 			return current, err
 		}
 	} else {
-		return current, fmt.Errorf("需要 Veyra 配置对象、sing-box 代理组对象或代理组数组")
+		return current, fmt.Errorf("需要 Velora 配置对象、sing-box 代理组对象或代理组数组")
 	}
 	if len(groups) == 0 {
 		return current, fmt.Errorf("未找到可导入的代理组")

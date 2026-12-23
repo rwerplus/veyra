@@ -139,7 +139,7 @@ export default function App(){
   const search=<div className="search-input"><Search size={15}/><input aria-label="搜索" placeholder={page==='connections'?'搜索域名 / 出站':'搜索节点 / 地址'} value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button aria-label="清空搜索" className="icon" onClick={()=>setQuery('')}><X size={13}/></button>}</div>;
   return <div className={`veyra-shell ${saved.dark?'dark-ui':''}`} style={{'--accent':ACCENTS[saved.accent]} as React.CSSProperties}>
     <header className="windowbar">
-      <div className="brand"><div className="brandmark">V</div><strong>Veyra</strong><span className="version">交互预览</span></div>
+      <div className="brand"><div className="brandmark">V</div><strong>Velora</strong><span className="version">交互预览</span></div>
       <div className="window-tools"><button className="command-trigger" onClick={()=>{setCommand(true);setCommandQuery('');}}><Search size={15}/> 快捷指令 <kbd>Ctrl K</kbd></button><button className="icon" title="切换主题" aria-label="切换主题" onClick={()=>setSaved(s=>({...s,dark:!s.dark}))}>{saved.dark?<Sun size={16}/>:<Moon size={16}/>}</button></div>
     </header>
     <div className="workbench">

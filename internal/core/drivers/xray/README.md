@@ -12,7 +12,7 @@ guarantee runtime interoperability.
   `socks` inbound also handles HTTP (including CONNECT). UDP is disabled.
   Existing input may omit inbounds, supply an empty array or provide one
   local socks/mixed inbound. The original inbound tag and supported sniffing
-  are retained; the runtime replaces its port with Veyra's assigned port.
+  are retained; the runtime replaces its port with Velora's assigned port.
   More than one inbound, authentication, server inbounds, non-loopback
   addresses, custom transports, TUN and unsupported inbound settings reject
   the file. There is no automatic network-service conversion.

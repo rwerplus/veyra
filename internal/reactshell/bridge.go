@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -22,10 +23,12 @@ import (
 	"veyra/internal/diagnostics"
 	"veyra/internal/storage"
 	"veyra/internal/store"
+	"veyra/internal/tunname"
 )
 
 type Capabilities struct {
-	Tray bool `json:"tray"`
+	Tray           bool   `json:"tray"`
+	DefaultTUNName string `json:"default_tun_name"`
 }
 type Snapshot struct {
 	Status          api.RuntimeStatus        `json:"status"`
@@ -137,13 +140,16 @@ func (b *Bridge) Snapshot() Snapshot {
 	statusError := ""
 	if fresh {
 		s.Status = *status
-		b.ready.Do(func() { fmt.Fprintln(os.Stderr, "Veyra React bridge ready") })
+		b.ready.Do(func() { fmt.Fprintln(os.Stderr, "Velora React bridge ready") })
 	} else {
 		statusError = "无法读取当前核心状态；以下为最近一次记录"
 	}
 	b.hostMu.RLock()
 	caps := b.caps
 	b.hostMu.RUnlock()
+	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
+		caps.DefaultTUNName = tunname.Default
+	}
 	return Snapshot{
 		Status: s.Status, Settings: s.Settings, Policy: s.Policy, Groups: s.Groups, Profiles: s.Profiles,
 		RoutingProfiles: s.RoutingProfiles, RoutingRules: s.RoutingRules, Connections: s.Connections,

@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 
+	"veyra/internal/tunname"
+
 	"github.com/sagernet/sing-box/include"
 	"github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
@@ -53,7 +55,7 @@ type Options struct {
 // It is deliberately never system DNS or a fallback to unencrypted UDP.
 func DefaultOptions() Options {
 	resolver := Resolver{IP: "1.1.1.1", ServerName: "cloudflare-dns.com", Path: "/dns-query"}
-	name := "sbtun0"
+	name := tunname.Default
 	if runtime.GOOS == "darwin" {
 		name = ""
 	} // native utun naming chosen by core
@@ -63,7 +65,6 @@ func DefaultOptions() Options {
 	}
 }
 
-var interfaceName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,14}$`)
 var dnsLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 func (s Spec) Validate() error {
@@ -74,8 +75,8 @@ func (s Spec) Validate() error {
 		if s.InterfaceName != "" {
 			return errors.New("macOS TUN 设备名称必须由系统分配")
 		}
-	} else if !interfaceName.MatchString(s.InterfaceName) {
-		return errors.New("TUN 虚拟网卡名称无效")
+	} else if err := tunname.Validate(s.InterfaceName); err != nil {
+		return err
 	}
 	if !s.IPv4.IsValid() || !s.IPv4.Addr().Is4() || s.IPv4.Bits() != 30 || !s.IPv4.Addr().IsGlobalUnicast() || !netip.MustParsePrefix("198.18.0.0/15").Contains(s.IPv4.Addr()) {
 		return errors.New("TUN IPv4 必须使用独立的测试保留地址段 /30")

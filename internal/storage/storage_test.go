@@ -145,3 +145,38 @@ func TestLegacyUnsafeSettingsMigration(t *testing.T) {
 		t.Fatalf("legacy settings not safely normalized: %+v %v", s, err)
 	}
 }
+
+func TestTUNNameLegacyAndBackup(t *testing.T) {
+	ctx := context.Background()
+	repo, err := Open(ctx, filepath.Join(t.TempDir(), "veyra.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	if err = repo.SetSettingRaw(ctx, globalSettingsKey, `{"mixed_port":3333,"tun_stack":"system"}`); err != nil {
+		t.Fatal(err)
+	}
+	s, err := repo.LoadSettings(ctx)
+	if err != nil || s.TUNInterfaceName != "velora-tun" || s.TUNStack != "system" || s.MixedPort != 3333 {
+		t.Fatal("legacy preferences not preserved")
+	}
+	s.TUNInterfaceName = "Office_2-VPN"
+	if err = repo.SaveSettings(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	b, err := repo.SnapshotBackup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := b.Settings()
+	if err != nil || restored.TUNInterfaceName != s.TUNInterfaceName {
+		t.Fatal("backup lost adapter name")
+	}
+	if err = ValidateBackup(b); err != nil {
+		t.Fatal(err)
+	}
+	b.SettingsJSON = strings.Replace(b.SettingsJSON, s.TUNInterfaceName, "bad/name", 1)
+	if ValidateBackup(b) == nil {
+		t.Fatal("accepted invalid adapter from backup")
+	}
+}

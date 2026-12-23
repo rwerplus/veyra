@@ -24,7 +24,7 @@ func main() {
 		os.Exit(overlayjs.ServeWorker(os.Stdin, os.Stdout))
 	}
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintf(os.Stderr, "veyra: %v\n", err)
+		fmt.Fprintf(os.Stderr, "velora: %v\n", err)
 		os.Exit(1)
 	}
 }
@@ -36,7 +36,7 @@ func run(args []string) error {
 			printHelp()
 			return nil
 		case "-v", "--version", "version":
-			fmt.Printf("veyra %s (%s + embedded sing-box %s)\n", version, guiDescription, daemon.EmbeddedVersion())
+			fmt.Printf("velora %s (%s + embedded sing-box %s)\n", version, guiDescription, daemon.EmbeddedVersion())
 			return nil
 		case "daemon":
 			return runDaemon()
@@ -50,15 +50,15 @@ func run(args []string) error {
 }
 
 func printHelp() {
-	fmt.Println(`Veyra — Desktop Proxy Workstation
+	fmt.Println(`Velora — Desktop Proxy Workstation
 
 Usage:
-  veyra              Launch the desktop GUI (auto-starts isolated Core Daemon)
-  veyra daemon       Run the isolated Core Daemon (sing-box + SQLite + authenticated local IPC)
-  veyra ctl <cmd>    Control the running Core Daemon from CLI:
+  velora              Launch the desktop GUI (auto-starts isolated Core Daemon)
+  velora daemon       Run the isolated Core Daemon (sing-box + SQLite + authenticated local IPC)
+  velora ctl <cmd>    Control the running Core Daemon from CLI:
                          status | list | start <id> | stop | import <uri|file> | proxy <on|off>
-  veyra version      Print version information
-  veyra --help       Show this help message`)
+  velora version      Print version information
+  velora --help       Show this help message`)
 }
 
 func runDaemon() error {
@@ -112,7 +112,7 @@ func runDesktop() error {
 }
 
 // ensureDaemonClient connects to an existing Veyra Core Daemon over local IPC,
-// or spawns an isolated `veyra daemon` child process if none is running.
+// or spawns an isolated `velora daemon` child process if none is running.
 func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exec.Cmd, error) {
 	if c, ok := tryConnectDaemon(ctx, ep); ok {
 		return c, nil, nil
@@ -126,7 +126,7 @@ func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exe
 	cmd.Stdout = nil
 	cmd.Stderr = os.Stderr
 	if err := cmd.Start(); err != nil {
-		return nil, nil, fmt.Errorf("spawn isolated veyra daemon: %w", err)
+		return nil, nil, fmt.Errorf("spawn isolated velora daemon: %w", err)
 	}
 
 	deadline := time.Now().Add(8 * time.Second)
@@ -142,7 +142,7 @@ func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exe
 	}
 
 	stopOwnedDaemon(cmd)
-	return nil, nil, errors.New("timed out waiting for isolated veyra daemon IPC readiness")
+	return nil, nil, errors.New("timed out waiting for isolated velora daemon IPC readiness")
 }
 
 func tryConnectDaemon(ctx context.Context, ep api.Endpoint) (*api.Client, bool) {

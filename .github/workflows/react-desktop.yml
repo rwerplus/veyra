@@ -123,7 +123,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: veyra-react-windows-amd64
+          name: velora-react-windows-amd64
           path: dist/release/*-windows-amd64.zip
           if-no-files-found: error
           retention-days: 14

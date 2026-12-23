@@ -43,11 +43,11 @@ gui_pid=$!
 window=
 for _ in $(seq 1 45); do
   kill -0 "$gui_pid" || { echo "Desktop process exited before opening a window"; exit 1; }
-  window="$(xdotool search --onlyvisible --name '^Veyra$' 2>/dev/null | head -n 1 || true)"
+  window="$(xdotool search --onlyvisible --name '^Velora$' 2>/dev/null | head -n 1 || true)"
   [[ -z "$window" ]] || break
   sleep 1
 done
-[[ -n "$window" ]] || { echo "No visible Veyra window on X11"; exit 1; }
+[[ -n "$window" ]] || { echo "No visible Velora window on X11"; exit 1; }
 timeout 10 "$binary" ctl status > "$report/daemon-status.json"
 jq -e 'type == "object" and (.running == false) and (.system_proxy == false)' "$report/daemon-status.json" >/dev/null
 # Capture the actual native window, not the empty Xvfb root or web preview.

@@ -1,4 +1,4 @@
-// Package appupdate checks and stages Veyra application updates. It never
+// Package appupdate checks and stages Velora application updates. It never
 // runs an installer, changes the running executable, or modifies OS networking.
 package appupdate
 

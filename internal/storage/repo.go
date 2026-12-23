@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"veyra/internal/tunname"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -680,6 +682,9 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
+	if s.TUNInterfaceName == "" {
+		s.TUNInterfaceName = tunname.Default
+	}
 	s.TextScalePercent = NormalizeTextScale(s.TextScalePercent)
 	NormalizeClientTestSettings(&s)
 	if s.VisualStyle != "classic" && s.VisualStyle != "glass" && s.VisualStyle != "modern" && s.VisualStyle != "aurora" {
@@ -706,6 +711,12 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
+	if s.TUNInterfaceName == "" {
+		s.TUNInterfaceName = tunname.Default
+	}
+	if err := tunname.Validate(s.TUNInterfaceName); err != nil {
+		return err
+	}
 	if err := ValidateInterfaceFont(s); err != nil {
 		return err
 	}

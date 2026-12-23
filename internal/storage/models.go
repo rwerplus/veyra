@@ -1,6 +1,10 @@
 package storage
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"veyra/internal/tunname"
+)
 
 // Group represents a profile group (normal or subscription).
 type Group struct {
@@ -129,6 +133,7 @@ type GlobalSettings struct {
 	DisableTray            bool     `json:"disable_tray"`
 	SkipDeleteConfirm      bool     `json:"skip_delete_confirm"`
 	MinimizeToTrayOnClose  bool     `json:"minimize_to_tray_on_close"`
+	TUNInterfaceName       string   `json:"tun_interface_name"`
 	TUNStack               string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
 	DNSLeakProtect         bool     `json:"dns_leak_protect"`
 	StrictRoute            bool     `json:"strict_route"`
@@ -145,7 +150,7 @@ func DefaultSettings() GlobalSettings {
 		MixedPort:              2080,
 		AllowLAN:               false,
 		LANPort:                2081,
-		LANUsername:            "veyra",
+		LANUsername:            "velora",
 		ThemeMode:              "dark",
 		VisualStyle:            "modern",
 		AccentColor:            "cyan",
@@ -154,7 +159,7 @@ func DefaultSettings() GlobalSettings {
 		ColorfulLogo:           true,
 		ExpertMode:             false,
 		LogLevel:               "info",
-		SubscriptionUserAgent:  "Veyra/1.0 sing-box",
+		SubscriptionUserAgent:  "Velora/1.0 sing-box",
 		SubscriptionTimeoutSec: 12,
 		TestMode:               "url",
 		TestURL:                "https://www.gstatic.com/generate_204",
@@ -164,6 +169,7 @@ func DefaultSettings() GlobalSettings {
 		ActiveRoutingID:        1,
 		AutoSetSystemProxy:     false,
 		MinimizeToTrayOnClose:  true,
+		TUNInterfaceName:       tunname.Default,
 		TUNStack:               "mixed",
 		DNSLeakProtect:         false,
 		StrictRoute:            false,

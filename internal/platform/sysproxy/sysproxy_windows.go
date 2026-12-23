@@ -49,7 +49,7 @@ type windowsSnapshot struct {
 
 type windowsManager struct {
 	mu      sync.Mutex
-	cur     Config           // Last successful, verified Veyra configuration.
+	cur     Config           // Last successful, verified Velora configuration.
 	orig    *windowsSnapshot // The original registry values for this ownership session.
 	last    windowsSnapshot  // The expected state after our most recent transaction.
 	openKey func() (wininetKey, error)
@@ -164,10 +164,10 @@ func (m *windowsManager) externalChange(observed windowsSnapshot) error {
 	if observed.enable.present && observed.enable.number != 0 &&
 		m.last.server.present && observed.server.present &&
 		observed.server.text == m.last.server.text {
-		return errors.New("Windows system proxy was changed outside Veyra and still points to its endpoint; external settings were left unchanged; resolve the conflict before stopping Veyra")
+		return errors.New("Windows system proxy was changed outside Velora and still points to its endpoint; external settings were left unchanged; resolve the conflict before stopping Velora")
 	}
 	m.releaseOwnership()
-	return errors.New("Windows system proxy was changed outside Veyra; external configuration was left unchanged")
+	return errors.New("Windows system proxy was changed outside Velora; external configuration was left unchanged")
 }
 
 func (m *windowsManager) releaseOwnership() {

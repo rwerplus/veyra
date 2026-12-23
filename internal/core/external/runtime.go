@@ -151,7 +151,7 @@ func prepareSing(raw []byte, port, controller int, secret string) ([]byte, error
 			}
 		}
 		if len(ins) > 1 {
-			return nil, errors.New("只支持一个由 Veyra 管理的 mixed 入站")
+			return nil, errors.New("只支持一个由 Velora 管理的 mixed 入站")
 		}
 	}
 	if v, ok := obj["experimental"]; ok && string(v) != "{}" && string(v) != "null" {

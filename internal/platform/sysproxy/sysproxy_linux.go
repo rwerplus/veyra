@@ -128,7 +128,7 @@ func (m *linuxManager) externalChange(actual linuxSnapshot) error {
 	if actual[linuxKeys[0]] == "'manual'" && m.last != nil {
 		for _, i := range []int{1, 3, 5} {
 			if actual[linuxKeys[i]] == m.last[linuxKeys[i]] && actual[linuxKeys[i+1]] == m.last[linuxKeys[i+1]] {
-				return errors.New("GNOME proxy changed externally and still points to Veyra; reconcile settings before stopping core")
+				return errors.New("GNOME proxy changed externally and still points to Velora; reconcile settings before stopping core")
 			}
 		}
 	}

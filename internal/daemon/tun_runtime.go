@@ -60,6 +60,18 @@ func (d *Daemon) reconcileTUNFailure(s *managedTUNSession, wasActive bool, err e
 	d.tunSession = s
 	d.setTUNState(false, "restore_failed")
 }
+func managedTUNOptions(settings storage.GlobalSettings) coretun.Options {
+	opts := coretun.DefaultOptions()
+	// macOS assigns utun names itself, even for settings restored from Windows.
+	if opts.Spec.Platform != "darwin" && settings.TUNInterfaceName != "" {
+		opts.Spec.InterfaceName = settings.TUNInterfaceName
+	}
+	if settings.TUNStack != "" {
+		opts.Stack = settings.TUNStack
+	}
+	return opts
+}
+
 func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.GlobalSettings) error {
 	if on {
 		if settings.AllowLAN {
@@ -75,10 +87,7 @@ func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.Gl
 			return errors.New("请先启动内嵌 sing-box；独立内核暂不支持此 TUN 管理")
 		}
 		raw := d.engine.CurrentConfig()
-		opts := coretun.DefaultOptions()
-		if settings.TUNStack != "" {
-			opts.Stack = settings.TUNStack
-		}
+		opts := managedTUNOptions(settings)
 		d.mu.RLock()
 		opts.DirectDNS = directRouting(d.activeRouting)
 		d.mu.RUnlock()

@@ -15,7 +15,7 @@ func validatePrivateFile(file string) error {
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
 	if !ok || owner.Uid != uint32(os.Getuid()) || !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-		return errors.New("staged Veyra file is not properly owned/private")
+		return errors.New("staged Velora file is not properly owned/private")
 	}
 	return nil
 }

@@ -127,3 +127,23 @@ func TestTUNRejectsUnsafeOrAmbiguousConfigs(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomInterfaceNameInSingBoxConfig(t *testing.T) {
+	for _, platform := range []string{"windows", "linux", "darwin"} {
+		opts := DefaultOptions()
+		opts.Spec.Platform = platform
+		opts.Spec.InterfaceName = "Office_2-VPN"
+		if platform == "darwin" {
+			opts.Spec.InterfaceName = ""
+		}
+		raw, err := Build(context.Background(), []byte(embeddedFixture), opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := decode(t, raw)["inbounds"].([]any)[1].(map[string]any)
+		name, present := in["interface_name"]
+		if platform == "darwin" && present || platform != "darwin" && name != "Office_2-VPN" {
+			t.Fatalf("%s: unexpected interface %v", platform, name)
+		}
+	}
+}

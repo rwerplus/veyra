@@ -12,7 +12,7 @@ trap 'rm -rf "$stage"' EXIT
 ldflags="-s -w -X main.version=$version"
 test -s LICENSE
 mkdir -p "$stage/licenses"
-cp LICENSE "$stage/licenses/Veyra-LICENSE"
+cp LICENSE "$stage/licenses/Velora-LICENSE"
 cp THIRD_PARTY_NOTICES.md "$stage/licenses/THIRD_PARTY_NOTICES.md"
 # Ship the notices from the exact resolved module graph; module paths are
 # sanitized only for directory names. No credentials or runtime config.
@@ -43,7 +43,7 @@ notice_list="$stage/notice-paths.nul"
 find "$stage/licenses" -type f -print0 > "$notice_list"
 notice_count=0
 {
-  printf 'Veyra %s — consolidated license and third-party notices\n' "$version"
+  printf 'Velora %s — consolidated license and third-party notices\n' "$version"
   printf 'Exact source: https://github.com/rwerplus/veyra/tree/%s\n' "$source_sha"
   printf 'Original texts follow without removing copyright or NOTICE content.\n'
   while IFS= read -r -d '' notice; do
@@ -59,7 +59,7 @@ notice_count=0
 } > "$stage/LICENSES.txt"
 [[ "$notice_count" -ge 3 ]]
 test -s "$stage/LICENSES.txt"
-grep -Fx 'Veyra-LICENSE' "$stage/LICENSES.txt" >/dev/null
+grep -Fx 'Velora-LICENSE' "$stage/LICENSES.txt" >/dev/null
 grep -Fx 'THIRD_PARTY_NOTICES.md' "$stage/LICENSES.txt" >/dev/null
 if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then
   grep -Fx 'frontend/shadcn-ui-LICENSE.txt' "$stage/LICENSES.txt" >/dev/null
@@ -84,17 +84,17 @@ case "$GOOS" in
     # GUI manifest: per-monitor DPI v2, common controls, as-invoker (no UAC elevation).
     go-winres simply --arch "$GOARCH" --manifest "$manifest" --icon internal/brand/assets/app-512.png --out cmd/veyra/veyra_brand
     test -s "$rsrc"
-    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/veyra.exe" ./cmd/veyra
+    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/velora.exe" ./cmd/veyra
     rm -f "$rsrc"
     # Verify the compiled executable contains a group icon resource, not just an
     # application window icon or a separate PNG next to the executable.
-    go-winres extract --dir "$stage/resource-check" "$stage/veyra.exe"
+    go-winres extract --dir "$stage/resource-check" "$stage/velora.exe"
     jq -e 'has("RT_GROUP_ICON")' "$stage/resource-check/winres.json" >/dev/null
     rm -rf "$stage/resource-check"
     # Compress-Archive is provided by the native Windows runner (including ARM64).
     # Git Bash paths are converted to native paths explicitly.
     src="$(cygpath -aw "$stage")"
-    dst="$(cygpath -aw "dist/release/Veyra-$version-windows-$GOARCH.zip")"
+    dst="$(cygpath -aw "dist/release/Velora-$version-windows-$GOARCH.zip")"
     VEYRA_PACKAGE_SRC="$src" VEYRA_PACKAGE_DST="$dst" pwsh -NoProfile -NonInteractive -Command '
       $ErrorActionPreference = "Stop"
       Compress-Archive -Path (Join-Path $env:VEYRA_PACKAGE_SRC "*") -DestinationPath $env:VEYRA_PACKAGE_DST
@@ -102,20 +102,20 @@ case "$GOOS" in
     ;;
   darwin)
     [[ "$GOARCH" == amd64 || "$GOARCH" == arm64 ]]
-    bundle="$stage/Veyra.app"
+    bundle="$stage/Velora.app"
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-    iconset="$stage/Veyra.iconset"
+    iconset="$stage/Velora.iconset"
     mkdir -p "$iconset"
     for size in 16 32 128 256 512; do
       sips -z "$size" "$size" internal/brand/assets/app.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
       double=$((size * 2))
       sips -z "$double" "$double" internal/brand/assets/app.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
     done
-    iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/Veyra.icns"
-    test -s "$bundle/Contents/Resources/Veyra.icns"
+    iconutil -c icns "$iconset" -o "$bundle/Contents/Resources/Velora.icns"
+    test -s "$bundle/Contents/Resources/Velora.icns"
     rm -rf "$iconset"
-    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$bundle/Contents/MacOS/veyra" ./cmd/veyra
-    "$bundle/Contents/MacOS/veyra" --version | grep -F "veyra $version "
+    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$bundle/Contents/MacOS/velora" ./cmd/veyra
+    "$bundle/Contents/MacOS/velora" --version | grep -F "velora $version "
     # Use a valid numeric CFBundleShortVersionString for Apple's bundle metadata.
     # The executable itself still reports the complete prerelease string.
     bundle_version="${version%%-*}"
@@ -125,11 +125,11 @@ case "$GOOS" in
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleExecutable</key><string>veyra</string>
+  <key>CFBundleExecutable</key><string>velora</string>
   <key>CFBundleIdentifier</key><string>io.github.rwerplus.veyra</string>
-  <key>CFBundleName</key><string>Veyra</string>
-  <key>CFBundleDisplayName</key><string>Veyra</string>
-  <key>CFBundleIconFile</key><string>Veyra.icns</string>
+  <key>CFBundleName</key><string>Velora</string>
+  <key>CFBundleDisplayName</key><string>Velora</string>
+  <key>CFBundleIconFile</key><string>Velora.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$bundle_version</string>
   <key>CFBundleShortVersionString</key><string>$bundle_version</string>
@@ -144,25 +144,25 @@ PLIST
     codesign --force --sign - "$bundle"
     codesign --verify --strict "$bundle"
     ln -s /Applications "$stage/Applications"
-    hdiutil create -volname Veyra -srcfolder "$stage" -format UDZO "dist/release/Veyra-$version-macos-$GOARCH.dmg"
-    hdiutil verify "dist/release/Veyra-$version-macos-$GOARCH.dmg"
+    hdiutil create -volname Velora -srcfolder "$stage" -format UDZO "dist/release/Velora-$version-macos-$GOARCH.dmg"
+    hdiutil verify "dist/release/Velora-$version-macos-$GOARCH.dmg"
     ;;
   linux)
     [[ "$GOARCH" == amd64 || "$GOARCH" == arm64 ]]
-    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/veyra" ./cmd/veyra
-    "$stage/veyra" --version | grep -F "veyra $version "
+    go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/velora" ./cmd/veyra
+    "$stage/velora" --version | grep -F "velora $version "
     cp internal/brand/assets/app-512.png "$stage/veyra.png"
     cp internal/brand/assets/app-fast.svg "$stage/veyra.svg"
-    tar -C "$stage" -czf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" veyra LICENSES.txt veyra.png veyra.svg
-    tar -tzf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" | grep -Fx veyra
-    tar -tzf "dist/release/Veyra-$version-linux-$GOARCH.tar.gz" | grep -Fx LICENSES.txt
+    tar -C "$stage" -czf "dist/release/Velora-$version-linux-$GOARCH.tar.gz" velora LICENSES.txt veyra.png veyra.svg
+    tar -tzf "dist/release/Velora-$version-linux-$GOARCH.tar.gz" | grep -Fx velora
+    tar -tzf "dist/release/Velora-$version-linux-$GOARCH.tar.gz" | grep -Fx LICENSES.txt
 
     # A standard Debian installer for applications; no postinst script, root
     # service, automatic proxy changes or privileged permissions.
     root="$stage/deb"
     mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/share/applications" "$root/usr/share/doc/veyra"
     install -m 644 "$stage/LICENSES.txt" "$root/usr/share/doc/veyra/LICENSES.txt"
-    install -m 755 "$stage/veyra" "$root/usr/bin/veyra"
+    install -m 755 "$stage/velora" "$root/usr/bin/velora"
     install -D -m 644 "$stage/veyra.png" "$root/usr/share/icons/hicolor/512x512/apps/veyra.png"
     install -D -m 644 "$stage/veyra.svg" "$root/usr/share/icons/hicolor/scalable/apps/veyra.svg"
     # Debian prereleases sort before their future stable release. Construct the
@@ -180,24 +180,24 @@ Version: $deb_version
 Section: net
 Priority: optional
 Architecture: $GOARCH
-Maintainer: Veyra maintainers
+Maintainer: Velora maintainers
 Depends: libxcb1, libxcb-cursor0, libxcb-render0, libxcb-xfixes0, libxcb-shape0, libxcb-sync1, libpango-1.0-0, libpangocairo-1.0-0, libpangoft2-1.0-0, libcairo2
 Recommends: libvulkan1, fonts-noto-cjk
-Description: Veyra native desktop network client
+Description: Velora native desktop network client
  Native GUI with an isolated embedded sing-box core.
 CONTROL
     cat > "$root/usr/share/applications/io.github.rwerplus.veyra.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
-Name=Veyra
-Exec=veyra
+Name=Velora
+Exec=velora
 Icon=veyra
-StartupWMClass=veyra
+StartupWMClass=velora
 Terminal=false
 Categories=Network;
 DESKTOP
-    dpkg-deb --root-owner-group --build "$root" "dist/release/Veyra-$version-linux-$GOARCH.deb"
-    dpkg-deb --info "dist/release/Veyra-$version-linux-$GOARCH.deb"
+    dpkg-deb --root-owner-group --build "$root" "dist/release/Velora-$version-linux-$GOARCH.deb"
+    dpkg-deb --info "dist/release/Velora-$version-linux-$GOARCH.deb"
     ;;
   *) echo "Unsupported target: $GOOS/$GOARCH" >&2; exit 1 ;;
 esac

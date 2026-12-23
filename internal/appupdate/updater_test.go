@@ -48,12 +48,12 @@ func TestSemanticVersionOrdering(t *testing.T) {
 
 func TestOfficialPlatformNames(t *testing.T) {
 	for _, row := range []struct{ os, arch, format, want string }{
-		{"windows", "amd64", "zip", "Veyra-0.1.0-beta.1-windows-amd64.zip"},
-		{"windows", "arm64", "zip", "Veyra-0.1.0-beta.1-windows-arm64.zip"},
-		{"darwin", "amd64", "dmg", "Veyra-0.1.0-beta.1-macos-amd64.dmg"},
-		{"darwin", "arm64", "dmg", "Veyra-0.1.0-beta.1-macos-arm64.dmg"},
-		{"linux", "amd64", "tar.gz", "Veyra-0.1.0-beta.1-linux-amd64.tar.gz"},
-		{"linux", "arm64", "deb", "Veyra-0.1.0-beta.1-linux-arm64.deb"},
+		{"windows", "amd64", "zip", "Velora-0.1.0-beta.1-windows-amd64.zip"},
+		{"windows", "arm64", "zip", "Velora-0.1.0-beta.1-windows-arm64.zip"},
+		{"darwin", "amd64", "dmg", "Velora-0.1.0-beta.1-macos-amd64.dmg"},
+		{"darwin", "arm64", "dmg", "Velora-0.1.0-beta.1-macos-arm64.dmg"},
+		{"linux", "amd64", "tar.gz", "Velora-0.1.0-beta.1-linux-amd64.tar.gz"},
+		{"linux", "arm64", "deb", "Velora-0.1.0-beta.1-linux-arm64.deb"},
 	} {
 		m := Manager{goos: row.os, arch: row.arch, packageType: row.format}
 		if got := m.packageName("v0.1.0-beta.1"); got != row.want {
@@ -103,6 +103,27 @@ func encode(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return b
+}
+
+func TestPreRenamePackageAndAmbiguousRelease(t *testing.T) {
+	m := New(t.TempDir(), "0.0.0")
+	m.goos, m.arch, m.packageType = "windows", "amd64", "zip"
+	raw, _ := fixtureRelease(m, "v1.0.0", false, fixturePackage("zip"))
+	current := raw.Assets[0]
+	legacy := "Veyra-1.0.0-windows-amd64.zip"
+	raw.Assets[0].Name = legacy
+	raw.Assets[0].URL = assetURL(raw.Tag, legacy)
+	pkg, _, err := m.assets(raw)
+	if err != nil || pkg.Name != legacy || !strings.Contains(m.installInstructions(pkg.Name), "veyra.exe") {
+		t.Fatalf("legacy package: %v %v", pkg, err)
+	}
+	raw.Assets = append(raw.Assets, current)
+	if _, _, err := m.assets(raw); err == nil {
+		t.Fatal("ambiguous release accepted")
+	}
+	if !strings.Contains(m.installInstructions(current.Name), "velora.exe") {
+		t.Fatal("new binary missing from instructions")
+	}
 }
 
 func TestChannelAndLatestSelection(t *testing.T) {
@@ -226,7 +247,7 @@ func TestBadChecksumAndPackageNeverPublished(t *testing.T) {
 }
 
 func TestRedirectAndVersionRejection(t *testing.T) {
-	from, _ := http.NewRequest("GET", assetURL("v1.2.3", "Veyra-1.2.3-windows-amd64.zip"), nil)
+	from, _ := http.NewRequest("GET", assetURL("v1.2.3", "Velora-1.2.3-windows-amd64.zip"), nil)
 	for _, row := range []struct {
 		url   string
 		allow bool
@@ -264,7 +285,7 @@ func TestOfficialReleaseDownloadIntegration(t *testing.T) {
 	ctx := context.Background()
 	status, err := m.Check(ctx, ChannelTest)
 	if err != nil || status.Latest == nil || !status.UpdateAvailable {
-		t.Fatalf("official Veyra release unavailable: %+v %v", status, err)
+		t.Fatalf("official Velora release unavailable: %+v %v", status, err)
 	}
 	result, err := m.Download(ctx, ChannelTest, status.Latest.Tag, nil)
 	if err != nil {

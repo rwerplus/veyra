@@ -26,13 +26,13 @@ cleanup() {
 trap cleanup EXIT
 hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$package" > "$report/dmg-mount.txt"
 mounted=true
-binary="$mount/Veyra.app/Contents/MacOS/veyra"
+binary="$mount/Velora.app/Contents/MacOS/velora"
 test -x "$binary"
-test -s "$mount/Veyra.app/Contents/Resources/LICENSES.txt"
-grep -Fx 'Veyra-LICENSE' "$mount/Veyra.app/Contents/Resources/LICENSES.txt" >/dev/null
+test -s "$mount/Velora.app/Contents/Resources/LICENSES.txt"
+grep -Fx 'Velora-LICENSE' "$mount/Velora.app/Contents/Resources/LICENSES.txt" >/dev/null
 export VEYRA_DATA_DIR="$stage/data"
 "$binary" --version > "$report/version.txt"
-grep -E '^veyra ' "$report/version.txt"
+grep -E '^velora ' "$report/version.txt"
 "$binary" daemon > "$report/daemon.stdout.txt" 2> "$report/daemon.stderr.txt" &
 daemon_pid=$!
 ready=false

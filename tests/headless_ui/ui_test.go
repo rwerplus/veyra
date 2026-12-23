@@ -100,7 +100,7 @@ func newHarness(t *testing.T) *testHarness {
 		Theme: &wb.Theme,
 	})
 	cfg := desktop.Configure(page, vivaapp.Config{
-		Title:      "Veyra Headless Test",
+		Title:      "Velora Headless Test",
 		Width:      1220,
 		Height:     780,
 		WindowMode: vivaapp.WindowTitled,
@@ -185,8 +185,8 @@ func (h *testHarness) hasText(substr string) bool {
 func TestNativeStartupThemeAndAccentSwitch(t *testing.T) {
 	h := newHarness(t)
 
-	if !h.hasText("Veyra") || !h.hasText("节点列表") {
-		t.Fatalf("expected Veyra Chinese header and 节点列表 page")
+	if !h.hasText("Velora") || !h.hasText("节点列表") {
+		t.Fatalf("expected Velora Chinese header and 节点列表 page")
 	}
 	if !h.wb.Tokens.IsDark || h.wb.Tokens.AccentID != "cyan" {
 		t.Fatalf("expected default dark theme with cyan accent, got dark=%v accent=%q", h.wb.Tokens.IsDark, h.wb.Tokens.AccentID)

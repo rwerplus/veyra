@@ -731,7 +731,7 @@ function PolicyPage({ snapshot, refresh }: Props) {
             >
               原生导出
             </Button>
-            <Download raw={JSON.stringify(d, null, 2)} name="veyra-policy.json" />
+            <Download raw={JSON.stringify(d, null, 2)} name="velora-policy.json" />
             {dirty && (
               <Button variant="ghost" size="sm" disabled={a.busy} onClick={() => setDraft(null)}>
                 放弃更改
@@ -1351,7 +1351,7 @@ function Connections({ snapshot, refresh }: Props) {
                           ? "正在读取实时连接…"
                           : query
                             ? "没有匹配的连接"
-                            : "当前没有活跃连接；请确认系统代理或 TUN 已开启且有流量经过 Veyra。"}
+                            : "当前没有活跃连接；请确认系统代理或 TUN 已开启且有流量经过 Velora。"}
               </p>
             )}
           </Box>
@@ -1945,7 +1945,7 @@ function FontPicker({ settings, onChange }: { settings: JSONRecord; onChange: (v
           fontSize: Math.max(100, Math.min(150, num(settings.text_scale_percent) || 100)) / 100 + "rem",
         }}
       >
-        字体排版预览 · Veyra 代理工作台 Aa 0123 · <span className="font-semibold text-primary">连接延迟 38 ms</span>
+        字体排版预览 · Velora 代理工作台 Aa 0123 · <span className="font-semibold text-primary">连接延迟 38 ms</span>
       </div>
     </div>
   )
@@ -2062,6 +2062,9 @@ function Settings({ snapshot, refresh }: Props) {
     !!status.system_proxy ||
     (!!status.tun_state && status.tun_state !== "off")
   const lanError = lanValidation(d)
+  const defaultTUNName = str(rec(s.capabilities).default_tun_name)
+  const tunName = str(d.tun_interface_name)
+  const invalidTUNName = !!defaultTUNName && !/^[A-Za-z][A-Za-z0-9_-]{0,14}$/.test(tunName)
   const tray = rec(s.capabilities).tray === true
   const networkKeys = [
     "mixed_listen_addr",
@@ -2072,6 +2075,7 @@ function Settings({ snapshot, refresh }: Props) {
     "lan_username",
     "lan_password",
     "tun_stack",
+    "tun_interface_name",
     "ad_block_enabled",
     "ad_block_domains",
   ]
@@ -2116,7 +2120,7 @@ function Settings({ snapshot, refresh }: Props) {
             >
               取消草稿
             </Button>
-            <Button disabled={!draft || a.busy || (d.allow_lan === true && !!lanError)} onClick={() => void save()}>
+            <Button disabled={!draft || a.busy || invalidTUNName || (d.allow_lan === true && !!lanError)} onClick={() => void save()}>
               保存设置
             </Button>
           </>
@@ -2244,15 +2248,47 @@ function Settings({ snapshot, refresh }: Props) {
         </TabsContent>
 
         <TabsContent value="network" className="space-y-3.5">
-          <Box title="本地混合代理与 TUN 协议栈">
-            <fieldset disabled={lanLocked} className="grid gap-3.5 md:grid-cols-3">
+          <Box title="本地代理与 TUN">
+            <fieldset disabled={lanLocked || a.busy} className="grid items-start gap-3.5 md:grid-cols-2">
               {text("mixed_listen_addr", "本地监听地址")}
               {text("mixed_port", "本地混合端口 (HTTP/SOCKS5)", "number")}
               {pick("tun_stack", "TUN 网络栈", ["mixed", "gvisor", "system"])}
+              <Field name="TUN 网卡名称">
+                {defaultTUNName ? (
+                  <>
+                    <div className="flex items-center gap-2">
+                      <Input
+                        aria-label="TUN 网卡名称"
+                        aria-describedby="tun-name-hint"
+                        aria-invalid={invalidTUNName}
+                        spellCheck={false}
+                        value={tunName}
+                        placeholder={defaultTUNName}
+                        onChange={(e) => set({ ...d, tun_interface_name: e.target.value })}
+                      />
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={tunName === defaultTUNName}
+                        onClick={() => set({ ...d, tun_interface_name: defaultTUNName })}
+                      >
+                        恢复默认
+                      </Button>
+                    </div>
+                    <p id="tun-name-hint" className={cn("text-xs", invalidTUNName ? "text-destructive" : "text-muted-foreground")}>
+                      {invalidTUNName
+                        ? "以英文字母开头，仅限英文字母、数字、下划线和短横线，最多 15 个字符。"
+                        : "保存后，下次启用 TUN 时使用此名称。"}
+                    </p>
+                  </>
+                ) : (
+                  <Input aria-label="TUN 网卡名称" disabled value="由操作系统分配" />
+                )}
+              </Field>
             </fieldset>
             {lanLocked && (
               <p className="text-xs text-muted-foreground">
-                代理核心运行中或系统路由尚未恢复时，监听端口与协议栈处于锁定保护状态。
+                请先停止内核并确认系统路由已恢复，再修改监听地址、端口或 TUN 设置。
               </p>
             )}
             {bool("auto_set_system_proxy", "连接节点时自动开启系统代理", "开启后点击连接即可自动接管浏览器与系统网络流量")}
@@ -2302,7 +2338,7 @@ function Settings({ snapshot, refresh }: Props) {
                 }}
               />
             </div>
-            <fieldset disabled={lanLocked || a.busy} className="grid gap-3.5 md:grid-cols-2">
+            <fieldset disabled={lanLocked || a.busy} className="grid items-start gap-3.5 md:grid-cols-2">
               {text("lan_listen_addr", "本机 IPv4 私网地址（如 192.168.1.10）")}
               {text("lan_port", "局域网共享端口", "number")}
               {text("lan_username", "认证用户名")}

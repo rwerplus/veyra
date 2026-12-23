@@ -11,15 +11,15 @@ $daemon = $null
 try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     Expand-Archive -LiteralPath $Package -DestinationPath $stage
-    $binary = Join-Path $stage "veyra.exe"
-    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing packaged veyra.exe" }
+    $binary = Join-Path $stage "velora.exe"
+    if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing packaged velora.exe" }
     # Verify the real archive has only the executable and complete notices.
     $entries = @(Get-ChildItem -LiteralPath $stage -Force)
-    if ($entries.Count -ne 2 -or (Test-Path -LiteralPath (Join-Path $stage "licenses"))) { throw "Unexpected package contents; expected just veyra.exe and LICENSES.txt" }
+    if ($entries.Count -ne 2 -or (Test-Path -LiteralPath (Join-Path $stage "licenses"))) { throw "Unexpected package contents; expected just velora.exe and LICENSES.txt" }
     $noticePath = Join-Path $stage "LICENSES.txt"
     if (-not (Test-Path -LiteralPath $noticePath -PathType Leaf)) { throw "Missing consolidated licenses" }
     $notice = Get-Content -Raw -Encoding UTF8 -LiteralPath $noticePath
-    if ($notice -notmatch '(?m)^Veyra-LICENSE\r?$' -or $notice -notmatch '(?m)^THIRD_PARTY_NOTICES\.md\r?$' -or $notice -notmatch 'github\.com_sagernet_sing-box@[^/\r\n]+/LICENSE' -or $notice -notmatch 'Exact source: https://github\.com/rwerplus/veyra/tree/[0-9a-f]{40}') { throw "Consolidated licenses omitted mandatory source/notice sections" }
+    if ($notice -notmatch '(?m)^Velora-LICENSE\r?$' -or $notice -notmatch '(?m)^THIRD_PARTY_NOTICES\.md\r?$' -or $notice -notmatch 'github\.com_sagernet_sing-box@[^/\r\n]+/LICENSE' -or $notice -notmatch 'Exact source: https://github\.com/rwerplus/veyra/tree/[0-9a-f]{40}') { throw "Consolidated licenses omitted mandatory source/notice sections" }
     $env:VEYRA_DATA_DIR = Join-Path $stage "data"
     function Invoke-Client([string[]]$Arguments, [string]$Name) {
         $proc = Start-Process -FilePath $binary -ArgumentList $Arguments -PassThru -RedirectStandardOutput (Join-Path $Report "$Name.stdout.txt") -RedirectStandardError (Join-Path $Report "$Name.stderr.txt")
@@ -30,7 +30,7 @@ try {
         return $proc.ExitCode
     }
     if ((Invoke-Client @("--version") "version") -ne 0) { throw "Packaged version command failed" }
-    if ((Get-Content -Raw (Join-Path $Report "version.stdout.txt")) -notmatch '^veyra\s+') { throw "Version output missing" }
+    if ((Get-Content -Raw (Join-Path $Report "version.stdout.txt")) -notmatch '^velora\s+') { throw "Version output missing" }
     # Real packaged GUI-subsystem executable must support the isolated worker's
     # inherited stdin/stdout; console-only go test subprocesses do not prove this.
     $workerIn = Join-Path $stage "worker-input.json"
