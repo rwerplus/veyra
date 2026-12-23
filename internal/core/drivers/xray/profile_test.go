@@ -19,3 +19,9 @@ func TestXHTTPRejectsUnsafeUnsupportedExtensions(t *testing.T){
   if _,e=BuildXHTTPProfile(*p);e==nil{t.Fatal("unsupported XHTTP config accepted")}
  }
 }
+
+func TestRejectPlainXHTTPProfile(t *testing.T){
+ p,e:=parser.ParseLink("vless://11111111-1111-1111-1111-111111111111@127.0.0.1:443?type=xhttp&security=none&path=%2Ffixture")
+ if e!=nil{t.Fatal(e)}
+ if _,e=BuildXHTTPProfile(*p);e==nil{t.Fatal("unauthenticated plaintext XHTTP was accepted")}
+}

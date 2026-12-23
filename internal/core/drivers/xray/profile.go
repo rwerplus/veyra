@@ -27,6 +27,7 @@ func BuildXHTTPProfile(p storage.Profile)([]byte,error){
  }
  if c.UUID==""||p.Address==""||p.Port<1||p.Port>65535{return nil,errors.New("XHTTP 节点认证或服务器参数无效")}
  if c.Insecure{return nil,errors.New("节点要求跳过 TLS 证书验证；当前安全模式不允许")}
+ if !c.TLS&&!c.Reality{return nil,errors.New("当前仅支持经过 TLS 或 REALITY 认证的 XHTTP 节点")}
  if c.Flow!=""{return nil,errors.New("XHTTP 节点含不兼容的 VLESS flow 参数")}
  q:=url.Values{}
  if c.RawURI!=""{
@@ -52,6 +53,9 @@ func BuildXHTTPProfile(p storage.Profile)([]byte,error){
   var extra map[string]any
   if json.Unmarshal([]byte(raw),&extra)!=nil||extra==nil{return nil,errors.New("XHTTP extra 必须为 JSON 对象")}
   if err:=rejectUnsafe(extra);err!=nil{return nil,errors.New("XHTTP extra 包含未支持的安全敏感参数")}
+  // The official core accepts hazardous ranges at config-check time. Do not
+  // start arbitrary extra tuning until each parameter has bounded validation.
+  for k,v:=range extra{switch k{case "noGRPCHeader","noSSEHeader":if _,ok:=v.(bool);!ok{return nil,errors.New("XHTTP extra 参数类型错误")};default:return nil,errors.New("XHTTP extra 含尚未验收的高级参数，请使用原生配置管理")}}
   transport["extra"]=extra
  }
  stream:=map[string]any{"network":"xhttp","xhttpSettings":transport,"security":"none"}

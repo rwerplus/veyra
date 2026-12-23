@@ -5,6 +5,11 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
 	"encoding/base64"
 	"os/exec"
 	"encoding/binary"
@@ -26,6 +31,7 @@ import (
 	"veyra/internal/parser"
 
 	"veyra/internal/api"
+	"veyra/internal/core/connection"
 	"veyra/internal/core/manager"
 )
 
@@ -284,18 +290,35 @@ func TestOfficialCoreRuntime(t *testing.T) {
 			}
 		})
 	}
-	// Real loopback VLESS/XHTTP data path using the installed official Xray
-	// binary, plus native validation of the REALITY client variant.
-	t.Run("xhttp",func(t *testing.T){
-		ctx,cancel:=context.WithTimeout(context.Background(),45*time.Second)
+	// Official Xray's packet-up over plaintext VLESS timed out on the
+	// first CI run even though the server accepted the destination.
+	// Public VLESS/XHTTP profiles now require TLS/REALITY. Exercise actual
+	// authenticated TLS + h2 transport and HTTPS 204, with no network or
+	// certificate-verification bypass, then native REALITY config check.
+	t.Run("xhttp-tls",func(t *testing.T){
+		ctx,cancel:=context.WithTimeout(context.Background(),60*time.Second)
 		defer cancel()
 		v,err:=m.Resolve("xray","v26.11.9");if err!=nil{t.Fatal(err)}
+		var delivered atomic.Int64
+		targetTLS:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+			if r.URL.Path!="/probe204"{http.NotFound(w,r);return}
+			delivered.Add(1);w.WriteHeader(http.StatusNoContent)
+		}))
+		defer targetTLS.Close()
+		// The transport certificate and destination CA are test fixtures
+		// only; no trust store is modified and no allowInsecure is used.
+		cert:=targetTLS.Certificate()
+		private,err:=x509.MarshalPKCS8PrivateKey(targetTLS.TLS.Certificates[0].PrivateKey);if err!=nil{t.Fatal(err)}
+		certPEM:=string(pem.EncodeToMemory(&pem.Block{Type:"CERTIFICATE",Bytes:cert.Raw}))
+		keyPEM:=string(pem.EncodeToMemory(&pem.Block{Type:"PRIVATE KEY",Bytes:private}))
+		pin:=sha256.Sum256(cert.Raw)
+		roots:=x509.NewCertPool();roots.AddCert(cert)
 		serverPort,err:=freePort();if err!=nil{t.Fatal(err)}
 		clientPort,err:=freePort();if err!=nil||serverPort==clientPort{t.Fatal("independent fixture ports unavailable")}
 		dir:=filepath.Join(root,"xhttp-server")
 		if err=api.PreparePrivateDir(dir);err!=nil{t.Fatal(err)}
 		const uuid="11111111-1111-1111-1111-111111111111"
-		cfg:=fmt.Sprintf(`{"log":{"loglevel":"error"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"},"streamSettings":{"network":"xhttp","security":"none","xhttpSettings":{"path":"/fixture","mode":"auto"}}}],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`,serverPort,uuid)
+		cfg:=fmt.Sprintf(`{"log":{"loglevel":"info"},"inbounds":[{"listen":"127.0.0.1","port":%d,"protocol":"vless","settings":{"clients":[{"id":"%s"}],"decryption":"none"},"streamSettings":{"network":"xhttp","security":"tls","tlsSettings":{"alpn":["h2"],"certificates":[{"certificate":%s,"key":%s}]},"xhttpSettings":{"path":"/fixture","mode":"auto"}}}],"outbounds":[{"protocol":"freedom","tag":"direct"}]}`,serverPort,uuid,mustJSONLines(certPEM),mustJSONLines(keyPEM))
 		path:=filepath.Join(dir,"config.json")
 		if err=os.WriteFile(path,[]byte(cfg),0600);err!=nil{t.Fatal(err)}
 		cmd:=exec.CommandContext(ctx,v.Path,xray.RunArgs(path,dir)...)
@@ -308,17 +331,27 @@ func TestOfficialCoreRuntime(t *testing.T) {
 			c,e:=net.DialTimeout("tcp",fmt.Sprintf("127.0.0.1:%d",serverPort),100*time.Millisecond)
 			if e==nil{_ = c.Close();ready=true;break};time.Sleep(50*time.Millisecond)
 		}
-		if !ready{t.Fatal("XHTTP test server not listening")}
-		p,err:=parser.ParseLink(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=none&path=%%2Ffixture&mode=auto&encryption=none#fixture",uuid,serverPort));if err!=nil{t.Fatal(err)}
+		if !ready{t.Fatal("XHTTP TLS test server not listening")}
+		p,err:=parser.ParseLink(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=tls&sni=example.com&alpn=h2&path=%%2Ffixture&mode=auto&encryption=none#fixture",uuid,serverPort));if err!=nil{t.Fatal(err)}
 		raw,err:=xray.BuildXHTTPProfile(*p);if err!=nil{t.Fatal(err)}
+		var doc map[string]any
+		if err=json.Unmarshal(raw,&doc);err!=nil{t.Fatal(err)}
+		tls:=doc["outbounds"].([]any)[0].(map[string]any)["streamSettings"].(map[string]any)["tlsSettings"].(map[string]any)
+		tls["pinnedPeerCertSha256"]=hex.EncodeToString(pin[:])
+		raw,err=json.Marshal(doc);if err!=nil{t.Fatal(err)}
 		if err=s.Start(ctx,v,raw,clientPort);err!=nil{t.Fatal(err)}
-		defer s.Stop()
-		exchangeViaProxy(t,clientPort,target,true)
-		exchangeViaProxy(t,clientPort,target,false)
+		defer func(){if t.Failed(){s.dumpSyntheticDiagnostic()};_ = s.Stop()}()
+		ms,err:=connection.ProbePath(ctx,connection.Endpoint{Host:"127.0.0.1",Port:clientPort},targetTLS.URL+"/probe204",10*time.Second,roots)
+		if err!=nil||ms<1||delivered.Load()!=1{t.Fatalf("actual XHTTP TLS mixed HTTPS failed: latency=%d delivered=%d error=%v",ms,delivered.Load(),err)}
 		k,err:=ecdh.X25519().GenerateKey(rand.Reader);if err!=nil{t.Fatal(err)}
 		real,err:=parser.ParseLink(fmt.Sprintf("vless://%s@127.0.0.1:%d?type=xhttp&security=reality&path=%%2Ffixture&mode=auto&fp=chrome&sni=example.com&sid=abcd&pbk=%s#fixture",uuid,serverPort,base64.RawURLEncoding.EncodeToString(k.PublicKey().Bytes())));if err!=nil{t.Fatal(err)}
 		raw,err=xray.BuildXHTTPProfile(*real);if err!=nil{t.Fatal(err)}
 		if err=s.Check(ctx,v,raw,clientPort);err!=nil{t.Fatalf("official Xray rejected generated Reality profile: %v",err)}
 	})
+}
 
+func mustJSONLines(pemString string) string {
+ data,err:=json.Marshal(strings.Split(strings.TrimSpace(pemString),"\n"))
+ if err!=nil{panic(err)}
+ return string(data)
 }
