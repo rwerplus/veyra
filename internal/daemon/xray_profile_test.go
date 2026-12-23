@@ -131,6 +131,9 @@ func TestXHTTPTransportLifecycle(t *testing.T) {
 	}
 	ctx := context.Background()
 	st := d.currentStatus(ctx)
+	if st.CoreType != "sing-box" || st.TransportCore != "xray" {
+		t.Fatal("status must identify both the routing and transport cores")
+	}
 	if probes != 3 || d.profileXray != original || !original.State().Running || !st.SystemProxy || st.CoreExternal || st.ActiveProfileID != p.ID || st.ActiveProtocol != "vless" || st.ConnectivityState != "verified" {
 		t.Fatal("failed replacement did not restore the verified XHTTP profile")
 	}
@@ -146,7 +149,7 @@ func TestXHTTPTransportLifecycle(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	d.handleStopCore(w, httptest.NewRequest(http.MethodPost, "/v1/core/stop", nil))
-	if w.Code != 200 || d.profileXray != nil || original.State().Running || d.sysproxy.Current().Enabled {
+	if w.Code != 200 || d.profileXray != nil || d.currentStatus(ctx).TransportCore != "" || original.State().Running || d.sysproxy.Current().Enabled {
 		t.Fatal("stop left a transport or proxy running")
 	}
 }

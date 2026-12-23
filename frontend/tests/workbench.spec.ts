@@ -68,7 +68,7 @@ async function inViewport(locator:Locator,page:Page){
  expect(b!.x+b!.width).toBeLessThanOrEqual(size.width+1)
  expect(b!.y+b!.height).toBeLessThanOrEqual(size.height+1)
 }
-test("persistent mode controls visible at normal size and minimum max-font size",async({page},info)=>{
+test("workbench mode controls visible at normal size and minimum max-font size",async({page},info)=>{
  await page.setViewportSize({width:960,height:640})
  await setup(page,fixture("dark","modern",150,false))
  for(const name of ["规则","全局","直连"])await inViewport(page.getByRole("button",{name,exact:true}).first(),page)
@@ -180,6 +180,61 @@ test("running core is not presented as verified connection before an explicit ch
  await expect(page.getByText("远端连通性未检测",{exact:true})).toBeVisible()
  await page.getByRole("button",{name:"检测连接",exact:true}).click()
  await expect(page.getByText("检测目标可达 · 42 ms",{exact:true})).toBeVisible()
+})
+
+test("test progress counts settled nodes and survives navigation",async({page},info)=>{
+ await page.setViewportSize({width:1220,height:780})
+ const state=fixture("light","modern",120)
+ state.status.transport_core="xray"
+ await setup(page,state)
+ const nav=page.getByRole("navigation",{name:"应用导航"})
+ const footer=page.locator(".sidebar-footer")
+ await expect(footer).toContainText("sing-box + Xray")
+ await expect(footer).toContainText("运行中")
+ await expect(page.getByRole("button",{name:"退出 Veyra"})).toHaveCount(0)
+ await expect(page.getByRole("switch",{name:"TUN 模式"})).toBeDisabled()
+ await page.evaluate(()=>{
+  const qa=(window as any).__veyraQA
+  qa.finish={}
+  ;(window as any).go.reactshell.Bridge.PingOne=(id:number)=>new Promise(resolve=>{
+   qa.finish[id]=()=>resolve(id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"连接中断"})
+  })
+ })
+ await page.getByRole("button",{name:"测速",exact:true}).click()
+ const bar=page.getByRole("progressbar",{name:"节点测速进度"})
+ await expect(bar).toHaveAttribute("aria-valuenow","0")
+ await page.evaluate(()=>(window as any).__veyraQA.finish[1]())
+ await expect(bar).toHaveAttribute("aria-valuenow","50")
+ await expect(page.locator(".test-progress")).toContainText("1/2")
+ await expect(page.locator(".test-progress")).toContainText("50%")
+ await page.screenshot({path:info.outputPath("latency-progress.png"), animations:"disabled"})
+ for(const label of ["订阅管理","路由策略","连接监控","系统设置"]){
+  await nav.getByRole("button",{name:label,exact:true}).click()
+  await expect(page.locator(".network-header")).toHaveCount(0)
+  await expect(footer).toContainText("运行中")
+ }
+ await page.screenshot({path:info.outputPath("settings-no-console.png"),animations:"disabled"})
+ await nav.getByRole("button",{name:"连接工作台",exact:true}).click()
+ await expect(page.locator(".network-header")).toBeVisible()
+ await expect(bar).toHaveAttribute("aria-valuenow","50")
+ await page.evaluate(()=>(window as any).__veyraQA.finish[2]())
+ await expect(bar).toHaveAttribute("aria-valuenow","100")
+ await expect(page.locator(".test-progress")).toContainText("1 通过")
+ await expect(page.locator(".test-progress")).toContainText("1 失败")
+})
+
+test("core status distinguishes idle and unknown state, including collapsed sidebar",async({page})=>{
+ const state=fixture("dark","glass",100,false)
+ await setup(page,state)
+ const footer=page.locator(".sidebar-footer")
+ await expect(footer).toContainText("未运行")
+ await page.getByRole("button",{name:"收起侧栏"}).click()
+ await expect(footer.locator(".core-icon")).toBeVisible()
+ await expect(footer).toHaveAttribute("title",/未运行/)
+ await page.evaluate(()=>{(window as any).__veyraQA.snapshot.status_verified=false})
+ await expect(footer).toHaveAttribute("title",/状态待核实/,{timeout:8000})
+ await page.getByRole("button",{name:"展开侧栏"}).click()
+ await expect(footer).toContainText("状态待核实")
 })
 
 test("per-node URL result shows actual failure rather than timeout",async({page})=>{

@@ -22,6 +22,7 @@ type RuntimeStatus struct {
 	AllowLAN                bool   `json:"allow_lan"`
 	MixedPort               int    `json:"mixed_port"`
 	CoreType                string `json:"core_type"`
+	TransportCore           string `json:"transport_core,omitempty"`
 	CoreVersion             string `json:"core_version"`
 	CoreExternal            bool   `json:"core_external"`
 	CoreMode                string `json:"core_mode"`

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Activity, ArrowRightLeft, ChevronRight, CircleAlert,
-  LogOut, GitBranch, Layers3, Monitor, PanelLeft, Power, RefreshCw, Server,
+  Cpu, GitBranch, Layers3, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, Server,
   Settings2, Shield, Minus, Square, Copy, X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
-import { NodesPage, type RunAction } from "@/pages/nodes"
+import { NodesPage, useNodeTests, type RunAction } from "@/pages/nodes"
 import { ManagementPage } from "@/pages/management"
 import { cn } from "@/lib/utils"
 import brandFast from "@/assets/app-512.png"
@@ -83,6 +83,36 @@ function useAppearance(s: Snapshot | null) {
   ])
 }
 
+function coreName(kind: string) {
+  return kind === "xray" ? "Xray" : kind === "mihomo" ? "Mihomo" : kind
+}
+
+function coreLabel(status: Snapshot["status"]) {
+  const primary = coreName(status.core_type) || "代理内核"
+  return status.transport_core ? `${primary} + ${coreName(status.transport_core)}` : primary
+}
+
+function CoreStatus({ snapshot }: { snapshot: Snapshot | null }) {
+  const status = snapshot?.status_verified ? snapshot.status : null
+  const state = !status ? "unknown" : status.running ? "running" : "stopped"
+  const label = !status ? "状态待核实" : status.running ? "运行中" : "未运行"
+  const name = status?.running ? coreLabel(status) : "代理内核"
+  const version = status?.running && status.core_version && status.core_version !== "unknown"
+    ? ` ${status.core_version}` : ""
+  const detail = status?.running ? `${coreName(status.core_type)}${version} · 本地端口 ${status.mixed_port}` : ""
+  return (
+    <div className="sidebar-footer" role="status" data-state={state}
+      title={[`${name} · ${label}`, detail].filter(Boolean).join("\n")}
+      aria-label={`内核状态，${name}，${label}`}>
+      <span className="core-icon" aria-hidden><Cpu /></span>
+      <div className="core-copy">
+        <strong>{name}</strong>
+        <span>{label}{status?.running && status.mixed_port > 0 && ` · :${status.mixed_port}`}</span>
+      </div>
+    </div>
+  )
+}
+
 function NetworkBar({
   snapshot,
   pending,
@@ -127,13 +157,15 @@ function NetworkBar({
     ? "状态待核实"
     : s.tun_state === "restore_failed"
       ? "路由恢复未确认"
-      : s.core_external
-        ? "独立内核暂不支持"
-        : !s.running && !s.tun_enabled
-          ? "连接节点后可开启"
-          : !s.tun_enabled && snapshot.settings.allow_lan
-            ? "需先关闭局域网共享"
-            : null
+      : s.transport_core === "xray"
+        ? "XHTTP 暂不支持 TUN"
+        : s.core_external
+          ? "独立内核暂不支持"
+          : !s.running && !s.tun_enabled
+            ? "连接节点后可开启"
+            : !s.tun_enabled && snapshot.settings.allow_lan
+              ? "需先关闭局域网共享"
+              : null
 
   const setMode = async (m: (typeof modes)[number]) => {
     setModePending(m.key)
@@ -223,7 +255,7 @@ function NetworkBar({
           )}
           {s.running && (
             <span className="core-label">
-              {s.core_type} :{s.mixed_port}
+              {coreLabel(s)} :{s.mixed_port}
             </span>
           )}
           {canSwitchSelected && (
@@ -556,6 +588,7 @@ export function App() {
   }, [refresh])
 
   useAppearance(snapshot)
+  const nodeTests = useNodeTests(snapshot, refresh)
 
   const run: RunAction = async (name, task) => {
     if (busy.current) return false
@@ -634,27 +667,15 @@ export function App() {
           </div>
         </nav>
 
-        <div className="sidebar-footer">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="app-exit"
-            aria-label="退出 Veyra"
-            disabled={!!pending}
-            onClick={() => void run("退出 Veyra", () => invoke("Quit"))}
-          >
-            <LogOut />
-            <span>退出</span>
-          </Button>
-        </div>
+        <CoreStatus snapshot={snapshot} />
       </aside>
 
       <main className="main-shell">
-        {snapshot ? (
+        {page === "nodes" && (snapshot ? (
           <NetworkBar snapshot={snapshot} pending={pending} run={run} selectedId={selectedId} />
         ) : (
           <UnavailableNetworkBar />
-        )}
+        ))}
 
         {(notice || snapshot?.status_error || loadError) && (
           <div role="alert" className="alert-banner">
@@ -675,7 +696,7 @@ export function App() {
 
         {pending && (
           <div role="status" className="pending-bar">
-            <span />
+            <LoaderCircle className="size-4 animate-spin" aria-hidden />
             <small>{pending}…</small>
           </div>
         )}
@@ -714,7 +735,7 @@ export function App() {
               initialGroup={nodeGroup}
               snapshot={snapshot}
               run={run}
-              refresh={refresh}
+              tests={nodeTests}
               pending={!!pending}
               onNavigate={setPage}
               selectedId={selectedId || snapshot.status.active_profile_id || snapshot.settings.active_profile_id}

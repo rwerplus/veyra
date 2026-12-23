@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
+import { Progress } from "@/components/ui/progress"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -398,78 +399,32 @@ function TrafficChart({ snapshot }: { snapshot: Snapshot }) {
   )
 }
 
-export function NodesPage({
-  snapshot,
-  run,
-  refresh,
-  pending,
-  onNavigate,
-  selectedId,
-  setSelectedId,
-  initialGroup = 0,
-}: {
-  snapshot: Snapshot
-  run: RunAction
-  refresh?: () => Promise<void>
-  pending: boolean
-  onNavigate: (page: string) => void
-  selectedId: number
-  setSelectedId: (id: number) => void
-  initialGroup?: number
-}) {
-  const [search, setSearch] = useState("")
-  const [group, setGroup] = useState(initialGroup)
-  useEffect(() => {
-    setGroup(initialGroup)
-  }, [initialGroup])
-  const [sort, setSort] = useState(false)
-  const [editing, setEditing] = useState<Profile | null>(null)
-  const [deleting, setDeleting] = useState<Profile | null>(null)
-  const [importOpen, setImportOpen] = useState(false)
-  const [content, setContent] = useState("")
-  const [importError, setImportError] = useState("")
-  const [clipboardBusy, setClipboardBusy] = useState(false)
-  const [importGroup, setImportGroup] = useState(0)
-  const [result, setResult] = useState("")
+const needsXray = (p: Profile) => {
+  try {
+    return ["xhttp", "splithttp"].includes(String(JSON.parse(p.config_json || "{}").network || "").toLowerCase())
+  } catch {
+    return false
+  }
+}
+
+// Keep one live batch and its results while the user navigates between pages.
+export function useNodeTests(snapshot: Snapshot | null, refresh: () => Promise<void>) {
   const [checks, setChecks] = useState<Record<number, PingResult | undefined>>({})
   const [checking, setChecking] = useState<number[]>([])
-  const [testProgress, setTestProgress] = useState<{ done: number; total: number; passed: number } | null>(null)
+  const [testProgress, setTestProgress] = useState<{ done: number; total: number; passed: number; mode: string } | null>(null)
   const pingInFlight = useRef(false)
-
-  const needsXray = (p: Profile) => {
-    try {
-      return ["xhttp", "splithttp"].includes(String(JSON.parse(p.config_json || "{}").network || "").toLowerCase())
-    } catch {
-      return false
-    }
-  }
-  const rawURIOf = (p: Profile) => {
-    try {
-      const uri = JSON.parse(p.config_json || "{}").raw_uri
-      return typeof uri === "string" && uri.trim() ? uri.trim() : ""
-    } catch {
-      return ""
-    }
-  }
-
-  const installXray = () =>
-    void run("安装官方 Xray", async () => {
-      const release = await invoke<{ version: string }>("CheckCoreRelease", "xray")
-      if (!release.version) throw Error("未找到官方 Xray 稳定版本")
-      await invoke("InstallCore", { kind: "xray", version: release.version })
-      setResult("官方 Xray 已安装，可重新测试 XHTTP 节点")
-    })
 
   // Latency testing runs concurrently in the background without locking
   // connection switching, system proxy, or navigation!
   const testNodes = (ids: number[]) => {
-    if (pingInFlight.current || !ids.length) return
+    if (!snapshot || pingInFlight.current || !ids.length) return
     pingInFlight.current = true
     void (async () => {
       try {
         const unique = [...new Set(ids)]
+        const mode = snapshot.settings.test_mode
         setChecking(unique)
-        setTestProgress({ done: 0, total: unique.length, passed: 0 })
+        setTestProgress({ done: 0, total: unique.length, passed: 0, mode })
         setChecks((prev) => {
           const next = { ...prev }
           for (const id of unique) delete next[id]
@@ -494,7 +449,7 @@ export function NodesPage({
               done++
               setChecks((prev) => ({ ...prev, [id]: checked }))
               setChecking((prev) => prev.filter((p) => p !== id))
-              setTestProgress({ done, total: unique.length, passed })
+              setTestProgress({ done, total: unique.length, passed, mode })
             }
           }
           await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
@@ -510,7 +465,7 @@ export function NodesPage({
         }
         try {
           await invoke("RefreshAll")
-          if (refresh) await refresh()
+          await refresh()
         } catch {
           /* individual checks are already displayed */
         }
@@ -520,6 +475,60 @@ export function NodesPage({
       }
     })()
   }
+
+  return { checks, checking, testProgress, testNodes }
+}
+
+export function NodesPage({
+  snapshot,
+  run,
+  tests,
+  pending,
+  onNavigate,
+  selectedId,
+  setSelectedId,
+  initialGroup = 0,
+}: {
+  snapshot: Snapshot
+  run: RunAction
+  tests: ReturnType<typeof useNodeTests>
+  pending: boolean
+  onNavigate: (page: string) => void
+  selectedId: number
+  setSelectedId: (id: number) => void
+  initialGroup?: number
+}) {
+  const [search, setSearch] = useState("")
+  const [group, setGroup] = useState(initialGroup)
+  useEffect(() => {
+    setGroup(initialGroup)
+  }, [initialGroup])
+  const [sort, setSort] = useState(false)
+  const [editing, setEditing] = useState<Profile | null>(null)
+  const [deleting, setDeleting] = useState<Profile | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [content, setContent] = useState("")
+  const [importError, setImportError] = useState("")
+  const [clipboardBusy, setClipboardBusy] = useState(false)
+  const [importGroup, setImportGroup] = useState(0)
+  const [result, setResult] = useState("")
+  const { checks, checking, testProgress, testNodes } = tests
+  const rawURIOf = (p: Profile) => {
+    try {
+      const uri = JSON.parse(p.config_json || "{}").raw_uri
+      return typeof uri === "string" && uri.trim() ? uri.trim() : ""
+    } catch {
+      return ""
+    }
+  }
+
+  const installXray = () =>
+    void run("安装官方 Xray", async () => {
+      const release = await invoke<{ version: string }>("CheckCoreRelease", "xray")
+      if (!release.version) throw Error("未找到官方 Xray 稳定版本")
+      await invoke("InstallCore", { kind: "xray", version: release.version })
+      setResult("官方 Xray 已安装，可重新测试 XHTTP 节点")
+    })
 
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -610,6 +619,7 @@ export function NodesPage({
   }
 
   const isPinging = checking.length > 0
+  const percent = testProgress ? Math.floor((100 * testProgress.done) / testProgress.total) : 0
 
   return (
     <div className="nodes-page">
@@ -704,16 +714,24 @@ export function NodesPage({
         </div>
 
         {testProgress && (
-          <div
-            role="status"
-            className="flex flex-wrap gap-3 items-center border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground"
-          >
-            <span className="font-medium text-foreground">
-              {snapshot.settings.test_mode === "tcp" ? "TCP 握手测速" : "URL 真连接测速"} · {testProgress.done}/{testProgress.total}
-            </span>
-            <span className="text-success font-medium">{testProgress.passed} 可用</span>
-            <span className="text-destructive font-medium">{testProgress.done - testProgress.passed} 异常</span>
-            {isPinging && <span>后台并发测速中（不影响切换连接）…</span>}
+          <div className="test-progress">
+            <div className="test-progress-info">
+              <span className="test-progress-title">
+                {isPinging ? <Gauge aria-hidden /> : <Check aria-hidden />}
+                {testProgress.mode === "tcp" ? "TCP 握手" : "URL 测速"}{!isPinging && "完成"}
+                <strong>{testProgress.done}/{testProgress.total}</strong>
+              </span>
+              <span className="text-success">{testProgress.passed} 通过</span>
+              <span className={testProgress.done > testProgress.passed ? "text-destructive" : undefined}>
+                {testProgress.done - testProgress.passed} 失败
+              </span>
+              <strong className="test-percent">{percent}%</strong>
+            </div>
+            <Progress
+              aria-label="节点测速进度"
+              aria-valuetext={`已完成 ${testProgress.done} 项，共 ${testProgress.total} 项`}
+              value={percent}
+            />
           </div>
         )}
 
@@ -881,7 +899,8 @@ export function NodesPage({
                           size="icon-sm"
                           variant="ghost"
                           title="单独测速"
-                          disabled={busy}
+                          aria-label={`测速 ${p.name}`}
+                          disabled={isPinging}
                           onClick={(e) => {
                             e.stopPropagation()
                             testNodes([p.id])
@@ -899,7 +918,7 @@ export function NodesPage({
                             <DropdownMenuItem disabled={pending} onSelect={() => setEditing(p)}>
                               <Pencil /> 编辑参数
                             </DropdownMenuItem>
-                            <DropdownMenuItem disabled={busy} onSelect={() => testNodes([p.id])}>
+                            <DropdownMenuItem disabled={isPinging} onSelect={() => testNodes([p.id])}>
                               <Gauge /> 延迟测速
                             </DropdownMenuItem>
                             {shareURI && (

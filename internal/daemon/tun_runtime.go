@@ -184,7 +184,9 @@ func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
 		if err := d.profileXray.Stop(); err != nil {
 			return errors.Join(stopErr, err)
 		}
+		d.mu.Lock()
 		d.profileXray = nil
+		d.mu.Unlock()
 	}
 	if d.tunSession == nil {
 		return stopErr

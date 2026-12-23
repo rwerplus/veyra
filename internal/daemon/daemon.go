@@ -56,7 +56,7 @@ type Daemon struct {
 	token    string
 	connection connection.Manager
 	xrayProbeSlots chan struct{}
-	profileXray *external.Supervisor // primary XHTTP transport, owned under policyMu
+	profileXray *external.Supervisor // writes hold policyMu and mu, status reads hold mu
 	realityFailures atomic.Uint64
 
 	policyMu      sync.Mutex // serializes start/stop and policy application
@@ -407,6 +407,11 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	}
 	if st.Running {
 		st.StartedAt = d.engine.StartedAt().Unix()
+		if d.profileXray != nil {
+			if transport := d.profileXray.State(); transport.Running {
+				st.TransportCore = transport.Kind
+			}
+		}
 	}
 	if st.Running && d.activeProfile != nil {
 		st.ActiveProfileID = d.activeProfile.ID

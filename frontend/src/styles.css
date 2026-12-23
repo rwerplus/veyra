@@ -468,19 +468,56 @@
   }
   .sidebar-footer {
     display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-    padding: 0.5rem 0 0;
+    flex: none;
+    align-items: center;
+    gap: 0.65rem;
+    padding: 0.85rem 0.35rem 0.15rem;
     border-top: 1px solid var(--border);
     color: var(--muted-foreground);
+    --state-color: var(--muted-foreground);
   }
-  .app-exit {
-    width: 100%;
-    justify-content: flex-start;
-    gap: 0.55rem;
-    color: var(--muted-foreground);
+  .sidebar-footer[data-state="running"] {
+    --state-color: var(--success);
   }
-  .app-exit:hover {
+  .sidebar-footer[data-state="unknown"] {
+    --state-color: var(--warning);
+  }
+  .core-icon {
+    position: relative;
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.58rem;
+    background: color-mix(in srgb, var(--state-color) 11%, transparent);
+    color: var(--state-color);
+  }
+  .core-icon svg {
+    width: 1.18rem;
+    height: 1.18rem;
+  }
+  .core-icon::after {
+    content: "";
+    position: absolute;
+    right: -0.1rem;
+    bottom: -0.1rem;
+    width: 0.72rem;
+    height: 0.72rem;
+    border: 2px solid var(--sidebar);
+    border-radius: 50%;
+    background: var(--state-color);
+  }
+  .core-copy {
+    display: grid;
+    gap: 0.12rem;
+    min-width: 0;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .core-copy strong {
+    font-size: 0.85rem;
+    font-weight: 630;
     color: var(--foreground);
   }
 
@@ -494,7 +531,7 @@
   .collapsed .nav-item span,
   .collapsed .nav-item small,
   .collapsed .nav-group-label,
-  .collapsed .app-exit span {
+  .collapsed .core-copy {
     display: none;
   }
   .collapsed .collapse-control {
@@ -507,12 +544,11 @@
   .collapsed .nav-item.active::before {
     left: 0.16rem;
   }
-  .collapsed .sidebar-footer,
-  .collapsed .app-exit {
+  .collapsed .sidebar-footer {
     justify-content: center;
   }
 
-  /* Main shell & persistent top network console */
+  /* Main shell and workbench network console */
   .main-shell {
     display: flex;
     flex-direction: column;
@@ -782,18 +818,6 @@
     color: var(--brand);
     flex: none;
   }
-  .pending-bar span {
-    height: 0.32rem;
-    width: 1.5rem;
-    background: var(--brand);
-    border-radius: 99px;
-    animation: pulse 0.8s infinite alternate;
-  }
-  @keyframes pulse {
-    to {
-      opacity: 0.35;
-    }
-  }
 
   /* Scrollable page workspace */
   .workspace-scroll {
@@ -954,6 +978,46 @@
   }
   .node-toolbar {
     padding: 0 0.95rem;
+  }
+  .test-progress {
+    display: grid;
+    gap: 0.48rem;
+    padding: 0.7rem 0.95rem 0.85rem;
+    border-block: 1px solid var(--border);
+    background: color-mix(in srgb, var(--brand) 4%, transparent);
+    color: var(--muted-foreground);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .test-progress-info, .test-progress-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    column-gap: 1rem;
+  }
+  .test-progress-title {
+    column-gap: 0.45rem;
+    color: var(--foreground);
+    font-weight: 550;
+  }
+  .test-progress-title svg {
+    width: 1rem;
+    height: 1rem;
+    color: var(--brand);
+  }
+  .test-percent {
+    margin-left: auto;
+    color: var(--brand);
+    font-size: 0.92rem;
+  }
+  .test-progress [data-slot="progress"] {
+    height: 0.58rem;
+    background: color-mix(in srgb, var(--brand) 14%, var(--card));
+  }
+  .test-progress [data-slot="progress-indicator"] {
+    background: var(--brand);
+    border-radius: inherit;
+    transition: transform 180ms ease-out;
   }
   .group-tabs {
     display: flex;
@@ -1373,7 +1437,7 @@
     .nav-item span,
     .nav-item small,
     .nav-group-label,
-    .app-exit span,
+    .core-copy,
     .core-label {
       display: none;
     }
@@ -1392,8 +1456,7 @@
     .nav-item.active::before {
       left: 0.16rem;
     }
-    .sidebar-footer,
-    .app-exit {
+    .sidebar-footer {
       justify-content: center;
     }
     .traffic-strip {

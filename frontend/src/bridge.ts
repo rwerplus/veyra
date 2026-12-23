@@ -5,7 +5,7 @@ export interface RuntimeStatus {
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
   tun_enabled: boolean; tun_state: string; kill_switch: boolean;
-  allow_lan: boolean; mixed_port: number; core_type: string; core_version: string;
+  allow_lan: boolean; mixed_port: number; core_type: string; core_version: string; transport_core?: string;
   core_external: boolean; core_mode: string; core_modes_available: boolean;
   core_stats_available: boolean; core_connection_available: boolean;
   started_at: number; upload_bytes: number; download_bytes: number;

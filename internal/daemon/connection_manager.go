@@ -217,9 +217,9 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	d.activeProfile = profile
 	d.activeRouting = route
 	d.lanVerified = settings.AllowLAN
-	d.mu.Unlock()
 	previousRelay := d.profileXray
 	d.profileXray = relay
+	d.mu.Unlock()
 	if previousRelay != nil && previousRelay != relay {
 		if err := previousRelay.Stop(); err != nil {
 			d.appendLog("error", "core", "旧 Xray 传输进程未确认停止")
