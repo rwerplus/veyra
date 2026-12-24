@@ -250,6 +250,10 @@ func (d *Daemon) handleManagedStart(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 400, "请先编辑、校验并保存此内核的原生配置")
 		return
 	}
+	if req.ExpectedRevision != "" && req.ExpectedRevision != configRevision([]byte(raw)) {
+		writeError(w, 409, "已保存的原生配置已变化，请重新读取后再启动")
+		return
+	}
 	if req.Config != "" {
 		writeError(w, 400, "请通过原生配置保存接口校验配置后再启动")
 		return

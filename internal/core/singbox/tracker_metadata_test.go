@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/sagernet/sing-box/adapter"
-	"github.com/sagernet/sing-box/common/process"
 	M "github.com/sagernet/sing/common/metadata"
 )
 
@@ -19,7 +18,7 @@ func TestTrackerObservedMetadataAndConcurrentCleanup(t *testing.T) {
 		Inbound:     "fixture-in",
 		Domain:      "example.test",
 		Destination: M.Socksaddr{Addr: netip.MustParseAddr("192.0.2.1"), Port: 443},
-		ProcessInfo: &process.Info{ProcessPath: path},
+		ProcessInfo: &adapter.ConnectionOwner{ProcessPath: path},
 	}
 	rec := tracker.register("TCP", meta, nil, nil, func() error { return nil })
 	rows := tracker.snapshot()

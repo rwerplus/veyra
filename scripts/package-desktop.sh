@@ -82,7 +82,9 @@ case "$GOOS" in
     manifest=none
     if [[ ",$BUILD_TAGS," == *,reactui,* ]]; then manifest=gui; fi
     # GUI manifest: per-monitor DPI v2, common controls, as-invoker (no UAC elevation).
-    go-winres simply --arch "$GOARCH" --manifest "$manifest" --icon internal/brand/assets/app-512.png --out cmd/veyra/veyra_brand
+    go run ./cmd/velora-icon "$stage/velora.ico"
+    go-winres simply --arch "$GOARCH" --manifest "$manifest" --icon "$stage/velora.ico" --out cmd/veyra/veyra_brand
+    rm -f "$stage/velora.ico"
     test -s "$rsrc"
     go build -tags "$BUILD_TAGS" -trimpath -buildvcs=false -ldflags "$ldflags" -o "$stage/velora.exe" ./cmd/veyra
     rm -f "$rsrc"

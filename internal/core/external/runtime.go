@@ -441,7 +441,7 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	return x, nil
 }
 func waitSOCKS(ctx context.Context, port int) error {
-	c, err := (&net.Dialer{Timeout: 400 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	c, err := (&net.Dialer{Timeout: 50 * time.Millisecond}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return err
 	}
@@ -471,6 +471,7 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 	if x.info.Kind == "mihomo" && bytes.Contains(x.raw, []byte("rule-providers")) {
 		startup = 50 * time.Second
 	}
+	retry := 12 * time.Millisecond
 	deadline, cancel := context.WithTimeout(ctx, startup)
 	defer cancel()
 	for {
@@ -529,7 +530,8 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 		}
 		select {
 		case <-deadline.Done():
-		case <-time.After(150 * time.Millisecond):
+		case <-time.After(retry):
+			retry = min(150*time.Millisecond, retry*2)
 		}
 	}
 }

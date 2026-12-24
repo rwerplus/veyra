@@ -86,7 +86,7 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 		return err
 	}
 
-	// The official log PlatformWriter in sing-box v1.12.12 also enables
+	// The official log PlatformWriter in sing-box also enables
 	// the internal Clash tracker and cache. Keep it strictly listener-free
 	// and private, rather than defaulting to cache.db in the launch directory.
 	var nonce [16]byte

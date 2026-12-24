@@ -241,7 +241,7 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	previousRelay := d.profileXray
 	d.profileXray = relay
 	d.mu.Unlock()
-	if previousRelay != nil && previousRelay != relay {
+	if previousRelay != nil && previousRelay != relay && !d.policyXrays.owns(previousRelay) {
 		if err := previousRelay.Stop(); err != nil {
 			d.appendLog("error", "core", "旧 Xray 传输进程未确认停止")
 		}

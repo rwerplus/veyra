@@ -551,19 +551,25 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		relay, err = d.startXrayRelay(ctx, *profile, settings, d.profileXrayExited)
-		if err != nil {
-			writeError(w, 400, err.Error())
-			return
+		relay = d.primaryRelay().reusable(*profile, settings.XrayInterface)
+		if relay == nil {
+			relay = d.policyXrays[profile.ID].reusable(*profile, settings.XrayInterface)
 		}
-		// Keep the old transport alive through validation and rollback.
-		defer func() {
-			if d.profileXray != relay {
-				_ = relay.Stop()
+		if relay == nil {
+			relay, err = d.startXrayRelay(ctx, *profile, settings, d.profileXrayExited)
+			if err != nil {
+				writeError(w, 400, err.Error())
+				return
 			}
-		}()
+			// Reused sessions already belong to the previous state on rollback.
+			defer func() {
+				if d.profileXray != relay {
+					_ = relay.Stop()
+				}
+			}()
+		}
 	}
-	allProfiles, finishMembers, err := d.stageMembers(ctx, settings, policy, allProfiles, !directRouting(rp))
+	allProfiles, finishMembers, err := d.stageWithPrimary(ctx, settings, policy, allProfiles, !directRouting(rp), policyRelay{*profile, relay})
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return

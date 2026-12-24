@@ -154,7 +154,7 @@ func DefaultSettings() GlobalSettings {
 		LANUsername:            "velora",
 		ThemeMode:              "dark",
 		VisualStyle:            "modern",
-		AccentColor:            "cyan",
+		AccentColor:            "graphite",
 		TextScalePercent:       100,
 		UIFontMode:             "system",
 		ColorfulLogo:           true,

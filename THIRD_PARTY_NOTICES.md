@@ -1,11 +1,11 @@
-# Veyra third-party notices
+# Velora third-party notices
 
-Veyra uses the following components as pinned in `go.mod` / `go.sum`:
+Velora uses the following components as pinned in `go.mod` / `go.sum`:
 
-- sing-box **v1.12.12**, Copyright (C) 2022 by nekohasekai, GPL-3.0-or-later. [Source and license](https://github.com/SagerNet/sing-box/tree/v1.12.12). Veyra is independent and is not endorsed by sing-box.
+- sing-box **v1.14.11**, Copyright (C) 2022 by nekohasekai, GPL-3.0-or-later. [Source and license](https://github.com/SagerNet/sing-box/tree/v1.14.11). Velora is independent and is not endorsed by sing-box.
 - Viva **v0.7.1**, [source and license](https://github.com/vivaui/viva/tree/v0.7.1).
 - The remaining Go modules are pinned in the module manifest and checksum file. Their original notices and license files apply.
 
-Corresponding Veyra source, dependency versions, build procedure and test workflow for a binary release are available in the source archive for its exact GitHub tag at https://github.com/rwerplus/veyra/releases. The source archive includes `go.mod`, `go.sum`, `scripts/package-desktop.sh` and `.github/workflows/desktop-release.yml`. Pinned third-party sources can be retrieved using their public module paths and versions, and remain governed by their respective licenses.
+Corresponding Velora source, dependency versions, build procedure and test workflow for a binary release are available in the source archive for its exact GitHub tag at https://github.com/rwerplus/veyra/releases. The source archive includes `go.mod`, `go.sum`, `scripts/package-desktop.sh` and `.github/workflows/desktop-release.yml`. Pinned third-party sources can be retrieved using their public module paths and versions, and remain governed by their respective licenses.
 
 React desktop builds embed the production React interface in Wails/WebView. The exact installed frontend dependency list, the original shadcn/ui license and individual third-party license texts are shipped in the bundled consolidated notice file. Legacy non-React builds use Viva. For each package, the exact corresponding repository commit is identified in LICENSES.txt.

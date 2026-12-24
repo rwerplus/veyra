@@ -7,7 +7,7 @@ function fixture(theme="dark",style="modern",scale=100,running=true):Snapshot {
  return {
   app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true,default_tun_name:"velora-tun"},
   status:{running,active_profile_id:1,active_name:running?"香港 · 测试节点":"",active_protocol:running?"vless":"",active_address:"192.0.2.10:443",active_latency_ms:38,
-   active_routing_id:1,routing_name:"规则模式",system_proxy:false,tun_enabled:false,tun_state:"off",kill_switch:false,allow_lan:false,mixed_port:2080,core_type:"sing-box",core_version:"1.12.12",core_external:false,
+   active_routing_id:1,routing_name:"规则模式",system_proxy:false,tun_enabled:false,tun_state:"off",kill_switch:false,allow_lan:false,mixed_port:2080,core_type:"sing-box",core_version:"v1.14.11",core_external:false,
    core_mode:"rule",core_modes_available:true,core_stats_available:true,core_connection_available:true,started_at:running?Math.floor(Date.now()/1000)-1750:0,upload_bytes:234567,download_bytes:34567890,upload_rate_bps:16530,download_rate_bps:920431,active_conns:4},
   settings:{mixed_listen_addr:"127.0.0.1",mixed_port:2080,allow_lan:false,lan_listen_addr:"",lan_port:2081,lan_username:"velora",lan_password:"",
    theme_mode:theme,visual_style:style,reduce_motion:false,accent_color:"cyan",text_scale_percent:scale,ui_font_mode:"system",ui_font_family:"",colorful_logo:true,expert_mode:false,
@@ -490,4 +490,41 @@ test("Mihomo shows live native groups and requires trust before a script preview
  await page.getByLabel("覆写脚本内容").fill("function main(config){return config}")
  await expect(preview).toBeDisabled()
  await expect(page.getByRole("button",{name:"写回待校验配置"})).toHaveCount(0)
+})
+
+test("石墨灰图标与内核版本分开显示，启动只引用已保存配置",async({page})=>{
+ const state=fixture("light","classic",120,false)
+ state.settings.accent_color="graphite"
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const host=(window as any).go.reactshell.Bridge
+  host.ManagedCoreCatalog=async()=>({embedded_version:"v1.14.11",versions:[{kind:"sing-box",version:"v1.14.10"}]})
+  host.NativeCoreConfig=async()=>({config:'{"outbounds":[{"type":"direct","tag":"direct"}]}',revision:"checked"})
+  host.StartNativeCore=async(...args:unknown[])=>{(window as any).__veyraQA.calls.push({method:"StartNativeCore",args})}
+ })
+ await expect(page.locator("html")).toHaveAttribute("data-accent","graphite")
+ const logo=page.locator(".brand-mark img")
+ await expect(logo).toBeVisible()
+ const art=await logo.evaluate(el=>{
+  const img=el as HTMLImageElement
+  const svg=new DOMParser().parseFromString(decodeURIComponent(img.src.split(",")[1]),"image/svg+xml")
+  const b=el.getBoundingClientRect()
+  return {viewBox:svg.documentElement.getAttribute("viewBox"),tile:svg.querySelector("rect")?.getAttribute("fill"),
+   width:b.width,height:b.height,em:parseFloat(getComputedStyle(document.documentElement).fontSize)}
+ })
+ expect(art.viewBox).toBe("0 0 128 128")
+ expect(art.tile).toBe("#181818")
+ expect(art.width).toBeCloseTo(2.05*art.em,1)
+ expect(art.height).toBe(art.width)
+ const button=(name:string)=>page.getByRole("button",{name,exact:true})
+ await button("系统设置").click()
+ await button("内核管理").click()
+ await page.getByRole("combobox",{name:"内核类型"}).click()
+ await page.getByRole("option",{name:"sing-box（独立版）"}).click()
+ await expect(page.getByText("内置 sing-box",{exact:true})).toBeVisible()
+ await expect(page.getByText("v1.14.11",{exact:true})).toBeVisible()
+ await expect(page.getByRole("combobox",{name:"已安装版本"})).toContainText("v1.14.10")
+ await button("启动此独立内核").click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.find((c:any)=>c.method==="StartNativeCore")?.args))
+  .toEqual([{kind:"sing-box",version:"v1.14.10",expected_revision:"checked"}])
 })

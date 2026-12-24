@@ -3,12 +3,7 @@
 package reactshell
 
 import (
-	"bytes"
 	"context"
-	"embed"
-	"encoding/binary"
-	"image"
-	"image/png"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -23,14 +18,9 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"veyra/internal/api"
+	"veyra/internal/brand/assets"
 	"veyra/internal/store"
 )
-
-// Existing owner-approved colorful and monochrome artwork, copied as static
-// local PNG data. No markup or code from the artwork is executed.
-//
-//go:embed trayassets/*.png
-var trayImages embed.FS
 
 type windowsTray struct {
 	ctx         context.Context
@@ -115,52 +105,11 @@ func darkSystemTaskbar() bool {
 	value, _, err := key.GetIntegerValue("SystemUsesLightTheme")
 	return err != nil || value == 0
 }
-func trayArtwork(state string, colorful, dark bool) ([]byte, error) {
-	name := "tray-" + state + "-light"
-	if dark {
-		name = "tray-" + state + "-dark"
-	}
-	if colorful {
-		name = "app-" + state
-		if state == "fast" {
-			name = "app-512"
-		}
-	}
-	raw, err := trayImages.ReadFile("trayassets/" + name + ".png")
-	if err != nil {
-		return nil, err
-	}
-	source, err := png.Decode(bytes.NewReader(raw))
-	if err != nil {
-		return nil, err
-	}
-	// ICO embeds a real PNG image, resized to 64x64 for high-DPI taskbars.
-	// Resampling retains the supplied artwork's alpha and color.
-	const size = 64
-	bounds := source.Bounds()
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	for y := 0; y < size; y++ {
-		for x := 0; x < size; x++ {
-			sx := bounds.Min.X + (2*x+1)*bounds.Dx()/(2*size)
-			sy := bounds.Min.Y + (2*y+1)*bounds.Dy()/(2*size)
-			img.Set(x, y, source.At(sx, sy))
-		}
-	}
-	var pngData bytes.Buffer
-	if err = png.Encode(&pngData, img); err != nil {
-		return nil, err
-	}
-	data := make([]byte, 22+pngData.Len())
-	binary.LittleEndian.PutUint16(data[2:4], 1) // icon
-	binary.LittleEndian.PutUint16(data[4:6], 1)
-	data[6], data[7] = size, size
-	binary.LittleEndian.PutUint16(data[10:12], 1)
-	binary.LittleEndian.PutUint16(data[12:14], 32)
-	binary.LittleEndian.PutUint32(data[14:18], uint32(pngData.Len()))
-	binary.LittleEndian.PutUint32(data[18:22], 22)
-	copy(data[22:], pngData.Bytes())
-	return data, nil
+func trayArtwork(state string, dynamic, dark bool) ([]byte, error) {
+	// Connected sessions invert the two tones only when requested.
+	return assets.ICO(state, dark != (dynamic && state != "disconnected"))
 }
+
 func privateIconTemp(dataDir string) (func(), error) {
 	// The pinned tray library writes predictable hash-named icon temporary
 	// files. Restrict them to this user's protected application directory,
@@ -232,9 +181,10 @@ func (t *windowsTray) onReady(initial store.Snapshot) {
 	s := initial
 	update := func() {
 		state := trayState(s)
-		key := state + strconv.FormatBool(s.Settings.ColorfulLogo) + strconv.FormatBool(darkSystemTaskbar())
+		dark := darkSystemTaskbar()
+		key := state + strconv.FormatBool(s.Settings.ColorfulLogo) + strconv.FormatBool(dark)
 		if key != lastKey || !nativeTrayRegistered() {
-			if icon, err := trayArtwork(state, s.Settings.ColorfulLogo, darkSystemTaskbar()); err == nil {
+			if icon, err := trayArtwork(state, s.Settings.ColorfulLogo, dark); err == nil {
 				systray.SetIcon(icon)
 				lastKey = key
 			}

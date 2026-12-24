@@ -197,3 +197,64 @@ func TestGroupRelaysAreStagedReusedAndRetired(t *testing.T) {
 		t.Fatal("retired relay still running")
 	}
 }
+
+func TestXHTTPPolicySharesPrimaryAndRollsBack(t *testing.T) {
+	root := os.Getenv("VEYRA_TEST_XRAY_CORES")
+	if root == "" {
+		t.Skip("requires locally installed Xray")
+	}
+	ctx := context.Background()
+	d, first := xhttpFixture(t)
+	d.cores = manager.New(root)
+	profile := *first
+	profile.ID, profile.Name, profile.Port = 0, "second", 2
+	second, err := d.repo.CreateProfile(ctx, &profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := []string{fmt.Sprintf("profile:%d", first.ID), fmt.Sprintf("profile:%d", second.ID)}
+	policy := storage.PolicyDocument{Groups: []storage.PolicyGroup{{ID: "fixture", Name: "Fixture", Type: "selector", Outbounds: refs, DefaultOutbound: refs[0]}}}
+	if err = d.repo.SavePolicy(ctx, policy); err != nil {
+		t.Fatal(err)
+	}
+	failNext := false
+	d.opts.connectionProbe = func(context.Context, connection.Endpoint, string, time.Duration) (int, error) {
+		if failNext {
+			failNext = false
+			return 0, errors.New("fixture failed")
+		}
+		return 1, nil
+	}
+	start := func(id int64, want int) {
+		t.Helper()
+		if w := startFixtureProfile(d, id); w.Code != want {
+			t.Fatalf("start %d: got %d, want %d: %s", id, w.Code, want, w.Body)
+		}
+	}
+	start(first.ID, 200)
+	primary, member := d.profileXray, d.policyXrays[second.ID].supervisor
+	if len(d.policyXrays) != 1 || primary == nil || member == nil || primary == member {
+		t.Fatal("expected exactly one relay per profile")
+	}
+	failNext = true
+	start(second.ID, 409)
+	if d.profileXray != primary || d.policyXrays[second.ID].supervisor != member || !primary.State().Running || !member.State().Running || !d.sysproxy.Current().Enabled {
+		t.Fatal("failed switch did not preserve the original relays and proxy")
+	}
+	start(second.ID, 200)
+	if d.profileXray != member || len(d.policyXrays) != 1 || d.policyXrays[first.ID].supervisor != primary || !primary.State().Running || !member.State().Running {
+		t.Fatal("switch did not exchange relay ownership")
+	}
+	if err = d.repo.SavePolicy(ctx, storage.PolicyDocument{}); err != nil {
+		t.Fatal(err)
+	}
+	start(second.ID, 200)
+	if len(d.policyXrays) != 0 || primary.State().Running || d.profileXray != member || !member.State().Running {
+		t.Fatal("policy removal retired the wrong relay")
+	}
+	w := httptest.NewRecorder()
+	d.handleStopCore(w, httptest.NewRequest(http.MethodPost, "/v1/core/stop", nil))
+	if w.Code != 200 || member.State().Running {
+		t.Fatal("primary did not stop")
+	}
+}

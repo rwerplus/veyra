@@ -11,11 +11,12 @@ import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
 import { NodesPage, useNodeTests, type RunAction } from "@/pages/nodes"
 import { ManagementPage } from "@/pages/management"
 import { cn } from "@/lib/utils"
-import brandFast from "@/assets/app-512.png"
-import brandNormal from "@/assets/app-normal.png"
-import brandSlow from "@/assets/app-slow.png"
-import brandIdle from "@/assets/app-disconnected.png"
-import brandConnecting from "@/assets/app-connecting.png"
+import fastSVG from "../../internal/brand/assets/app-fast.svg?raw"
+import normalSVG from "../../internal/brand/assets/app-normal.svg?raw"
+import slowSVG from "../../internal/brand/assets/app-slow.svg?raw"
+import idleSVG from "../../internal/brand/assets/app-disconnected.svg?raw"
+import connectingSVG from "../../internal/brand/assets/app-connecting.svg?raw"
+import { applyAccent } from "@/lib/accent"
 
 const nav = [
   { label: "连接工作台", id: "nodes", icon: Server, items: [{ id: "nodes", label: "代理节点" }] },
@@ -24,15 +25,6 @@ const nav = [
   { label: "连接监控", id: "connections", icon: Activity, items: [{ id: "connections", label: "实时连接" }, { id: "logs", label: "运行日志" }, { id: "tools", label: "诊断工具" }] },
   { label: "系统设置", id: "settings", icon: Settings2, items: [{ id: "settings", label: "常规与外观" }, { id: "cores", label: "内核管理" }, { id: "updates", label: "客户端更新" }, { id: "backups", label: "本地备份" }] },
 ]
-
-const accents: Record<string, [string, string]> = {
-  cyan: ["#0284c7", "#38bdf8"],
-  emerald: ["#059669", "#34d399"],
-  blue: ["#2563eb", "#60a5fa"],
-  amber: ["#d97706", "#fbbf24"],
-  rose: ["#e11d48", "#fb7185"],
-  violet: ["#6d28d9", "#a78bfa"],
-}
 
 const errorText = (error: unknown) =>
   (typeof error === "string" ? error : error instanceof Error ? error.message : "本地操作未完成")
@@ -56,8 +48,7 @@ function useAppearance(s: Snapshot | null) {
       : "modern"
     el.dataset.motion = settings?.reduce_motion ? "reduced" : "normal"
     el.style.fontSize = `${14 * Math.max(1, Math.min(1.5, (settings?.text_scale_percent || 100) / 100))}px`
-    const accent = (accents[settings?.accent_color || "cyan"] || accents.cyan)[dark ? 1 : 0]
-    el.style.setProperty("--brand", accent)
+    applyAccent(el, settings?.accent_color, dark)
     // User-selected family is a local installed-font name, never an imported
     // stylesheet or URL. Quote it as one CSS string; system fallback is fixed.
     const family = settings?.ui_font_family?.trim()
@@ -446,6 +437,16 @@ function UnavailableNetworkBar() {
   )
 }
 
+// Use the owner's original artwork including its padding, expressions and
+// square viewBox. Only the two paint values change for the monochrome theme.
+function monochromeLogo(svg: string) {
+  const themed = svg.replaceAll("url(#gradient)", "#181818").replaceAll("#1E293B", "#181818")
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(themed)
+}
+
+const [brandFast, brandNormal, brandSlow, brandIdle, brandConnecting] =
+  [fastSVG, normalSVG, slowSVG, idleSVG, connectingSVG].map(monochromeLogo)
+
 function BrandImage({ snapshot, pending }: { snapshot: Snapshot | null; pending: string }) {
   const s = snapshot?.status
   const verified = snapshot?.status_verified === true
@@ -461,13 +462,7 @@ function BrandImage({ snapshot, pending }: { snapshot: Snapshot | null; pending:
           : latency >= 260
             ? brandSlow
             : brandNormal
-  return (
-    <img
-      src={asset}
-      alt=""
-      className={cn("brand-image", (!verified || snapshot?.settings.colorful_logo === false) && "monochrome")}
-    />
-  )
+  return <img className="brand-image" src={asset} alt="" />
 }
 
 function WindowChrome({ currentLabel, onError }: { currentLabel: string; onError: (s: string) => void }) {

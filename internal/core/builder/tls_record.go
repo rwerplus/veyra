@@ -8,7 +8,7 @@ import (
 	"veyra/internal/storage"
 )
 
-// sing-box 1.12.12 accepts record_fragment as a boolean on outbound TLS.
+// sing-box 1.14.11 accepts record_fragment as a boolean on outbound TLS.
 // It is not applicable to QUIC, plaintext, or Reality in this managed form.
 // Require an actual domain SNI to avoid presenting an ineffective toggle.
 func ValidateTLSRecordFragment(p storage.Profile, cfg parser.NodeConfig) error {

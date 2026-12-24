@@ -1,3 +1,4 @@
+import { applyAccent } from "@/lib/accent"
 import { useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import { Button } from "@/components/ui/button"
@@ -1992,6 +1993,7 @@ function FontPicker({ settings, onChange }: { settings: JSONRecord; onChange: (v
 }
 
 const accentChoices = [
+  { id: "graphite", label: "石墨灰", color: "#303236" },
   { id: "cyan", label: "晴空蓝", color: "#0284c7" },
   { id: "emerald", label: "翡翠绿", color: "#059669" },
   { id: "blue", label: "深海蓝", color: "#2563eb" },
@@ -2029,14 +2031,7 @@ function randomLANPassword() {
   return chars
 }
 
-const previewAccents: Record<string, [string, string]> = {
-  cyan: ["#0284c7", "#38bdf8"],
-  emerald: ["#059669", "#34d399"],
-  blue: ["#2563eb", "#60a5fa"],
-  amber: ["#d97706", "#fbbf24"],
-  rose: ["#e11d48", "#fb7185"],
-  violet: ["#6d28d9", "#a78bfa"],
-}
+
 
 type LocalOptions = { interfaces: string[]; suggested_port: number }
 
@@ -2129,8 +2124,7 @@ function Settings({ snapshot, refresh, networkShortcut }: Props) {
     el.dataset.style = ["classic", "glass", "modern", "aurora"].includes(vs) ? vs : "modern"
     el.dataset.motion = d.reduce_motion === true ? "reduced" : "normal"
     el.style.fontSize = `${14 * Math.max(1, Math.min(1.5, (num(d.text_scale_percent) || 100) / 100))}px`
-    const accent = (previewAccents[str(d.accent_color) || "cyan"] || previewAccents.cyan)[dark ? 1 : 0]
-    el.style.setProperty("--brand", accent)
+    applyAccent(el, str(d.accent_color), dark)
   }, [draft, d])
 
   useEffect(() => {
@@ -2144,8 +2138,7 @@ function Settings({ snapshot, refresh, networkShortcut }: Props) {
       el.dataset.style = ["classic", "glass", "modern", "aurora"].includes(vs) ? vs : "modern"
       el.dataset.motion = current.reduce_motion === true ? "reduced" : "normal"
       el.style.fontSize = `${14 * Math.max(1, Math.min(1.5, (num(current.text_scale_percent) || 100) / 100))}px`
-      const accent = (previewAccents[str(current.accent_color) || "cyan"] || previewAccents.cyan)[dark ? 1 : 0]
-      el.style.setProperty("--brand", accent)
+      applyAccent(el, str(current.accent_color), dark)
     }
   }, [current])
 
@@ -2351,7 +2344,7 @@ function Settings({ snapshot, refresh, networkShortcut }: Props) {
 
               <FontPicker settings={d} onChange={set} />
               {bool("reduce_motion", "减少界面动画", "关闭过渡动画以获得更快响应")}
-              {bool("colorful_logo", "彩色状态图标", "根据节点延迟动态切换品牌图标色彩")}
+              {bool("colorful_logo", "托盘连接提示", "连接时反转托盘图标的黑白配色")}
             </div>
           </Box>
         </TabsContent>
@@ -2787,7 +2780,7 @@ function Cores({ snapshot, refresh }: Props) {
   const confirmAction = useConfirm()
   const a = useAction(refresh)
   const status = rec(rec(snapshot).status)
-  const [kind, setKind] = useState("mihomo")
+  const [kind, setKind] = useState(status.core_external ? str(status.core_type) || "mihomo" : "mihomo")
   const [catalog, setCatalog] = useState<JSONRecord>({})
   const [release, setRelease] = useState<JSONRecord>({})
   const [config, setConfig] = useState("")
@@ -2826,12 +2819,17 @@ function Cores({ snapshot, refresh }: Props) {
     load(kind)
   }, [])
   const req = () => ({ kind, version, config, expected_revision: revision })
+  const versions = list(catalog.versions).filter(v => v.kind === kind)
+  const embedded = str(catalog.embedded_version) || (!status.core_external && str(status.core_version)) || "读取中…"
+  const nodeRunning = !!status.running && !status.core_external
+  const activeNative = !!status.running && !!status.core_external
+  const label = (k: string) => k === "xray" ? "Xray" : k === "mihomo" ? "Mihomo" : "sing-box"
 
   return (
     <>
       <Header
         title="内核管理"
-        subtitle="内置高性能 sing-box 核心，并支持按需下载与运行官方校验版 Mihomo / Xray 独立内核"
+        subtitle="连接工作台会自动选择内核。需要使用自己的配置文件时，再启动独立内核。"
         extra={
           <Button
             variant="outline"
@@ -2847,20 +2845,37 @@ function Cores({ snapshot, refresh }: Props) {
         }
       />
       <Notice a={a} />
-      <Box title="内核版本与安装">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <Badge variant="outline">内置 sing-box {str(catalog.embedded_version)}</Badge>
-          <Badge variant={status.running ? "default" : "secondary"}>
-            {status.running ? `${str(status.core_type)} 运行中` : "当前未运行"}
-          </Badge>
+      <Box title="节点模式" extra={<Badge variant={nodeRunning ? "default" : "secondary"}>
+        {!snapshot.status_verified ? "状态待核实" : nodeRunning ? "运行中" : "未运行"}
+      </Badge>}>
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="text-base">内置 sing-box</strong>
+          <span className="font-mono text-sm">{embedded}</span>
+          <span className="text-xs text-muted-foreground">随 Velora 更新</span>
         </div>
+        <p className="text-sm text-muted-foreground">
+          负责节点连接、分流和 TUN。{nodeRunning && status.transport_core === "xray"
+            ? "当前还在使用 Xray 传输节点流量。"
+            : "使用 XHTTP 时会调用已安装的 Xray。"}
+        </p>
+      </Box>
+      <Box title="独立内核" extra={activeNative ?
+        <Badge>{label(str(status.core_type))} {str(status.core_version)} · 运行中</Badge> : undefined}>
+        <p className="text-sm text-muted-foreground">
+          {kind === "mihomo" ? "适用于 Clash 配置和完整的内置覆写脚本。"
+            : kind === "xray" ? "普通 XHTTP 节点只需安装 Xray，再回到连接工作台点击连接。"
+            : "使用 sing-box 原生 JSON 配置。独立版本与内置版本分别管理。"}
+          安装后不会自动切换正在使用的内核。
+        </p>
         <div className="grid gap-3 md:grid-cols-2">
-          <Field name="扩展独立内核类型">
+          <Field name="内核类型">
             <Choice
+              label="内核类型"
               value={kind}
               options={[
                 { value: "mihomo", label: "Mihomo (Clash Meta)" },
                 { value: "xray", label: "Xray-core (支持 XHTTP)" },
+                { value: "sing-box", label: "sing-box（独立版）" },
               ]}
               onChange={async (v) => {
                 if (config === saved || (await confirmAction("丢弃未保存的配置草稿？"))) {
@@ -2875,10 +2890,10 @@ function Cores({ snapshot, refresh }: Props) {
             <div className="flex gap-2">
               <div className="flex-1 min-w-0">
                 <Choice
+                  label="已安装版本"
                   value={version}
-                  options={list(catalog.versions)
-                    .filter((v) => v.kind === kind)
-                    .map((v) => ({ value: str(v.version), label: str(v.version) }))}
+                  options={versions.length ? versions.map(v => ({ value: str(v.version), label: str(v.version) })) : [{ value: "", label: a.busy ? "读取中…" : "尚未安装" }]}
+                  disabled={a.busy || !versions.length}
                   onChange={setVersion}
                 />
               </div>
@@ -3087,9 +3102,10 @@ function Cores({ snapshot, refresh }: Props) {
             )}
           </div>
         )}
+        {nodeRunning && <p className="text-xs text-muted-foreground">如需启动独立内核，请先在连接工作台断开当前节点。</p>}
         <div className="flex flex-wrap gap-2">
           <Button
-            disabled={a.busy || !config.trim() || visual !== undefined || config === saved}
+            disabled={a.busy || !version || !config.trim() || visual !== undefined || config === saved}
             onClick={() =>
               void a.run(async () => {
                 await invoke("SaveNativeCoreConfig", req())
@@ -3104,14 +3120,14 @@ function Cores({ snapshot, refresh }: Props) {
           </Button>
           <Button
             variant="outline"
-            disabled={a.busy || !version || !saved || config !== saved || visual !== undefined}
-            onClick={() => void a.run(() => invoke("StartNativeCore", req()), "独立内核启动成功")}
+            disabled={a.busy || nodeRunning || !version || !saved || config !== saved || visual !== undefined}
+            onClick={() => void a.run(() => invoke("StartNativeCore", { kind, version, expected_revision: revision }), "独立内核启动成功")}
           >
             启动此独立内核
           </Button>
           <Button
             variant="outline"
-            disabled={a.busy || !status.running}
+            disabled={a.busy || !activeNative}
             onClick={() => void a.run(() => invoke("StopCore"), "内核已停止")}
           >
             停止内核

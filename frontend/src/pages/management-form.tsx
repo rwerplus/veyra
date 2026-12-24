@@ -48,11 +48,11 @@ export function parseEditorJSON(raw:string): JSONValue {
   }
   check(0);return parsed
 }
-export function Choice({value,onChange,options,disabled=false}:{value:string,onChange:(value:string)=>void,options: {value:string;label:string}[],disabled?:boolean}) {
+export function Choice({value,onChange,options,disabled=false,label}:{label?:string,value:string,onChange:(value:string)=>void,options: {value:string;label:string}[],disabled?:boolean}) {
   // Radix prohibits empty item values; map all options through stable indices.
   const i=options.findIndex(o=>o.value===value)
   return <Select value={i<0?"unlisted":String(i)} disabled={disabled} onValueChange={v=>{if(v!=="unlisted")onChange(options[Number(v)].value)}}>
-  <SelectTrigger className="w-full min-w-0"><SelectValue placeholder={value||"请选择"}/></SelectTrigger>
+  <SelectTrigger aria-label={label} className="w-full min-w-0"><SelectValue placeholder={value||"请选择"}/></SelectTrigger>
   <SelectContent position="popper" className="max-h-72">{i<0&&<SelectItem value="unlisted">{value||"请选择"}</SelectItem>}{options.map((o,j)=><SelectItem key={j} value={String(j)}>{o.label}</SelectItem>)}</SelectContent></Select>
 }
 export function Toggle({value,onChange,disabled=false}:{value:boolean,onChange:(v:boolean)=>void,disabled?:boolean}) {

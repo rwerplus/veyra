@@ -50,7 +50,7 @@
   --destructive: #dc2626;
   --border: #dfe5ec;
   --input: #cfd8e3;
-  --brand: #0284c7;
+  --brand: #303236;
   --ring: var(--brand);
   --primary: var(--brand);
   --primary-foreground: #ffffff;
@@ -80,7 +80,7 @@
   --destructive: #f87171;
   --border: #262f3a;
   --input: #313c4a;
-  --brand: #38bdf8;
+  --brand: #e5e5e6;
   --primary-foreground: #071923;
   --success: #34d399;
   --warning: #fbbf24;
@@ -360,8 +360,8 @@
     object-fit: contain;
     display: block;
   }
-  .brand-image.monochrome {
-    filter: grayscale(1);
+  .dark .brand-image {
+    filter: invert(1);
   }
   .brand-copy {
     min-width: 0;
@@ -1505,4 +1505,52 @@
       width: 40px;
     }
   }
+}
+
+/* Graphite keeps surfaces and navigation neutral. Warnings and errors keep
+   their own contrast, and connection state is also spelled out in text. */
+:root[data-accent="graphite"] {
+  --background: #f5f5f6;
+  --foreground: #1b1c1e;
+  --card: #fff;
+  --card-foreground: #1b1c1e;
+  --popover: #fff;
+  --popover-foreground: #1b1c1e;
+  --secondary: #ededee;
+  --secondary-foreground: #242528;
+  --muted: #f1f1f2;
+  --muted-foreground: #626368;
+  --accent: #e6e6e8;
+  --accent-foreground: #191a1c;
+  --border: #dedfe1;
+  --input: #d0d1d4;
+  --sidebar: #efeff0;
+  --header: #fff;
+  --success: #383a3e;
+  --upload: #6b6d73;
+  --active-tint: #e1e2e4;
+  --glass-scene: linear-gradient(145deg,#eeeeef,#dadbdd);
+}
+:root.dark[data-accent="graphite"] {
+  --background: #141416;
+  --foreground: #f4f4f5;
+  --card: #1e1e20;
+  --card-foreground: #fafafa;
+  --popover: #222225;
+  --popover-foreground: #fafafa;
+  --secondary: #303033;
+  --secondary-foreground: #eeeeef;
+  --muted: #262629;
+  --muted-foreground: #b3b4ba;
+  --accent: #37373b;
+  --accent-foreground: #fafafa;
+  --primary-foreground: #17181a;
+  --border: #37373b;
+  --input: #47474d;
+  --sidebar: #19191b;
+  --header: #19191b;
+  --success: #e4e4e7;
+  --upload: #a1a1aa;
+  --active-tint: #343438;
+  --glass-scene: linear-gradient(145deg,#242428,#131315);
 }

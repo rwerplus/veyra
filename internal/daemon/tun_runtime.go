@@ -227,7 +227,7 @@ func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
 		}
 	}
 	stopErr := d.engine.Stop()
-	if err := d.policyXrays.stopExcept(nil); err != nil {
+	if err := d.policyXrays.stopExcept(nil,nil); err != nil {
 		stopErr = errors.Join(stopErr, err)
 	} else {
 		d.mu.Lock()
