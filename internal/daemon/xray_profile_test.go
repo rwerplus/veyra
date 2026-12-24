@@ -153,3 +153,47 @@ func TestXHTTPTransportLifecycle(t *testing.T) {
 		t.Fatal("stop left a transport or proxy running")
 	}
 }
+
+func TestGroupRelaysAreStagedReusedAndRetired(t *testing.T) {
+	root := os.Getenv("VEYRA_TEST_XRAY_CORES")
+	if root == "" {
+		t.Skip("requires locally installed Xray")
+	}
+	d, p := xhttpFixture(t)
+	d.cores = manager.New(root)
+	ctx := context.Background()
+	s, err := d.repo.LoadSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := storage.PolicyDocument{Groups: []storage.PolicyGroup{{ID: "fixture", Name: "Fixture", Type: "selector", Outbounds: []string{fmt.Sprintf("profile:%d", p.ID)}}}}
+	members, finish, err := d.stageMembers(ctx, s, policy, []storage.Profile{*p}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer finish(false)
+	if members[0].Protocol != "socks" || members[0].Port == 1 || p.Protocol != "vless" {
+		t.Fatal("bad relay substitution")
+	}
+	finish(true)
+	old := d.policyXrays[p.ID].supervisor
+	if old == nil || !old.State().Running {
+		t.Fatal("missing group relay")
+	}
+	_, discard, err := d.stageMembers(ctx, s, policy, []storage.Profile{*p}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	discard(false)
+	if old != d.policyXrays[p.ID].supervisor || !old.State().Running {
+		t.Fatal("rollback tore down old relay")
+	}
+	_, remove, err := d.stageMembers(ctx, s, storage.PolicyDocument{}, []storage.Profile{*p}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove(true)
+	if old.State().Running || len(d.policyXrays) != 0 {
+		t.Fatal("retired relay still running")
+	}
+}

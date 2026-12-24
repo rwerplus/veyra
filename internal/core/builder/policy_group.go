@@ -6,8 +6,20 @@ import (
 	"strings"
 	"time"
 
+	"veyra/internal/core/drivers/xray"
 	"veyra/internal/storage"
 )
+
+// Referenced XHTTP links are validated here. Only the daemon may turn one
+// into the transient SOCKS outlet required by the actual runtime builder.
+func validateMember(n storage.Profile) error {
+	if xray.XHTTPProfile(n) {
+		_, err := xray.BuildXHTTPProfile(n)
+		return err
+	}
+	_, err := buildOutbound(&n)
+	return err
+}
 
 // validatePolicyGroups normalizes legacy groups, validates every field
 // supported by sing-box 1.12 selector/urltest, and rejects dangling members,
@@ -52,7 +64,7 @@ func validatePolicyGroups(p *storage.PolicyDocument, profiles map[int64]storage.
 				if !found {
 					return nil, fmt.Errorf("代理组 %s 引用的节点 #%d 不存在", g.Name, id)
 				}
-				if _, err := buildOutbound(&n); err != nil {
+				if err := validateMember(n); err != nil {
 					return nil, fmt.Errorf("代理组 %s 节点 #%d 无法编译: %w", g.Name, id, err)
 				}
 				members = append(members, id)

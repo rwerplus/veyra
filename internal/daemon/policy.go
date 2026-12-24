@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 
+	"veyra/internal/api"
 	"veyra/internal/core/builder"
+	"veyra/internal/core/drivers/xray"
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
 )
@@ -50,7 +52,18 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		var next storage.PolicyDocument
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&next); err != nil {
+		if r.URL.Path == "/v1/policy/connection" {
+			var req api.NativeRuleRequest
+			if err := dec.Decode(&req); err != nil {
+				writeError(w, 400, "无效的连接分流请求")
+				return
+			}
+			next, err = d.connectionPolicy(old, req)
+			if err != nil {
+				writeError(w, 409, err.Error())
+				return
+			}
+		} else if err := dec.Decode(&next); err != nil {
 			writeError(w, http.StatusBadRequest, "无效的覆写配置")
 			return
 		}
@@ -82,6 +95,12 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		active, activeRoute := d.activeProfile, d.activeRouting
 		d.mu.RUnlock()
 		running := d.engine.Running()
+		profiles, finishMembers, err := d.stageMembers(ctx, settings, next, profiles, running && !directRouting(activeRoute))
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		defer finishMembers(false)
 		// Validate the rule-mode configuration even if the current mode is direct.
 		// A dormant invalid policy must not be stored then fail at the next mode switch.
 		if active == nil && len(profiles) > 0 {
@@ -90,7 +109,13 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		if active != nil {
 			ruleProfile := &storage.RoutingProfile{Name: "规则校验", FinalOutbound: "proxy"}
-			raw, err := buildWithTransport(builder.BuildInput{Profile: active, RoutingProfile: ruleProfile, Settings: settings, Policy: next, PolicyProfiles: profiles}, d.profileXray)
+			// When disconnected, the first inventory item may need Xray. Compile
+			// the same loopback shape as a running relay, without launching it.
+			validationProfile := active
+			if !running && xray.UsesRelay(*active, settings.XrayInterface) {
+				validationProfile = &storage.Profile{Protocol: "socks", Address: "127.0.0.1", Port: 1, ConfigJSON: "{}"}
+			}
+			raw, err := buildWithTransport(builder.BuildInput{Profile: validationProfile, RoutingProfile: ruleProfile, Settings: settings, Policy: next, PolicyProfiles: profiles}, d.profileXray)
 			if err == nil {
 				_, err = builder.ParseAndValidate(ctx, raw)
 			}
@@ -174,6 +199,7 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 500, "保存覆写失败")
 			return
 		}
+		finishMembers(true)
 		if applyNow && previousProxy.Enabled {
 			if err = d.sysproxy.Apply(previousProxy); err != nil {
 				d.emitStatus(ctx)

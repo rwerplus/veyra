@@ -75,8 +75,8 @@ const METHODS = new Set([
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",
   "ManagedCoreCatalog","CheckCoreRelease","InstallCore","NativeCoreConfig","SaveNativeCoreConfig","StartNativeCore",
-  "SetNativeCoreMode","NativeRuleTargets","AssignNativeRule","ListBackups","CreateBackup","PreviewBackup","RestoreBackup",
-  "CheckAppUpdate","DownloadAppUpdate","ResolveAppUpdate","ExportDiagnostics","PreviewJS","ParseMihomoGroups",
+  "SetNativeCoreMode","NativeRuleTargets","AssignNativeRule","AssignConnectionRule","ListBackups","CreateBackup","PreviewBackup","RestoreBackup",
+  "CheckAppUpdate","DownloadAppUpdate","ResolveAppUpdate","ExportDiagnostics","BuiltinMihomoScript","MihomoProfileDraft","PreviewJS","ParseMihomoGroups",
   "ReplaceMihomoGroups","ImportMihomoGroupsJSON","ExportMihomoGroupsJSON","ImportPolicyJSON","ExportPolicyJSON","NativeJSON",
 ])
 type NamedBridge = Record<string, (...args: unknown[]) => Promise<unknown>>

@@ -116,7 +116,7 @@ func buildWithTransport(in builder.BuildInput, relay *external.Supervisor) ([]by
 func (d *Daemon) profileXrayExited() {
 	d.policyMu.Lock()
 	defer d.policyMu.Unlock()
-	if d.profileXray == nil || d.profileXray.State().Running {
+	if (d.profileXray == nil || d.profileXray.State().Running) && d.policyXrays.running() {
 		return
 	}
 	d.appendLog("error", "core", "Xray 传输进程意外退出，正在断开节点")

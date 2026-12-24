@@ -52,6 +52,14 @@ async function setup(page:Page,state:Snapshot){
    CheckConnection:async()=>{record("CheckConnection",[]);qa.snapshot.status.connectivity_state="verified";qa.snapshot.status.connectivity_latency_ms=42;emit();return qa.snapshot.status},
    StopCore:async()=>{record("StopCore",[]);qa.snapshot.status.running=false;qa.snapshot.status.tun_enabled=false;qa.snapshot.status.system_proxy=false;emit()},
    UpdateSettings:async(next:any)=>{record("UpdateSettings",[next]);qa.snapshot.settings=next;emit()},
+   SavePolicy:async(p:any)=>{record("SavePolicy",[p]);qa.snapshot.policy={...p,revision:p.revision+1};emit();return qa.snapshot.policy},
+   AssignConnectionRule:async(req:any)=>{record("AssignConnectionRule",[req]);emit()},
+   NativeRuleTargets:async()=>({revision:"r1",targets:["DIRECT","Movies","Office"],groups:["Movies","Office"]}),
+   AssignNativeRule:async(req:any)=>{record("AssignNativeRule",[req]);emit()},
+   ManagedCoreCatalog:async()=>({embedded_version:"test",versions:[]}),
+   NativeCoreConfig:async()=>({config:'{"proxies":[{"name":"fixture","type":"direct"}]}',revision:"v1"}),
+   BuiltinMihomoScript:async()=>"function main(config){config.rules=['MATCH,DIRECT'];return config}",
+   PreviewJS:async(...args:unknown[])=>{record("PreviewJS",args);return '{"rules":["MATCH,DIRECT"]}'},
    DismissError:async()=>{},
   }
   Object.assign(window,{go:{reactshell:{Bridge:bridge}},runtime:{WindowMinimise:()=>record("WindowMinimise",[]),WindowToggleMaximise:()=>{qa.maximized=!qa.maximized;record("WindowToggleMaximise",[])},WindowIsMaximised:async()=>qa.maximized,EventsOn:(name:string,fn:(...args:unknown[])=>void)=>{if(!listeners.has(name))listeners.set(name,new Set());listeners.get(name)!.add(fn);return()=>listeners.get(name)?.delete(fn)},EventsOff:(name:string)=>listeners.delete(name)},__veyraQA:qa})
@@ -406,4 +414,80 @@ test("Windows bound Xray only confirms TUN when the daemon permits it",async({pa
  await expect(tun).toBeChecked()
  await tun.click()
  await expect(tun).not.toBeChecked()
+})
+
+function routingFixture(){
+ const s=fixture("light")
+ s.connections=[{id:"live-1",host:"qa.example.invalid:443",domain:"qa.example.invalid",process_name:"browser.exe",network:"tcp",inbound:"mixed-in",outbound:"proxy",rule:"final",upload_bytes:128,download_bytes:256,started_at:1}]
+ return s
+}
+
+test("embedded preset keeps manual rules and offers groups on right click",async({page},info)=>{
+ const s=routingFixture()
+ s.policy.rules=[{kind:"domain_suffix",value:"gstatic.com",target:"direct"}]
+ await page.setViewportSize({width:1220,height:820})
+ await setup(page,s)
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ await page.getByRole("button",{name:"载入内置分流"}).click()
+ await expect(page.getByText(/已合并到草稿/)).toBeVisible()
+ await page.getByRole("button",{name:"保存覆写",exact:true}).click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.policy.groups.length)).toBe(9)
+ const saved=await page.evaluate(()=>(window as any).__veyraQA.snapshot.policy)
+ expect(saved.rules.length).toBe(5)
+ expect(saved.rules[0]).toEqual(s.policy.rules[0])
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await page.getByText("qa.example.invalid:443",{exact:true}).click({button:"right"})
+ const dialog=page.getByRole("dialog")
+ await expect(dialog).toContainText("已有连接可能断开")
+ const save=dialog.getByRole("button",{name:"保存分流"})
+ await expect(save).toBeDisabled()
+ await dialog.getByRole("button",{name:"谷歌服务",exact:true}).click()
+ await page.screenshot({path:info.outputPath("velora-groups.png")})
+ await save.click()
+ await expect(page.getByText(/已保存分流规则/)).toBeVisible()
+ const req=await page.evaluate(()=>(window as any).__veyraQA.calls.find((v:any)=>v.method==="AssignConnectionRule")?.args[0])
+ expect(req).toEqual({connection_id:"live-1",kind:"domain",target:"group:velora-google",revision:"2"})
+})
+
+test("stale and non-rule connections cannot be assigned",async({page})=>{
+ const s=routingFixture()
+ s.status.routing_name="全局代理"
+ await setup(page,s)
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await page.getByRole("button",{name:"分流",exact:true}).click()
+ const dialog=page.getByRole("dialog")
+ await expect(dialog).toContainText("切换到规则模式")
+ await expect(dialog.getByRole("button",{name:"保存分流"})).toBeDisabled()
+ await dialog.getByRole("button",{name:"取消"}).click()
+ await page.evaluate(async()=>await (window as any).go.reactshell.Bridge.SelectRouting(1))
+ await page.getByText("qa.example.invalid:443",{exact:true}).click({button:"right"})
+ await page.evaluate(()=>{(window as any).__veyraQA.snapshot.connections=[]})
+ await expect(dialog).toContainText("连接已结束或无法核实")
+ await expect(dialog.getByRole("button",{name:"保存分流"})).toBeDisabled()
+})
+
+test("Mihomo shows live native groups and requires trust before a script preview",async({page})=>{
+ const s=routingFixture()
+ s.status.core_external=true
+ s.status.core_type="mihomo"
+ s.status.core_mode="rule"
+ await setup(page,s)
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await page.getByText("qa.example.invalid:443",{exact:true}).click({button:"right"})
+ const dialog=page.getByRole("dialog")
+ await dialog.getByRole("button",{name:"Office",exact:true}).click()
+ await dialog.getByRole("button",{name:"保存分流"}).click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.find((v:any)=>v.method==="AssignNativeRule")?.args[0]?.target)).toBe("Office")
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await page.getByRole("button",{name:"内核管理",exact:true}).click()
+ await page.getByRole("button",{name:"内置覆写",exact:true}).click()
+ const preview=page.getByRole("button",{name:"执行预览"})
+ await expect(preview).toBeDisabled()
+ const trust=page.getByText("确认仅执行自己编写或审计过的可信覆写脚本").locator("..").getByRole("switch")
+ await trust.click()
+ await preview.click()
+ await expect(page.getByRole("button",{name:"写回待校验配置"})).toBeVisible()
+ await page.getByLabel("覆写脚本内容").fill("function main(config){return config}")
+ await expect(preview).toBeDisabled()
+ await expect(page.getByRole("button",{name:"写回待校验配置"})).toHaveCount(0)
 })

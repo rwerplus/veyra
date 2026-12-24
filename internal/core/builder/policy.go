@@ -72,8 +72,7 @@ func ValidatePolicy(p storage.PolicyDocument, profiles []storage.Profile) (stora
 			if err != nil || id <= 0 || !ok || t != "profile:"+strconv.FormatInt(id, 10) {
 				return false
 			}
-			_, err = buildOutbound(&n)
-			return err == nil
+			return validateMember(n) == nil
 		}
 		return strings.HasPrefix(t, "group:") && groups[strings.TrimPrefix(t, "group:")]
 	}

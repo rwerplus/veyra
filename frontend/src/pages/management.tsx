@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { invoke, subscribe, type Snapshot } from "@/bridge"
 import { bytes, rate } from "./nodes"
+import { builtinPolicy } from "./builtin-policy"
 import { MihomoGroups } from "./mihomo-groups"
 import { ConfirmProvider, useConfirm } from "./management-confirm"
 import {
@@ -698,18 +699,20 @@ function PolicyPage({ snapshot, refresh }: Props) {
         ? group.default_outbound || "profile:" + group.selected
         : "",
     })
+  const mode = snapshot.status.routing_name
+  const inRules = snapshot.status.running && !snapshot.status.core_external && !["全局代理", "直连模式"].includes(mode)
   const save = () =>
     void a.run(async () => {
       await invoke("SavePolicy", d)
       setDraft(null)
       setPreview(undefined)
-    }, "代理组与覆写已保存并应用")
+    }, inRules ? "已保存覆写，后续连接按新规则分流" : "已保存覆写，连接节点并切换至规则模式后生效")
 
   return (
     <>
       <Header
         title="代理组与覆写"
-        subtitle="自定义策略组（手动选择 / 自动测速优选）与高优先级分流覆写，保存后在线生效"
+        subtitle="将应用或域名分配到指定代理组。规则模式下保存会重载内核，已有连接可能断开。"
         extra={
           <>
             <Button variant="outline" size="sm" onClick={() => setShowImport(!showImport)}>
@@ -745,6 +748,27 @@ function PolicyPage({ snapshot, refresh }: Props) {
         }
       />
       <Notice a={a} />
+      <Box title="内置分流 · 节点模式" extra={
+        <Button size="sm" variant="outline" disabled={a.busy || stale || dirty}
+          onClick={() => void a.run(async () => {
+            const next = builtinPolicy(snapshot.policy, snapshot.profiles)
+            setDraft(rec(next))
+            setGid("velora-choice")
+            setShowImport(false)
+          }, "已合并到草稿，保留现有规则。检查代理组后点击「保存覆写」。", false)}>
+          载入内置分流
+        </Button>
+      }>
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          添加 8 个手动组和脚本中的 5 条自定义域名规则。可在实时连接中右键指定代理组。
+          {snapshot.profiles.length > 8
+            ? "节点超过 8 个，请自行勾选组成员。"
+            : snapshot.profiles.length > 1
+              ? "包含现有节点及延迟选优组，保存后可能启动额外的 Xray 进程并定时测速。"
+              : "默认使用当前连接的节点。"}
+          完整 DNS、远程规则集、故障转移和负载均衡请用「内核管理 → Mihomo → 内置覆写」。
+        </p>
+      </Box>
       {stale && (
         <div role="alert" className="flex items-center justify-between rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-destructive text-sm">
           <span>策略配置已在其他操作中更新，当前草稿无法直接覆盖。</span>
@@ -1117,6 +1141,8 @@ function Connections({ snapshot, refresh }: Props) {
   const [kind, setKind] = useState("")
   const [target, setTarget] = useState("proxy")
   const [native, setNative] = useState<JSONRecord>({})
+  const [openedFor, setOpenedFor] = useState("")
+  const [revision, setRevision] = useState(0)
 
   const [live, setLive] = useState<JSONRecord[] | null>(null)
   const [liveError, setLiveError] = useState("")
@@ -1173,45 +1199,47 @@ function Connections({ snapshot, refresh }: Props) {
       ].filter((x) => !x.label.endsWith(" · "))
     : []
 
+  const external = status.core_external === true
+  const ruleMode = external
+    ? status.core_type === "mihomo" && status.core_mode === "rule"
+    : !["全局代理", "直连模式"].includes(str(status.routing_name))
+  const session = coreIdentity + ":" + (external ? str(status.core_mode) : num(status.active_routing_id))
+  const options = external ? opts(asList(native.targets).map(str)) : targets(s)
+  const groups = external
+    ? opts(asList(native.groups).map(str)).filter((g) => options.some((o) => o.value === g.value))
+    : snapshot.policy.groups.map((g) => ({ value: "group:" + g.id, label: g.name }))
+  const liveMatch = menu && live?.some((row) => row.id === menu.id)
+  const disabledReason = !ruleMode ? "请先在连接工作台切换到规则模式。"
+    : !canRead || session !== openedFor ? "运行状态已变化，请重新选择连接。"
+    : !liveMatch ? "连接已结束或无法核实，请重新选择。"
+    : !external && revision !== snapshot.policy.revision ? "分流规则已更新，请重新选择。"
+    : external && !native.revision ? "正在读取原生代理组，读取失败请重新打开。" : ""
+
   async function open(c: JSONRecord) {
+    if (a.busy) return
+    a.setError("")
+    a.setMessage("")
+    setOpenedFor(session)
+    setRevision(snapshot.policy.revision)
     setMenu(c)
-    setKind(c.process_path ? "process_path" : c.process_name ? "process_name" : c.domain ? "domain" : "ip_cidr")
-    setTarget("proxy")
+    setKind(c.domain ? "domain" : c.destination_ip ? "ip_cidr" : c.process_path ? "process_path" : "process_name")
+    setTarget("")
     setNative({})
-    if (status.core_external && status.core_type === "mihomo" && status.core_mode === "rule") {
-      await a.run(
-        async () => {
-          const n = rec(await invoke("NativeRuleTargets"))
-          setNative(n)
-          setTarget(str(asList(n.targets)[0]))
-        },
-        "",
-        false
-      )
+    if (external && ruleMode) {
+      await a.run(async () => setNative(rec(await invoke("NativeRuleTargets"))), "", false)
     }
   }
 
-  const canAssign =
-    !status.core_external || (status.core_type === "mihomo" && status.core_mode === "rule" && !!native.revision)
-
   function assign() {
-    if (!menu || !canAssign) return
-    const c = menu
+    if (!menu || disabledReason || !options.some((o) => o.value === target)) return
+    const label = options.find((o) => o.value === target)?.label
     void a.run(async () => {
-      if (status.core_external) {
-        await invoke("AssignNativeRule", { connection_id: c.id, kind, target, revision: native.revision })
-      } else {
-        const p = rec(s.policy)
-        const value = str(kind === "domain" ? c.domain : kind === "ip_cidr" ? c.destination_ip : c[kind])
-        const cidr = kind === "ip_cidr" ? (value.includes(":") ? value + "/128" : value + "/32") : value
-        if (!value) throw Error("无有效连接信息")
-        await invoke("SavePolicy", {
-          ...p,
-          rules: [{ kind, value: cidr, target }, ...list(p.rules).filter((r) => r.kind !== kind || r.value !== cidr)],
-        })
-      }
+      await invoke(external ? "AssignNativeRule" : "AssignConnectionRule", {
+        connection_id: menu.id, kind, target, revision: external ? native.revision : String(revision),
+      })
       setMenu(null)
-    }, "快捷分流规则已保存并生效")
+      setReadVersion((v) => v + 1)
+    }, "已保存分流规则。后续匹配的连接将使用「" + label + "」。")
   }
 
   return (
@@ -1365,26 +1393,37 @@ function Connections({ snapshot, refresh }: Props) {
           if (!openFlag && !a.busy) setMenu(null)
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>快捷分流规则</DialogTitle>
+            <DialogTitle>选择代理组分流</DialogTitle>
             <DialogDescription>
-              将所选应用或目标地址写入高优先级覆写规则，保存后立即生效。
+              保存会替换相同匹配条件的规则并重载内核，已有连接可能断开。新规则对后续匹配的连接生效。
             </DialogDescription>
           </DialogHeader>
+          {a.error && <p role="alert" className="text-sm text-destructive">{a.error}</p>}
+          {menu && <p className="text-sm break-all">当前连接 · {str(menu.host || menu.domain || menu.destination_ip)}</p>}
           {menu && (
             <div className="space-y-3.5">
               <Field name="匹配维度">
                 <Choice value={kind} options={choices} onChange={setKind} />
               </Field>
-              <Field name="流量去向">
-                <Choice
-                  value={target}
-                  options={status.core_external ? opts(asList(native.targets).map(str)) : targets(s)}
-                  onChange={setTarget}
-                />
+              <Field name="代理组">
+                {groups.length ? <div className="grid grid-cols-2 gap-2 max-h-52 overflow-y-auto p-1">
+                  {groups.map((g) => (
+                    <Button key={g.value} size="sm" variant={target === g.value ? "default" : "outline"}
+                      className={target === g.value ? "ring-2 ring-primary ring-offset-1" : ""}
+                      aria-pressed={target === g.value} disabled={!!disabledReason || a.busy}
+                      onClick={() => setTarget(g.value)} title={g.label}>
+                      {target === g.value && <Check aria-hidden />}
+                      <span className="truncate">{g.label}</span>
+                    </Button>
+                  ))}
+                </div> : !external && <span className="text-xs">请先在「代理组与覆写」载入内置分流或创建代理组。</span>}
               </Field>
-              {!canAssign && <div className="text-xs text-destructive">当前运行模式不支持在线快捷分流。</div>}
+              <Field name="所有出口（含节点、直连与拦截）">
+                <Choice value={target} options={options} onChange={setTarget} disabled={!!disabledReason || a.busy} />
+              </Field>
+              {disabledReason && <div className="text-xs text-destructive">{disabledReason}</div>}
             </div>
           )}
           <DialogFooter>
@@ -1392,7 +1431,7 @@ function Connections({ snapshot, refresh }: Props) {
               取消
             </Button>
             <Button
-              disabled={a.busy || !canAssign || !choices.some((c) => c.value === kind) || !target}
+              disabled={a.busy || !!disabledReason || !choices.some((c) => c.value === kind) || !options.some((o) => o.value === target)}
               onClick={assign}
             >
               保存分流
@@ -2772,6 +2811,10 @@ function Cores({ snapshot, refresh }: Props) {
         setSaved(str(cfg.config))
         setRevision(str(cfg.revision))
         setVersion(str(list(c.versions).find((v) => v.kind === k)?.version))
+        setScript("function main(config) { return config; }")
+        setTrusted(false)
+        setShowJS(false)
+        setShowGroups(false)
         setVisual(undefined)
         setOutput("")
         setRelease({})
@@ -2896,6 +2939,21 @@ function Cores({ snapshot, refresh }: Props) {
             >
               参数表单
             </Button>
+            {kind === "mihomo" && (
+              <Button size="xs" variant="outline" disabled={a.busy || visual !== undefined}
+                onClick={() => void a.run(async () => {
+                  const builtin = await invoke<string>("BuiltinMihomoScript")
+                  if (script !== builtin && script !== "function main(config) { return config; }" &&
+                      !(await confirmAction("替换当前编辑中的脚本？原生配置保持不变。"))) return
+                  setScript(builtin)
+                  setOutput("")
+                  setTrusted(false)
+                  setShowJS(true)
+                  setShowGroups(false)
+                }, "", false)}>
+                内置覆写
+              </Button>
+            )}
             <Button size="xs" variant="outline" onClick={() => setShowJS(!showJS)}>
               JS 覆写脚本
             </Button>
@@ -2911,6 +2969,7 @@ function Cores({ snapshot, refresh }: Props) {
             onChange={(e) => {
               setConfig(e.target.value)
               setOutput("")
+              setTrusted(false)
             }}
           />
         ) : (
@@ -2961,12 +3020,39 @@ function Cores({ snapshot, refresh }: Props) {
         )}
         {showJS && (
           <div className="space-y-2.5 border bg-muted/20 p-3 rounded-lg">
+            {kind === "mihomo" && (
+              <>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  内置 Loyalsoldier 脚本会替换 DNS、14 个代理组和 21 条规则，切换为规则模式。
+                  校验和启动会联网获取地理数据。13 个规则集使用系统网络从 jsDelivr 直连下载。预览包含节点凭据，请勿分享。
+                  预览后写回草稿，校验并保存后使用。订阅变化后可手动重新套用。
+                </p>
+                {!config.trim() && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button size="sm" variant="outline" disabled={a.busy || visual !== undefined}
+                      onClick={async () => {
+                        if (!(await confirmAction("只读取本机兼容的 VLESS TCP REALITY 节点，不含 XHTTP。草稿会显示节点凭据，请勿分享。继续生成？"))) return
+                        void a.run(async () => {
+                          const result = await invoke<{config: string; included: number; skipped: number}>("MihomoProfileDraft")
+                          setConfig(result.config)
+                          setOutput("")
+                          setTrusted(false)
+                          a.setMessage(`已生成 ${result.included} 个节点的本地草稿，跳过 ${result.skipped} 个不兼容节点。请继续预览覆写。`)
+                        }, "", false)
+                      }}>从本机节点生成草稿</Button>
+                    <p className="text-xs">也可以粘贴包含 proxies 的 Mihomo YAML 或 JSON 配置。</p>
+                  </div>
+                )}
+              </>
+            )}
             <Textarea
-              rows={5}
+              aria-label="覆写脚本内容"
+              rows={7}
               className="font-mono text-xs"
               value={script}
               onChange={(e) => {
                 setScript(e.target.value)
+                setTrusted(false)
                 setOutput("")
               }}
             />
@@ -2977,7 +3063,7 @@ function Cores({ snapshot, refresh }: Props) {
             <Button
               size="sm"
               variant="outline"
-              disabled={!trusted || a.busy || visual !== undefined}
+              disabled={!trusted || !script.trim() || !config.trim() || a.busy || visual !== undefined}
               onClick={() =>
                 void a.run(async () => setOutput(await invoke<string>("PreviewJS", kind, config, script, trusted)), "", false)
               }

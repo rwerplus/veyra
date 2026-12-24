@@ -18,7 +18,7 @@ const maxConfigBytes = 2 << 20
 // Explicitly supported top-level native options. Listener and controller
 // settings are handled separately; integrations which can read/write files,
 // start another listener, run scripts or mutate OS networking are not accepted.
-var nativeFields = set("mode unified-delay log-level ipv6 tcp-concurrent find-process-mode global-client-fingerprint global-ua etag-support keep-alive-idle keep-alive-interval disable-keep-alive proxies proxy-groups rules sub-rules hosts dns sniffer profile geodata-mode geodata-loader geosite-matcher")
+var nativeFields = set("mode unified-delay log-level ipv6 tcp-concurrent find-process-mode global-client-fingerprint global-ua etag-support keep-alive-idle keep-alive-interval disable-keep-alive proxies proxy-groups rule-providers rules sub-rules hosts dns sniffer profile geodata-mode geodata-loader geosite-matcher")
 var ownedFields = set("port socks-port redir-port tproxy-port mixed-port allow-lan bind-address external-controller external-controller-tls external-controller-unix external-controller-pipe external-controller-doh external-doh-server external-controller-routing-mark external-controller-cors secret authentication skip-auth-prefixes lan-allowed-ips lan-disallowed-ips tun ss-config vmess-config tuic-server inbound-tfo inbound-mptcp")
 var safeProxyTypes = set("ss ssr vmess vless trojan socks5 http snell hysteria hysteria2 tuic wireguard direct reject dns anytls mieru")
 var forbiddenNested = set("plugin plugin-opts private-key private-key-path private-key-file certificate certificate-path certificate-file ca-path ca-file ca ca-str key-file key-path file-path file interface-name routing-mark dialer-interface post-up post-down script scripts")
@@ -61,6 +61,10 @@ func Prepare(raw []byte, mixedPort, controllerPort int, secret string) ([]byte, 
 	if err := checkTree(root, 0, &count); err != nil {
 		return nil, err
 	}
+	providers, err := builtinProviders(field(root, "rule-providers"))
+	if err != nil {
+		return nil, err
+	}
 	for i := 0; i < len(root.Content); i += 2 {
 		k, v := root.Content[i].Value, root.Content[i+1]
 		if ownedFields[k] {
@@ -93,7 +97,7 @@ func Prepare(raw []byte, mixedPort, controllerPort int, secret string) ([]byte, 
 				return nil, err
 			}
 		case "rules", "sub-rules":
-			if err := checkRuleTree(v); err != nil {
+			if err := checkRuleTree(v, providers); err != nil {
 				return nil, err
 			}
 		case "profile", "sniffer":
@@ -268,21 +272,20 @@ func checkGroups(n *yaml.Node) error {
 	}
 	return nil
 }
-func checkRuleTree(n *yaml.Node) error {
+func checkRuleTree(n *yaml.Node, providers map[string]bool) error {
 	switch n.Kind {
 	case yaml.SequenceNode:
 		for _, c := range n.Content {
 			if c.Kind != yaml.ScalarNode || c.Tag != "!!str" {
 				return errors.New("Mihomo 规则必须为字符串")
 			}
-			// Nested logical rules may also refer to an external rule provider.
-			if strings.Contains(strings.ToUpper(c.Value), "RULE-SET,") {
-				return errors.New("Mihomo 当前不支持外部规则提供器")
+			if err := validateProviderRule(c.Value, providers); err != nil {
+				return err
 			}
 		}
 	case yaml.MappingNode:
 		for i := 1; i < len(n.Content); i += 2 {
-			if err := checkRuleTree(n.Content[i]); err != nil {
+			if err := checkRuleTree(n.Content[i], providers); err != nil {
 				return err
 			}
 		}

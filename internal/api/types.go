@@ -200,6 +200,7 @@ type ManagedCoreConfig struct {
 // NativeRuleTargets contains only native exits and a revision of the running
 // profile, never its credential-bearing configuration.
 type NativeRuleTargets struct {
+	Groups   []string `json:"groups,omitempty"`
 	Revision string   `json:"revision"`
 	Targets  []string `json:"targets"`
 }

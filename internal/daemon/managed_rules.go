@@ -68,7 +68,12 @@ func (d *Daemon) handleManagedRules(w http.ResponseWriter, r *http.Request) {
 			writeError(w, 400, e.Error())
 			return
 		}
-		writeJSON(w, 200, api.NativeRuleTargets{Revision: revision, Targets: targets})
+		groups, e := mihomo.RuleGroupNames(raw)
+		if e != nil {
+			writeError(w, 400, e.Error())
+			return
+		}
+		writeJSON(w, 200, api.NativeRuleTargets{Revision: revision, Targets: targets, Groups: groups})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -130,7 +135,13 @@ func (d *Daemon) handleManagedRules(w http.ResponseWriter, r *http.Request) {
 	restoreProxy := func() error {
 		now := d.external.State()
 		if owned.Enabled && now.Running && now.Kind == st.Kind && now.Port == st.Port {
-			return d.sysproxy.Apply(owned)
+			settings, err := d.repo.LoadSettings(context.Background())
+			if err != nil {
+				return errors.New("无法读取验证配置")
+			}
+			verify, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			return d.applyVerifiedSystemProxy(verify, settings, owned)
 		}
 		return nil
 	}

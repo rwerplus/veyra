@@ -59,6 +59,7 @@ type Daemon struct {
 	token    string
 	connection connection.Manager
 	xrayProbeSlots chan struct{}
+	policyXrays policyRelays
 	profileXray *external.Supervisor // writes hold policyMu and mu, status reads hold mu
 	realityFailures atomic.Uint64
 
@@ -204,6 +205,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/profiles/ping", d.handlePingProfiles)
 	mux.HandleFunc("/v1/routing", d.handleRouting)
 	mux.HandleFunc("/v1/policy", d.handlePolicy)
+	mux.HandleFunc("POST /v1/policy/connection", d.handlePolicy)
 	mux.HandleFunc("/v1/routing/rules", d.handleRoutingRules)
 	mux.HandleFunc("/v1/routing/test", d.handleTestRule)
 	mux.HandleFunc("/v1/routing/preview", d.handlePreviewRouting)
@@ -411,10 +413,16 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	}
 	if st.Running {
 		st.StartedAt = d.engine.StartedAt().Unix()
+		if len(d.policyXrays) > 0 {
+			st.TransportCore = "xray"
+			st.XrayTUNBlock = d.policyXrays.tunBlock()
+		}
 		if d.profileXray != nil {
 			if transport := d.profileXray.State(); transport.Running {
 				st.TransportCore = transport.Kind
-				st.XrayTUNBlock = xrayTUNBlock(d.activeProfile, d.profileXray.ProfileInterface())
+				if st.XrayTUNBlock == "" {
+					st.XrayTUNBlock = xrayTUNBlock(d.activeProfile, d.profileXray.ProfileInterface())
+				}
 			}
 		}
 	}
@@ -555,6 +563,12 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 			}
 		}()
 	}
+	allProfiles, finishMembers, err := d.stageMembers(ctx, settings, policy, allProfiles, !directRouting(rp))
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	defer finishMembers(false)
 	rawJSON, err := buildWithTransport(builder.BuildInput{
 		Profile:        profile,
 		RoutingProfile: rp,
@@ -570,7 +584,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON, relay); err != nil {
+	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON, relay, finishMembers); err != nil {
 		d.appendLog("error", "connection", err.Error())
 		d.emitStatus(ctx)
 		writeError(w, code, err.Error())
@@ -1180,6 +1194,12 @@ func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID
 	if err != nil {
 		return
 	}
+	allProfiles, finishMembers, err := d.stageMembers(ctx, settings, policy, allProfiles, !directRouting(activeRoute))
+	if err != nil {
+		d.appendLog("warn", "routing", "未能准备代理组传输，将在下次重连时生效")
+		return
+	}
+	defer finishMembers(false)
 	rawJSON, err := buildWithTransport(builder.BuildInput{
 		Profile:        activeProf,
 		RoutingProfile: activeRoute,
@@ -1192,7 +1212,7 @@ func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID
 		d.appendLog("warn", "routing", "路由规则已保存，但在线编译未通过："+singbox.DiagnosticReason(err.Error()))
 		return
 	}
-	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON, d.profileXray); err != nil {
+	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON, d.profileXray, finishMembers); err != nil {
 		d.appendLog("warn", "routing", "路由规则已保存，将在下次重连时生效："+err.Error())
 		return
 	}

@@ -54,6 +54,23 @@ func RuleTargets(raw []byte) ([]string, error) {
 	return ruleTargets(root)
 }
 
+// RuleGroupNames returns only groups that can be safe, single-token native targets.
+func RuleGroupNames(raw []byte) ([]string, error) {
+	_, root, err := ruleDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+	var groups []string
+	if seq := field(root, "proxy-groups"); seq != nil {
+		for _, entry := range seq.Content {
+			if name := field(entry, "name"); name != nil && name.Value != "GLOBAL" && safeRuleToken(name.Value, 512) {
+				groups = append(groups, name.Value)
+			}
+		}
+	}
+	return groups, nil
+}
+
 func ruleTargets(root *yaml.Node) ([]string, error) {
 	targets := append([]string{}, nativeRuleBuiltins...)
 	builtins := map[string]bool{}

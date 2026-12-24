@@ -466,7 +466,11 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 		return err
 	}
 	go func() { _ = x.cmd.Wait(); close(x.done); go s.exited(x) }()
-	deadline, cancel := context.WithTimeout(ctx, 12*time.Second)
+	startup := 12 * time.Second
+	if x.info.Kind == "mihomo" && bytes.Contains(x.raw, []byte("rule-providers")) {
+		startup = 50 * time.Second
+	}
+	deadline, cancel := context.WithTimeout(ctx, startup)
 	defer cancel()
 	for {
 		select {
@@ -491,11 +495,17 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 						}
 						continue
 					}
+					if err := mc.WaitBuiltinProviders(deadline, x.raw); err != nil {
+						return err
+					}
 					if err := mc.MihomoStartupBarrier(deadline); err != nil {
 						return fmt.Errorf("Mihomo 启动同步失败: %w", err)
 					}
 					if err := mc.CheckMihomoReadback(deadline, x.raw, x.state.Port); err != nil {
 						return fmt.Errorf("Mihomo 配置回读失败: %w", err)
+					}
+					if err := mc.WaitBuiltinProviders(deadline, x.raw); err != nil {
+						return err
 					}
 				}
 				select {

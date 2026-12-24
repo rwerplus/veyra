@@ -84,6 +84,17 @@ func (d *Daemon) tunPrerequisites(settings storage.GlobalSettings) error {
 	if settings.AllowLAN {
 		return errors.New("请先断开并关闭局域网共享，再开启 TUN")
 	}
+	if reason := d.policyXrays.tunBlock(); reason != "" {
+		return errors.New(reason)
+	}
+	if len(d.policyXrays) > 0 {
+		if settings.XrayInterface == "" || !d.policyXrays.running() {
+			return errors.New("请重新连接并确认代理组的出口网卡")
+		}
+		if err := egress.Check(settings.XrayInterface); err != nil {
+			return err
+		}
+	}
 	if d.profileXray != nil {
 		iface := d.profileXray.ProfileInterface()
 		if reason := xrayTUNBlock(d.activeProfile, iface); reason != "" {
@@ -216,6 +227,13 @@ func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
 		}
 	}
 	stopErr := d.engine.Stop()
+	if err := d.policyXrays.stopExcept(nil); err != nil {
+		stopErr = errors.Join(stopErr, err)
+	} else {
+		d.mu.Lock()
+		d.policyXrays = nil
+		d.mu.Unlock()
+	}
 	if d.profileXray != nil {
 		if err := d.profileXray.Stop(); err != nil {
 			return errors.Join(stopErr, err)
@@ -260,6 +278,12 @@ func (d *Daemon) watchTUN(ctx context.Context) {
 				cancel()
 				if e == nil && d.profileXray != nil {
 					e = egress.Check(d.profileXray.ProfileInterface())
+				}
+				for _, relay := range d.policyXrays {
+					if e != nil {
+						break
+					}
+					e = egress.Check(relay.supervisor.ProfileInterface())
 				}
 				if e != nil && ctx.Err() == nil {
 					d.appendLog("error", "tun", "TUN 路由或出口网卡检查失败，正在尝试安全停止与恢复")

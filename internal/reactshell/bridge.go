@@ -416,11 +416,20 @@ func (b *Bridge) InstallCore(req api.ManagedCoreRequest) (api.ManagedCoreVersion
 func (b *Bridge) NativeCoreConfig(kind string) (api.ManagedCoreConfig, error) {
 	return query(b, func(ctx context.Context) (api.ManagedCoreConfig, error) { return b.store.NativeCoreConfig(ctx, kind) })
 }
+// Native config checks and a subsequent verified restart can both need
+// geodata downloads. Keep a bounded budget for the whole user operation.
+func (b *Bridge) nativeMutation(fn func(context.Context) error) error {
+	b.mutations.Lock()
+	defer b.mutations.Unlock()
+	ctx, cancel := context.WithTimeout(b.ctx, 2*time.Minute)
+	defer cancel()
+	return fn(ctx)
+}
 func (b *Bridge) SaveNativeCoreConfig(req api.ManagedCoreRequest) error {
-	return mutation(b, func(ctx context.Context) error { return b.store.SaveNativeCoreConfig(ctx, req) })
+	return b.nativeMutation(func(ctx context.Context) error { return b.store.SaveNativeCoreConfig(ctx, req) })
 }
 func (b *Bridge) StartNativeCore(req api.ManagedCoreRequest) error {
-	return mutation(b, func(ctx context.Context) error { return b.store.StartNativeCore(ctx, req) })
+	return b.nativeMutation(func(ctx context.Context) error { return b.store.StartNativeCore(ctx, req) })
 }
 func (b *Bridge) SetNativeCoreMode(mode string) error {
 	return mutation(b, func(ctx context.Context) error { return b.store.SetNativeCoreMode(ctx, mode) })
@@ -428,8 +437,19 @@ func (b *Bridge) SetNativeCoreMode(mode string) error {
 func (b *Bridge) NativeRuleTargets() (api.NativeRuleTargets, error) {
 	return query(b, b.store.NativeRuleTargets)
 }
+func (b *Bridge) AssignConnectionRule(req api.NativeRuleRequest) error {
+	return mutation(b, func(ctx context.Context) error {
+		if _, err := b.client.AssignConnectionRule(ctx, req); err != nil {
+			return err
+		}
+		if err := b.store.RefreshAll(ctx); err != nil {
+			return errors.New("分流规则已保存，请刷新查看最新状态")
+		}
+		return nil
+	})
+}
 func (b *Bridge) AssignNativeRule(req api.NativeRuleRequest) error {
-	return mutation(b, func(ctx context.Context) error { return b.store.AssignNativeRule(ctx, req) })
+	return b.nativeMutation(func(ctx context.Context) error { return b.store.AssignNativeRule(ctx, req) })
 }
 
 func (b *Bridge) ListBackups() (api.BackupListResp, error) { return query(b, b.store.ListBackups) }
@@ -462,6 +482,8 @@ func (b *Bridge) ExportDiagnostics() (DiagnosticsResult, error) {
 		return DiagnosticsResult{Path: r.Path, IPC: r.IPC, LogRead: r.LogRead, Events: r.Events}, err
 	})
 }
+func (b *Bridge) BuiltinMihomoScript() string { return overlayjs.BuiltinMihomo }
+
 func (b *Bridge) PreviewJS(kind, raw, script string, trusted bool) (string, error) {
 	if !trusted {
 		return "", overlayjs.ErrTrustRequired

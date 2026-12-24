@@ -156,7 +156,7 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 // attempting to reapply the original system-proxy mode.
 //
 // Caller owns policyMu; recovery does not inherit the IPC request cancellation.
-func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte, relay *external.Supervisor) (int, error) {
+func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte, relay *external.Supervisor, finishMembers func(bool)) (int, error) {
 	if _, err := builder.ParseAndValidate(ctx, raw); err != nil {
 		return 400, errors.New("节点配置未通过内核校验")
 	}
@@ -233,6 +233,7 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	if err = d.repo.SaveSettings(ctx, settings); err != nil {
 		return reject(errors.New("无法保存当前节点设置"))
 	}
+	finishMembers(true)
 	d.mu.Lock()
 	d.activeProfile = profile
 	d.activeRouting = route

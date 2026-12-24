@@ -461,6 +461,39 @@ func TestRuntimeRoutingApplyModesAndRollback(t *testing.T) {
 	}
 	_ = c.Close()
 
+	// Use a real live connection as the only source of match data, then
+	// prove the next request changed upstream using the marker, not UI state.
+	assign := func(row api.ActiveConnection, target string, rev int64) (storage.PolicyDocument, error) {
+		return client.AssignConnectionRule(ctx, api.NativeRuleRequest{
+			ConnectionID: row.ID, Kind: "domain", Target: target, Revision: fmt.Sprint(rev),
+		})
+	}
+	if _, err = assign(row, "proxy", policy.Revision); err == nil {
+		t.Fatal("accepted closed connection")
+	}
+	c = routedMarker(t, settings.MixedPort, "runtime-test.invalid", directPort, 'B')
+	domainRow = findLiveConnection(t, ctx, client, func(r api.ActiveConnection) bool { return r.ID != domainRow.ID && r.Domain == "runtime-test.invalid" })
+	if _, err = assign(domainRow, "proxy", policy.Revision-1); err == nil {
+		t.Fatal("accepted stale revision")
+	}
+	policy, err = assign(domainRow, "proxy", policy.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = c.Close()
+	c = routedMarker(t, settings.MixedPort, "runtime-test.invalid", directPort, 'A')
+	liveA := findLiveConnection(t, ctx, client, func(r api.ActiveConnection) bool { return r.Domain == "runtime-test.invalid" })
+	policy, err = assign(liveA, "group:test", policy.Revision)
+	if err != nil || len(policy.Rules) != 3 || policy.Rules[0].Target != "group:test" {
+		t.Fatalf("group reassignment: %+v %v", policy.Rules, err)
+	}
+	_ = c.Close()
+	c = routedMarker(t, settings.MixedPort, "runtime-test.invalid", directPort, 'B')
+	_ = c.Close()
+	// Restore the IP-first fixture ordering before the process and mode checks.
+	policy.Rules[0], policy.Rules[1] = policy.Rules[1], policy.Rules[0]
+	policy = save(policy)
+
 	// Test the observed executable on platforms where the OS returns the
 	// owning process. An unknown app must instead have no invented name.
 	if row.ProcessPath != "" {
@@ -484,6 +517,10 @@ func TestRuntimeRoutingApplyModesAndRollback(t *testing.T) {
 	start("全局代理")
 	// Typical SOCKS clients wait for CONNECT success before sending payload.
 	c = routedMarker(t, settings.MixedPort, "127.0.0.1", directPort, 'A')
+	globalRow := findLiveConnection(t, ctx, client, func(r api.ActiveConnection) bool { return r.Domain == "runtime-test.invalid" })
+	if _, err = assign(globalRow, "group:test", policy.Revision); err == nil {
+		t.Fatal("global mode acknowledged ineffective rule")
+	}
 	_ = c.Close()
 	start("直连模式")
 	c = routedMarker(t, settings.MixedPort, "127.0.0.1", directPort, 'D')

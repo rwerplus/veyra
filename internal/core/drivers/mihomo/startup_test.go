@@ -138,3 +138,39 @@ func TestMihomoStartupBarrierHonorsDeadline(t *testing.T) {
 		t.Fatal("native barrier ignored request deadline")
 	}
 }
+
+func TestBuiltinProvidersRequireLoadedRules(t *testing.T) {
+	const raw = `mode: rule
+rule-providers:
+  apple:
+    type: http
+    format: yaml
+    proxy: DIRECT
+    behavior: domain
+    interval: 86400
+    url: https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/apple.txt
+    path: ./rulesets/loyalsoldier/apple.yaml
+rules: ["RULE-SET,apple,DIRECT", "MATCH,DIRECT"]
+`
+	var count atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.URL.Path != "/providers/rules" || r.Header.Get("Authorization") != "Bearer "+fixtureSecret {
+			http.Error(w, "denied", 403)
+			return
+		}
+		fmt.Fprintf(w, `{"providers":{"apple":{"ruleCount":%d},"unrelated":{"ruleCount":900}}}`, count.Load())
+	}))
+	defer server.Close()
+	client := NewClient(server.Listener.Addr().(*net.TCPAddr).Port, fixtureSecret)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := client.WaitBuiltinProviders(ctx, []byte(raw)); err == nil {
+		t.Fatal("accepted empty rule collection")
+	}
+	count.Store(12)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel2()
+	if err := client.WaitBuiltinProviders(ctx2, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+}
