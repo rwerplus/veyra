@@ -4,7 +4,7 @@ export interface RuntimeStatus {
   running: boolean; connectivity_state?: string; connectivity_checked_at?: number; connectivity_latency_ms?: number; connectivity_detail?: string; active_profile_id: number; active_name: string;
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
-  tun_enabled: boolean; tun_state: string; kill_switch: boolean;
+  tun_enabled: boolean; tun_state: string; windows_tun_access?: "admin" | "standard"; xray_tun_block?: string; kill_switch: boolean;
   allow_lan: boolean; mixed_port: number; core_type: string; core_version: string; transport_core?: string;
   core_external: boolean; core_mode: string; core_modes_available: boolean;
   core_stats_available: boolean; core_connection_available: boolean;
@@ -21,7 +21,7 @@ export interface Settings {
   log_level: string; active_group_id: number; active_profile_id: number; active_routing_id: number;
   system_proxy_bypass: string[]; auto_set_system_proxy: boolean; start_hidden: boolean;
   disable_tray: boolean; skip_delete_confirm: boolean; minimize_to_tray_on_close: boolean;
-  tun_stack: string; tun_interface_name: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
+  tun_stack: string; xray_interface?: string; tun_interface_name: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
   ad_block_domains: string[]; tls_fragment_enabled: boolean; tls_fragment_range: string;
 }
 export interface Group {
@@ -69,7 +69,7 @@ export interface Snapshot {
   logs:LogEntry[]; download_series:number[]; upload_series:number[]; visible:boolean; last_error:string;
 }
 const METHODS = new Set([
-  "Snapshot","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
+  "Snapshot","LocalNetworkOptions","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
   "StartProfile","StopCore","CheckConnection","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",

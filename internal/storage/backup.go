@@ -105,6 +105,16 @@ func (r *Repository) SnapshotBackup(ctx context.Context) (BackupSnapshot, error)
 	if e != nil {
 		return b, e
 	}
+	// An adapter selection can bypass a VPN. Only this device's user may opt in.
+	var local map[string]json.RawMessage
+	if json.Unmarshal([]byte(b.SettingsJSON), &local) == nil && local["xray_interface"] != nil {
+		delete(local, "xray_interface")
+		data, err := json.Marshal(local)
+		if err != nil {
+			return b, err
+		}
+		b.SettingsJSON = string(data)
+	}
 	b.PolicyJSON, e = settingTx(ctx, tx, policySettingsKey)
 	if e != nil {
 		return b, e
@@ -188,6 +198,9 @@ func ValidateBackup(b BackupSnapshot) error {
 	s, e := b.Settings()
 	if e != nil {
 		return e
+	}
+	if s.XrayInterface != "" {
+		return errors.New("请在本机单独选择出口网卡，不能从备份指定")
 	}
 	if e := tunname.Validate(s.TUNInterfaceName); e != nil {
 		return e

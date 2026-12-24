@@ -17,6 +17,8 @@ type RuntimeStatus struct {
 	RoutingName             string `json:"routing_name"`
 	SystemProxy             bool   `json:"system_proxy"`
 	TUNEnabled              bool   `json:"tun_enabled"`
+	WindowsTUNAccess        string `json:"windows_tun_access,omitempty"`
+	XrayTUNBlock            string `json:"xray_tun_block,omitempty"`
 	TUNState                string `json:"tun_state"`
 	KillSwitch              bool   `json:"kill_switch"`
 	AllowLAN                bool   `json:"allow_lan"`

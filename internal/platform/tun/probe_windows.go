@@ -17,11 +17,32 @@ import (
 
 func platformPrivilege() error {
 	if !windows.GetCurrentProcessToken().IsElevated() {
-		return errors.New("Windows TUN 需要已处于提升权限的管理员进程；不会自动提权")
+		return errors.New("请先从托盘退出 Velora，再右键以管理员身份运行。Windows 版已内置 Wintun，无需另装服务")
 	}
 	return nil
 }
-func platformResources(_ context.Context, _ coretun.Spec) error { return nil }
+func platformResources(ctx context.Context, _ coretun.Spec) error {
+	// An existing VPN taking a probe route can keep winning the same split defaults.
+	// Do not stack adapters, even when the proposed TUN has a different name.
+	const propVirtual = 53 // IF_TYPE_PROP_VIRTUAL (including Wintun)
+	for _, ip := range defaultProbes {
+		route, err := platformRoute(ctx, ip)
+		if err != nil {
+			return err
+		}
+		if route.Unreachable {
+			continue
+		}
+		row := windows.MibIfRow2{InterfaceIndex: uint32(route.InterfaceIndex)}
+		if windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &row) != nil {
+			return errors.New("无法核实当前路由使用的网卡")
+		}
+		if row.Type == propVirtual || row.Type == windows.IF_TYPE_TUNNEL {
+			return errors.New("其他虚拟网卡正在接管路由，请先关闭其他软件的 TUN 或 VPN")
+		}
+	}
+	return nil
+}
 
 var bestInterfaceEx = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetBestInterfaceEx")
 

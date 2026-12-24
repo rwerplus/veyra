@@ -26,6 +26,7 @@ import (
 	"veyra/internal/core/manager"
 	"veyra/internal/core/singbox"
 	"veyra/internal/parser"
+	"veyra/internal/platform/egress"
 	"veyra/internal/platform/sysproxy"
 	platformtun "veyra/internal/platform/tun"
 	"veyra/internal/storage"
@@ -397,6 +398,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		SystemProxy: proxyCfg.Enabled,
 		TUNEnabled:  d.tunEnabled && d.engine.Running(),
 		TUNState:    d.tunState,
+		WindowsTUNAccess: platformtun.WindowsAccess(),
 		KillSwitch:  d.killSwitch,
 		AllowLAN:    d.lanVerified && settings.AllowLAN && d.engine.Running(),
 		MixedPort:   settings.MixedPort,
@@ -412,6 +414,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		if d.profileXray != nil {
 			if transport := d.profileXray.State(); transport.Running {
 				st.TransportCore = transport.Kind
+				st.XrayTUNBlock = xrayTUNBlock(d.activeProfile, d.profileXray.ProfileInterface())
 			}
 		}
 	}
@@ -525,13 +528,22 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var relay *external.Supervisor
-	if xray.XHTTPProfile(*profile) {
-		if d.tunSession != nil {
-			writeError(w, 409, "XHTTP 使用独立 Xray 传输，请先关闭 TUN")
+	if !d.engine.Running() {
+		if err := checkMixedPort(settings); err != nil {
+			d.appendLog("warn", "connection", err.Error())
+			writeError(w, 409, err.Error())
 			return
 		}
-		relay, err = d.startXHTTP(ctx, *profile, settings, d.profileXrayExited)
+	}
+	var relay *external.Supervisor
+	if xray.UsesRelay(*profile, settings.XrayInterface) {
+		if d.tunSession != nil {
+			if reason := xrayTUNBlock(profile, settings.XrayInterface); reason != "" {
+				writeError(w, 409, reason)
+				return
+			}
+		}
+		relay, err = d.startXrayRelay(ctx, *profile, settings, d.profileXrayExited)
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
@@ -626,13 +638,11 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.TUNEnabled != nil {
-		if *req.TUNEnabled && d.profileXray != nil {
-			writeError(w, 409, "XHTTP 的独立 Xray 传输暂不支持 TUN")
-			return
-		}
-		if *req.TUNEnabled && (d.external.State().Kind != "" || settings.AllowLAN || !d.engine.Running()) {
-			writeError(w, http.StatusConflict, "TUN 需要运行中的内嵌 sing-box，且不能同时启用局域网共享")
-			return
+		if *req.TUNEnabled {
+			if err := d.tunPrerequisites(settings); err != nil {
+				writeError(w, http.StatusConflict, err.Error())
+				return
+			}
 		}
 		// Preflight before changing routes. A ready core is not evidence of
 		// an operational outbound. Existing active TUN may still be disabled.
@@ -1071,8 +1081,8 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: -1, Error: "测试已取消"}
 				return
 			}
-			if xray.XHTTPProfile(prof) && settings.TestMode=="url" {
-				ms, e := d.probeXHTTP(ctx, prof, settings)
+			if xray.UsesRelay(prof, settings.XrayInterface) && settings.TestMode == "url" {
+				ms, e := d.probeXrayRelay(ctx, prof, settings)
 				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
 				if e != nil { results[idx].Error = e.Error() }
 				return
@@ -1783,10 +1793,16 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {
-			if old.TUNInterfaceName != s.TUNInterfaceName || old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
+			if old.XrayInterface != s.XrayInterface || old.TUNInterfaceName != s.TUNInterfaceName || old.MixedPort != s.MixedPort || old.MixedListenAddr != s.MixedListenAddr || old.TUNStack != s.TUNStack ||
 				old.AllowLAN != s.AllowLAN || old.LANListenAddr != s.LANListenAddr || old.LANPort != s.LANPort ||
 				old.LANUsername != s.LANUsername || old.LANPassword != s.LANPassword || old.AdBlockEnabled != s.AdBlockEnabled || strings.Join(old.AdBlockDomains, "\n") != strings.Join(s.AdBlockDomains, "\n") {
-				writeError(w, 409, "请停止核心并恢复路由后再修改网络监听、TUN 或广告域名过滤")
+				writeError(w, 409, "请先断开连接，再修改出口网卡、监听端口、TUN 或广告域名过滤")
+				return
+			}
+		}
+		if old.XrayInterface != s.XrayInterface {
+			if err := egress.Check(s.XrayInterface); err != nil {
+				writeError(w, http.StatusConflict, err.Error())
 				return
 			}
 		}

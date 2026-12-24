@@ -30,6 +30,19 @@ const (
 // another core. Only the single managed inbound and safe log settings are
 // normalized. Other listeners and any control API or external config are rejected.
 func Prepare(raw []byte, mixedPort int, controllerPort int, secret string) ([]byte, error) {
+	return prepare(raw, mixedPort, controllerPort, secret, "")
+}
+
+// PrepareBoundProfile is reserved for a validated adapter chosen in local settings.
+// Native documents and subscription fields still cannot provide socket options.
+func PrepareBoundProfile(raw []byte, port, controller int, iface string) ([]byte, error) {
+	if !safeTag(iface) {
+		return nil, errors.New("invalid profile interface")
+	}
+	return prepare(raw, port, controller, "", iface)
+}
+
+func prepare(raw []byte, mixedPort int, controllerPort int, secret, iface string) ([]byte, error) {
 	if mixedPort < 1 || mixedPort > 65535 {
 		return nil, errors.New("invalid Xray mixed port")
 	}
@@ -146,6 +159,17 @@ func Prepare(raw []byte, mixedPort int, controllerPort int, secret string) ([]by
 	log, err := safeLog(obj["log"])
 	if err != nil {
 		return nil, err
+	}
+	if iface != "" {
+		o, _ := out[0].(map[string]any)
+		stream, _ := o["streamSettings"].(map[string]any)
+		if len(obj) != 1 || len(out) != 1 || o["protocol"] != "vless" || o["tag"] != "proxy" || stream == nil || (stream["network"] != "xhttp" && stream["network"] != "raw") {
+			return nil, errors.New("expected one managed VLESS transport")
+		}
+		// Inject only after rejectUnsafe has checked the entire user input.
+		stream["sockopt"] = map[string]any{"interface": iface}
+		// The trusted sing-box relay needs SOCKS5 UDP for TUN. Keep it loopback only.
+		settings["settings"].(map[string]any)["udp"] = true
 	}
 	obj["log"] = log
 	obj["inbounds"] = []any{settings}

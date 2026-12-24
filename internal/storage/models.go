@@ -133,6 +133,7 @@ type GlobalSettings struct {
 	DisableTray            bool     `json:"disable_tray"`
 	SkipDeleteConfirm      bool     `json:"skip_delete_confirm"`
 	MinimizeToTrayOnClose  bool     `json:"minimize_to_tray_on_close"`
+	XrayInterface          string   `json:"xray_interface"`
 	TUNInterfaceName       string   `json:"tun_interface_name"`
 	TUNStack               string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
 	DNSLeakProtect         bool     `json:"dns_leak_protect"`

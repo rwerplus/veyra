@@ -140,6 +140,9 @@ func (b *Bridge) Snapshot() Snapshot {
 	statusError := ""
 	if fresh {
 		s.Status = *status
+		if runtime.GOOS == "windows" && status.WindowsTUNAccess == "" {
+			statusError = "当前仍连接着旧版后台。请从托盘退出旧版 Veyra 和 Velora，再启动新版 velora.exe。"
+		}
 		b.ready.Do(func() { fmt.Fprintln(os.Stderr, "Velora React bridge ready") })
 	} else {
 		statusError = "无法读取当前核心状态；以下为最近一次记录"

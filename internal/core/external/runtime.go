@@ -54,14 +54,26 @@ type session struct {
 	secret     string
 }
 type Supervisor struct {
-	mu         sync.Mutex
-	root       string
-	active     *session
-	onExit     func()
-	diagnostic io.Writer
+	mu               sync.Mutex
+	root             string
+	profileInterface string
+	active           *session
+	onExit           func()
+	diagnostic       io.Writer
 }
 
 func New(root string, onExit func()) *Supervisor { return &Supervisor{root: root, onExit: onExit} }
+
+// NewProfile owns a single managed Xray relay. Generic native cores have no NIC override.
+func NewProfile(root string, onExit func(), iface string) *Supervisor {
+	return &Supervisor{root: root, onExit: onExit, profileInterface: iface}
+}
+
+// ProfileInterface describes the immutable supervisor configuration, not a settings draft.
+func (s *Supervisor) ProfileInterface() string {
+	return s.profileInterface
+}
+
 func (s *Supervisor) State() State {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -337,7 +349,15 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 		return nil, err
 	}
 	secret := hex.EncodeToString(key[:])
-	data, err := prepare(info.Kind, raw, port, ctrl, secret)
+	var data []byte
+	if s.profileInterface != "" {
+		if info.Kind != "xray" {
+			return nil, errors.New("仅支持给 Xray 节点指定出口网卡")
+		}
+		data, err = xray.PrepareBoundProfile(raw, port, ctrl, s.profileInterface)
+	} else {
+		data, err = prepare(info.Kind, raw, port, ctrl, secret)
+	}
 	if err != nil {
 		return nil, err
 	}

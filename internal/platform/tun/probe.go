@@ -33,6 +33,18 @@ var defaultProbes = []netip.Addr{
 	netip.MustParseAddr("9000::1"),     // upper half of IPv6 (lookup only)
 }
 
+// WindowsAccess reports the token of the daemon that will create the adapter.
+// A GUI started as administrator may still be using an older non-elevated daemon.
+func WindowsAccess() string {
+	if runtime.GOOS != "windows" {
+		return ""
+	}
+	if platformPrivilege() != nil {
+		return "standard"
+	}
+	return "admin"
+}
+
 // Capture checks privileges, unused interface/address ranges and reserved OS
 // routing resources before taking a baseline. No network sockets are opened.
 func Capture(ctx context.Context, spec coretun.Spec, extra ...netip.Addr) (Snapshot, error) {

@@ -4,20 +4,46 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"veyra/internal/core/builder"
 	"veyra/internal/core/connection"
 	"veyra/internal/core/drivers/xray"
 	"veyra/internal/core/external"
+	"veyra/internal/platform/egress"
 	"veyra/internal/storage"
 )
 
+// The managed Windows relay must have a fixed, independently routed upstream.
+// With a hostname, Xray could resolve its own endpoint through the TUN DNS relay.
+// Never open TUN for generic native cores or an unbound Xray process.
+func xrayTUNBlock(p *storage.Profile, iface string) string {
+	if runtime.GOOS != "windows" {
+		return "此平台的 Xray 节点暂不支持 TUN"
+	}
+	if iface == "" {
+		return "请先在「网络与代理」为节点选择出口网卡"
+	}
+	if p == nil {
+		return "请重新连接节点"
+	}
+	addr, err := netip.ParseAddr(p.Address)
+	if err != nil || addr.Zone() != "" || !addr.Unmap().IsGlobalUnicast() {
+		return "Xray 开启 TUN 需要使用固定 IP 的节点"
+	}
+	return ""
+}
+
 // A profile uses Xray only for its transport. Keep the authenticated LAN
-// inbound, mixed port, routing rules, accounting and proxy ownership in Veyra.
-func (d *Daemon) startXHTTP(ctx context.Context, p storage.Profile, s storage.GlobalSettings, onExit func()) (*external.Supervisor, error) {
-	raw, err := xray.BuildXHTTPProfile(p)
+// inbound, mixed port, routing rules, accounting and proxy ownership in Velora.
+func (d *Daemon) startXrayRelay(ctx context.Context, p storage.Profile, s storage.GlobalSettings, onExit func()) (*external.Supervisor, error) {
+	if err := egress.Check(s.XrayInterface); err != nil {
+		return nil, err
+	}
+	raw, err := xray.BuildProfile(p)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +52,7 @@ func (d *Daemon) startXHTTP(ctx context.Context, p storage.Profile, s storage.Gl
 		if err != nil {
 			return nil, errors.New("无法校验已安装的官方 Xray 内核")
 		}
-		return nil, errors.New("XHTTP 节点需要安装官方 Xray 内核，请在内核管理中安装")
+		return nil, errors.New("请在「系统设置 → 内核管理」安装官方 Xray 内核后重试")
 	}
 
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -42,7 +68,7 @@ func (d *Daemon) startXHTTP(ctx context.Context, p storage.Profile, s storage.Gl
 	if onExit != nil {
 		root = "core-sessions"
 	}
-	supervisor := external.New(filepath.Join(d.opts.Endpoint.DataDir, root), onExit)
+	supervisor := external.NewProfile(filepath.Join(d.opts.Endpoint.DataDir, root), onExit, s.XrayInterface)
 	if err = supervisor.Start(ctx, installed[0], raw, port); err != nil {
 		_ = supervisor.Stop()
 		return nil, errors.New("Xray 原生配置校验或进程启动失败，请检查内核版本和节点参数")
@@ -51,14 +77,19 @@ func (d *Daemon) startXHTTP(ctx context.Context, p storage.Profile, s storage.Gl
 }
 
 // Probes never start/stop the active core, change TUN or touch the system proxy.
-func (d *Daemon) probeXHTTP(ctx context.Context, p storage.Profile, s storage.GlobalSettings) (int, error) {
+func (d *Daemon) probeXrayRelay(ctx context.Context, p storage.Profile, s storage.GlobalSettings) (int, error) {
 	select {
 	case d.xrayProbeSlots <- struct{}{}:
 		defer func() { <-d.xrayProbeSlots }()
 	case <-ctx.Done():
 		return 0, errors.New("测速请求已取消")
 	}
-	supervisor, err := d.startXHTTP(ctx, p, s, nil)
+	if d.tunVerified() {
+		if reason := xrayTUNBlock(&p, s.XrayInterface); reason != "" {
+			return 0, errors.New(reason)
+		}
+	}
+	supervisor, err := d.startXrayRelay(ctx, p, s, nil)
 	if err != nil {
 		return 0, err
 	}

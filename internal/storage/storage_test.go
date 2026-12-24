@@ -180,3 +180,29 @@ func TestTUNNameLegacyAndBackup(t *testing.T) {
 		t.Fatal("accepted invalid adapter from backup")
 	}
 }
+
+func TestPhysicalAdapterIsDeviceLocal(t *testing.T) {
+	ctx := context.Background()
+	repo, err := Open(ctx, filepath.Join(t.TempDir(), "veyra.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer repo.Close()
+	s := DefaultSettings()
+	s.XrayInterface = "Ethernet"
+	if err = repo.SaveSettings(ctx, s); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := repo.LoadSettings(ctx)
+	if err != nil || loaded.XrayInterface != s.XrayInterface {
+		t.Fatal("lost explicit adapter")
+	}
+	b, err := repo.SnapshotBackup(ctx)
+	if err != nil || strings.Contains(b.SettingsJSON, "xray_interface") || ValidateBackup(b) != nil {
+		t.Fatal("exported local adapter selection")
+	}
+	b.SettingsJSON = strings.Replace(b.SettingsJSON, "{", `{"xray_interface":"Ethernet",`, 1)
+	if ValidateBackup(b) == nil {
+		t.Fatal("imported local adapter selection")
+	}
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 	"time"
 
 	"veyra/internal/core/builder"
@@ -14,6 +16,24 @@ import (
 	"veyra/internal/platform/sysproxy"
 	"veyra/internal/storage"
 )
+
+// Check before starting a relay or touching the proxy. Never probe someone
+// else's listener as a candidate. An existing owned session can reuse its port.
+func checkMixedPort(settings storage.GlobalSettings) error {
+	host, err := builder.SafeListenAddr(settings)
+	if err != nil {
+		return err
+	}
+	if settings.MixedPort < 1 || settings.MixedPort > 65535 {
+		return errors.New("本地端口应为 1 到 65535 之间的整数")
+	}
+	addr := net.JoinHostPort(host, strconv.Itoa(settings.MixedPort))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("本地端口 %d 已被占用或无法监听。请在「网络与代理」选择空闲端口，或退出占用程序", settings.MixedPort)
+	}
+	return ln.Close()
+}
 
 // Source reference: Throne 1.4.7 ConnectionManager / StartCoordinator.
 // Veyra uses its own Go runtime and IPC. The coordinator serializes transitions
@@ -50,7 +70,7 @@ func (d *Daemon) verifyRunningPath(ctx context.Context, s storage.GlobalSettings
 	if err = connection.VerifyListener(ctx, ep); err == nil {
 		timeout := time.Duration(s.TestTimeoutSec) * time.Second
 		if timeout < 3*time.Second || timeout > 20*time.Second {
-			timeout = 7*time.Second
+			timeout = 7 * time.Second
 		}
 		test := d.opts.connectionProbe
 		if test == nil {
@@ -226,7 +246,7 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 		}
 	}
 	if relay != nil {
-		d.appendLog("info", "core", "当前节点使用 Xray 处理 XHTTP 传输")
+		d.appendLog("info", "core", "当前节点通过 Xray 连接，内置内核负责本地代理和分流")
 	}
 
 	if needProxy {

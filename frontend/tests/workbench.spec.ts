@@ -340,3 +340,70 @@ test("TUN adapter stays locked while running or where assigned by the OS", async
  await expect(name).toHaveValue("由操作系统分配")
  await expect(name).toBeDisabled()
 })
+
+test("Windows connection error opens an editable network setup without automatic bypass",async({page},info)=>{
+ const s=fixture("light","modern",100,false)
+ s.status.windows_tun_access="standard"
+ s.settings.xray_interface=""
+ await page.setViewportSize({width:1260,height:850})
+ await setup(page,s)
+ await page.evaluate(()=>{
+   const host=(window as any).go.reactshell.Bridge
+   host.StartProfile=async()=>{throw Error("ipc POST /v1/core/start (409): 本地端口 2080 已被占用或无法监听。请在「网络与代理」选择空闲端口，或退出占用程序")}
+   host.LocalNetworkOptions=async()=>({interfaces:["以太网","WLAN"],suggested_port:2082})
+ })
+ await page.locator(".connect-button").click()
+ await expect(page.getByRole("alert")).toContainText("本地端口 2080")
+ await expect(page.getByRole("alert")).not.toContainText("ipc POST")
+ await page.getByRole("button",{name:"调整网络"}).click()
+ const nic=page.getByRole("combobox",{name:"节点出口网卡"})
+ await expect(nic).toHaveValue("")
+ const suggest=page.getByRole("button",{name:"使用空闲端口 2082"})
+ await expect(suggest).toBeVisible()
+ await page.screenshot({path:info.outputPath("windows-network.png")})
+ await suggest.click()
+ await nic.selectOption("以太网")
+ const settings=()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings)
+ expect((await settings()).xray_interface).toBe("")
+ expect((await settings()).mixed_port).toBe(2080)
+ await page.getByRole("button",{name:"保存设置",exact:true}).click()
+ await expect.poll(async()=>(await settings()).xray_interface).toBe("以太网")
+ expect((await settings()).mixed_port).toBe(2082)
+})
+
+test("Windows TUN explains elevation and never enables from an unprivileged daemon",async({page})=>{
+ const s=fixture()
+ s.status.windows_tun_access="standard"
+ s.status.transport_core="xray"
+ s.settings.xray_interface="Ethernet"
+ await setup(page,s)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ await tun.click()
+ await expect(page.getByRole("dialog")).toContainText("以管理员身份运行")
+ await expect(page.getByRole("button",{name:"确认启用"})).toHaveCount(0)
+ await page.getByRole("button",{name:"知道了"}).click()
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls.some((c:any)=>c.method==="SetProxyMode"))).toBe(false)
+ await expect(tun).not.toBeChecked()
+})
+
+test("Windows bound Xray only confirms TUN when the daemon permits it",async({page})=>{
+ const s=fixture()
+ s.status.windows_tun_access="admin"
+ s.status.transport_core="xray"
+ s.settings.xray_interface="Ethernet"
+ s.status.xray_tun_block="Xray 开启 TUN 需要使用固定 IP 的节点"
+ await setup(page,s)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ await expect(tun).toBeDisabled()
+ await page.evaluate(async()=>{
+   const qa=(window as any).__veyraQA
+   qa.snapshot.status.xray_tun_block=""
+   await (window as any).go.reactshell.Bridge.CheckConnection()
+ })
+ await tun.click()
+ await expect(page.getByRole("dialog")).toContainText("已内置 Wintun")
+ await page.getByRole("button",{name:"确认启用"}).click()
+ await expect(tun).toBeChecked()
+ await tun.click()
+ await expect(tun).not.toBeChecked()
+})

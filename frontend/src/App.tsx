@@ -35,7 +35,8 @@ const accents: Record<string, [string, string]> = {
 }
 
 const errorText = (error: unknown) =>
-  typeof error === "string" ? error : error instanceof Error ? error.message : "本地操作未完成"
+  (typeof error === "string" ? error : error instanceof Error ? error.message : "本地操作未完成")
+    .replace(/^ipc (?:POST|GET) \/v1\/[\w/-]+ \(\d{3}\):\s*/i, "")
 
 function useAppearance(s: Snapshot | null) {
   const [systemDark, setDark] = useState(() => window.matchMedia("(prefers-color-scheme: dark)").matches)
@@ -153,19 +154,21 @@ function NetworkBar({
       )?.key
 
   const systemReason = !verified ? "状态待核实" : !s.running && !s.system_proxy ? "连接节点后可开启" : null
-  const tunReason = !verified
-    ? "状态待核实"
-    : s.tun_state === "restore_failed"
-      ? "路由恢复未确认"
-      : s.transport_core === "xray"
-        ? "XHTTP 暂不支持 TUN"
-        : s.core_external
-          ? "独立内核暂不支持"
-          : !s.running && !s.tun_enabled
-            ? "连接节点后可开启"
-            : !s.tun_enabled && snapshot.settings.allow_lan
-              ? "需先关闭局域网共享"
-              : null
+  const needsAdmin = s.windows_tun_access === "standard"
+  const tunReason = (() => {
+    if (!verified) return "状态待核实"
+    if (s.tun_state === "restore_failed") return "路由恢复未确认"
+    if (s.tun_enabled) return null
+    if (s.core_external) return "请改用节点连接"
+    if (!s.running) return "连接节点后可开启"
+    if (snapshot.settings.allow_lan) return "需先关闭局域网共享"
+    if (s.transport_core === "xray") {
+      if (!s.windows_tun_access) return "此版本暂不支持 Xray 节点开启 TUN"
+      if (!snapshot.settings.xray_interface) return "请先选择节点出口网卡"
+      if (s.xray_tun_block) return s.xray_tun_block
+    }
+    return null
+  })()
 
   const setMode = async (m: (typeof modes)[number]) => {
     setModePending(m.key)
@@ -336,7 +339,7 @@ function NetworkBar({
           <div className="access-text">
             <label htmlFor="tun-mode">TUN 模式</label>
             <small className={cn(s.tun_state === "restore_failed" && "text-destructive")}>
-              {tunReason || (s.tun_enabled ? `已接管 ${tunName || "虚拟网卡"} · ${snapshot.settings.tun_stack}` : "未启用虚拟网卡接管")}
+              {tunReason || (s.tun_enabled ? `已接管 ${tunName || "虚拟网卡"} · ${snapshot.settings.tun_stack}` : needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管")}
             </small>
           </div>
           {s.tun_state === "restore_failed" && verified ? (
@@ -358,24 +361,27 @@ function NetworkBar({
       <Dialog open={tunConfirm} onOpenChange={setTunConfirm}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>启用 TUN 模式</DialogTitle>
+            <DialogTitle>{needsAdmin ? "开启 TUN 需要管理员权限" : "启用 TUN 模式"}</DialogTitle>
             <DialogDescription>
-              TUN 虚拟网卡{tunName && `「${tunName}」`}将接管系统全局网络路由与 DNS，需要管理员/系统网络权限。Velora 会在确认路由就绪后才启用接管。
+              {s.windows_tun_access && "Velora 已内置 Wintun，无需另装后台服务。请先关闭其他软件的 TUN。"}
+              {needsAdmin
+                ? "请从托盘完全退出 Velora，右键 velora.exe，选择「以管理员身份运行」，连接节点后再开启 TUN。只用系统代理时不需要管理员权限。"
+                : <>开启后将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由与 DNS。请确认已授予系统网络权限。</>}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTunConfirm(false)}>
-              取消
+              {needsAdmin ? "知道了" : "取消"}
             </Button>
-            <Button
-              disabled={!!pending}
+            {!needsAdmin && <Button
+              disabled={!!pending || !!tunReason || s.tun_enabled}
               onClick={() => {
                 setTunConfirm(false)
                 void run("启用 TUN", () => invoke("SetProxyMode", { tun_enabled: true }))
               }}
             >
               确认启用
-            </Button>
+            </Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -537,6 +543,7 @@ export function App() {
   const [notice, setNotice] = useState("")
   const [pending, setPending] = useState("")
   const [page, setPage] = useState("nodes")
+  const [networkShortcut, setNetworkShortcut] = useState(false)
   const [nodeGroup, setNodeGroup] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
   const [selectedId, setSelectedId] = useState(0)
@@ -657,7 +664,7 @@ export function App() {
                   aria-current={activeSection.id === section.id ? "page" : undefined}
                   aria-label={section.label}
                   className={cn("nav-item", activeSection.id === section.id && "active")}
-                  onClick={() => setPage(section.id)}
+                  onClick={() => { setNetworkShortcut(false); setPage(section.id) }}
                 >
                   <section.icon aria-hidden />
                   <span>{section.label}</span>
@@ -682,6 +689,14 @@ export function App() {
           <div role="alert" className="alert-banner">
             <CircleAlert className="size-4 shrink-0" />
             <span>{notice || snapshot?.status_error || loadError}</span>
+            {page === "nodes" && snapshot?.status_verified && !snapshot.status.running &&
+              /本地端口|出口网卡|新节点验证失败|HTTPS 检测/.test(notice) && (
+              <Button size="sm" variant="outline" onClick={() => {
+                setNotice("")
+                setNetworkShortcut(true)
+                setPage("settings")
+              }}>调整网络</Button>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -746,6 +761,7 @@ export function App() {
             <div className="management-content">
               <ManagementPage
                 page={page}
+                networkShortcut={networkShortcut}
                 snapshot={snapshot}
                 refresh={refresh}
                 onOpenGroup={(id) => {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coretun "veyra/internal/core/tun"
+	"veyra/internal/platform/egress"
 	platformtun "veyra/internal/platform/tun"
 	"veyra/internal/storage"
 )
@@ -72,19 +73,45 @@ func managedTUNOptions(settings storage.GlobalSettings) coretun.Options {
 	return opts
 }
 
+// Caller holds policyMu. Disabling never depends on credentials or egress availability.
+func (d *Daemon) tunPrerequisites(settings storage.GlobalSettings) error {
+	if d.external.State().Kind != "" {
+		return errors.New("请停止独立内核，改用「代理节点」里的连接按钮")
+	}
+	if !d.engine.Running() {
+		return errors.New("请先连接一个节点，再开启 TUN")
+	}
+	if settings.AllowLAN {
+		return errors.New("请先断开并关闭局域网共享，再开启 TUN")
+	}
+	if d.profileXray != nil {
+		iface := d.profileXray.ProfileInterface()
+		if reason := xrayTUNBlock(d.activeProfile, iface); reason != "" {
+			return errors.New(reason)
+		}
+		if !d.profileXray.State().Running || iface != settings.XrayInterface {
+			return errors.New("节点传输状态已变化，请重新连接")
+		}
+		if err := egress.Check(iface); err != nil {
+			return err
+		}
+	}
+	if platformtun.WindowsAccess() == "standard" {
+		return errors.New("请从托盘退出 Velora，再右键以管理员身份运行。Windows 版已内置 Wintun，无需另装服务")
+	}
+	return nil
+}
+
 func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.GlobalSettings) error {
 	if on {
-		if settings.AllowLAN {
-			return errors.New("TUN 与局域网共享不能同时启用；请先停止核心并关闭局域网共享")
+		if err := d.tunPrerequisites(settings); err != nil {
+			return err
 		}
 		if d.tunSession != nil {
 			if d.tunVerified() {
 				return nil
 			}
 			return errors.New("上次 TUN 恢复未确认，请先停止核心并验证原路由")
-		}
-		if d.external.State().Kind != "" || !d.engine.Running() {
-			return errors.New("请先启动内嵌 sing-box；独立内核暂不支持此 TUN 管理")
 		}
 		raw := d.engine.CurrentConfig()
 		opts := managedTUNOptions(settings)
@@ -231,8 +258,11 @@ func (d *Daemon) watchTUN(ctx context.Context) {
 				check, cancel := context.WithTimeout(ctx, 2*time.Second)
 				e := d.tunSession.Baseline.WaitActive(check)
 				cancel()
+				if e == nil && d.profileXray != nil {
+					e = egress.Check(d.profileXray.ProfileInterface())
+				}
 				if e != nil && ctx.Err() == nil {
-					d.appendLog("error", "tun", "TUN 路由读回失败，正在尝试安全停止与恢复")
+					d.appendLog("error", "tun", "TUN 路由或出口网卡检查失败，正在尝试安全停止与恢复")
 					d.setTUNState(false, "restore_failed")
 					_ = d.stopEmbeddedAndRestoreTUN()
 					d.emitStatus(context.Background())

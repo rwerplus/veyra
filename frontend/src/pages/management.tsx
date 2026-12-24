@@ -25,6 +25,7 @@ export interface ManagementPageProps {
   snapshot: Snapshot
   refresh: () => Promise<void>
   onOpenGroup?: (id: number) => void
+  networkShortcut?: boolean
 }
 type Props = Omit<ManagementPageProps, "page">
 
@@ -1998,7 +1999,75 @@ const previewAccents: Record<string, [string, string]> = {
   violet: ["#6d28d9", "#a78bfa"],
 }
 
-function Settings({ snapshot, refresh }: Props) {
+type LocalOptions = { interfaces: string[]; suggested_port: number }
+
+function WindowsNetwork({ draft, change, locked, access }: {
+  draft: JSONRecord
+  change: (r: JSONRecord) => void
+  locked: boolean
+  access: "admin" | "standard"
+}) {
+  const [options, setOptions] = useState<LocalOptions | null>(null)
+  const [retry, setRetry] = useState(0)
+  const [error, setError] = useState("")
+  const name = str(draft.xray_interface)
+  const host = str(draft.mixed_listen_addr)
+  const port = num(draft.mixed_port)
+  const lan = num(draft.lan_port)
+  useEffect(() => {
+    let active = true
+    setOptions(null)
+    setError("")
+    if (locked) return
+    const timer = window.setTimeout(() => {
+      void invoke<LocalOptions>("LocalNetworkOptions", host, port, lan)
+        .then((result) => { if (active) setOptions(result) })
+        .catch((e) => { if (active) setError(errorText(e)) })
+    }, 250)
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [locked, host, port, lan, retry])
+  const available = options?.interfaces ?? []
+  return (
+    <div className="md:col-span-2 grid gap-2.5 rounded-lg border p-3 text-xs">
+      {!locked && options && options.suggested_port !== port && (
+        <div role="status" className="flex items-center gap-3 flex-wrap">
+          <strong className="text-destructive">端口 {port} 暂不可用</strong>
+          {options.suggested_port ? (
+            <Button type="button" size="sm" variant="outline"
+              onClick={() => change({ ...draft, mixed_port: options.suggested_port })}>
+              使用空闲端口 {options.suggested_port}
+            </Button>
+          ) : <span>请手动输入其他端口。</span>}
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2 items-center">
+        <label htmlFor="node-egress" className="font-medium">节点出口网卡</label>
+        <select id="node-egress" className="h-8 flex-1 min-w-32 rounded-md border bg-background px-2 text-sm"
+          disabled={locked} value={name} onChange={(e) => change({ ...draft, xray_interface: e.target.value })}>
+          <option value="">跟随系统</option>
+          {name && !available.includes(name) && <option value={name} disabled>{name}{options && !locked ? "（不可用）" : ""}</option>}
+          {available.map((nic) => <option key={nic} value={nic}>{nic}</option>)}
+        </select>
+        <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setRetry((n) => n + 1)}>
+          <RefreshCw />重新检测
+        </Button>
+      </div>
+      {error && <div role="alert" className="text-destructive">{error}</div>}
+      <p className="leading-relaxed text-muted-foreground">
+        {locked && "断开连接后可修改。"}其他 VPN 开启时，如果节点验证失败，可选择正在上网的以太网或 Wi-Fi。
+        选择后，VLESS XHTTP 和 TCP REALITY 节点的连接和 URL 测速使用 Xray，可能绕过其他 VPN。其他节点仍跟随系统。
+      </p>
+      <p className="leading-relaxed border-t pt-2">
+        <strong>Windows TUN · {access === "admin" ? "已有管理员权限" : "需要管理员权限"}</strong>
+        {" "}已内置 Wintun，无需另装服务。请先关闭其他软件的 TUN。
+        {access === "standard" && "从托盘退出 Velora，再右键以管理员身份运行。"}
+        使用 Xray 的节点需指定出口网卡，服务器地址需为固定 IP。
+      </p>
+    </div>
+  )
+}
+
+function Settings({ snapshot, refresh, networkShortcut }: Props) {
   const s = rec(snapshot)
   const status = rec(s.status)
   const current = rec(s.settings)
@@ -2069,6 +2138,7 @@ function Settings({ snapshot, refresh }: Props) {
   const networkKeys = [
     "mixed_listen_addr",
     "mixed_port",
+    "xray_interface",
     "allow_lan",
     "lan_listen_addr",
     "lan_port",
@@ -2127,7 +2197,7 @@ function Settings({ snapshot, refresh }: Props) {
         }
       />
       <Notice a={a} />
-      <Tabs defaultValue="appearance">
+      <Tabs defaultValue={networkShortcut ? "network" : "appearance"}>
         <TabsList className="w-fit">
           <TabsTrigger value="appearance">界面外观</TabsTrigger>
           <TabsTrigger value="network">网络与代理</TabsTrigger>
@@ -2252,6 +2322,9 @@ function Settings({ snapshot, refresh }: Props) {
             <fieldset disabled={lanLocked || a.busy} className="grid items-start gap-3.5 md:grid-cols-2">
               {text("mixed_listen_addr", "本地监听地址")}
               {text("mixed_port", "本地混合端口 (HTTP/SOCKS5)", "number")}
+              {snapshot.status.windows_tun_access && (
+                <WindowsNetwork draft={d} change={set} locked={lanLocked || a.busy} access={snapshot.status.windows_tun_access} />
+              )}
               {pick("tun_stack", "TUN 网络栈", ["mixed", "gvisor", "system"])}
               <Field name="TUN 网卡名称">
                 {defaultTUNName ? (
