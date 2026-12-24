@@ -380,6 +380,7 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	path := filepath.Join(dir, "config.json")
 	if info.Kind == "mihomo" {
 		path = filepath.Join(dir, "config.yaml")
+		seedMihomoData(s.active, info, raw, dir)
 	}
 	if err = os.WriteFile(path, data, 0600); err != nil {
 		return nil, err

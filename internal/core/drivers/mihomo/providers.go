@@ -68,14 +68,19 @@ func validateProviderRule(rule string, providers map[string]bool) error {
 	return nil
 }
 
+// BuiltinProviderNames returns only names with the pinned source, path and format.
+func BuiltinProviderNames(raw []byte) (map[string]bool, error) {
+	_, root, err := ruleDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+	return builtinProviders(field(root, "rule-providers"))
+}
+
 // The core can report the expected number of rules even when every referenced
 // collection is empty. Wait for actual provider contents before accepting it.
 func (c *Client) WaitBuiltinProviders(ctx context.Context, raw []byte) error {
-	_, root, err := ruleDocument(raw)
-	if err != nil {
-		return err
-	}
-	names, err := builtinProviders(field(root, "rule-providers"))
+	names, err := BuiltinProviderNames(raw)
 	if err != nil || len(names) == 0 {
 		return err
 	}
