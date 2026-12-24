@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
   Activity, ArrowRightLeft, ChevronRight, CircleAlert,
   Cpu, GitBranch, Layers3, LoaderCircle, Monitor, PanelLeft, Power, RefreshCw, Server,
@@ -17,6 +17,7 @@ import slowSVG from "../../internal/brand/assets/app-slow.svg?raw"
 import idleSVG from "../../internal/brand/assets/app-disconnected.svg?raw"
 import connectingSVG from "../../internal/brand/assets/app-connecting.svg?raw"
 import { applyAccent } from "@/lib/accent"
+import { smoothLogo } from "@/lib/smooth-logo"
 
 const nav = [
   { label: "连接工作台", id: "nodes", icon: Server, items: [{ id: "nodes", label: "代理节点" }] },
@@ -462,7 +463,11 @@ function BrandImage({ snapshot, pending }: { snapshot: Snapshot | null; pending:
           : latency >= 260
             ? brandSlow
             : brandNormal
-  return <img className="brand-image" src={asset} alt="" />
+  const logo = useRef<HTMLImageElement>(null)
+  useLayoutEffect(() => {
+    if (logo.current) return smoothLogo(logo.current, asset)
+  }, [asset])
+  return <img ref={logo} className="brand-image" src={asset} alt="" />
 }
 
 function WindowChrome({ currentLabel, onError }: { currentLabel: string; onError: (s: string) => void }) {

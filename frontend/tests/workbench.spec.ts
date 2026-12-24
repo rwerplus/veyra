@@ -505,6 +505,11 @@ test("石墨灰图标与内核版本分开显示，启动只引用已保存配�
  await expect(page.locator("html")).toHaveAttribute("data-accent","graphite")
  const logo=page.locator(".brand-mark img")
  await expect(logo).toBeVisible()
+ await expect.poll(()=>logo.evaluate(el=>{
+  const img=el as HTMLImageElement
+  return img.currentSrc.startsWith("data:image/png") && img.complete &&
+   img.naturalWidth===Math.round(img.getBoundingClientRect().width*devicePixelRatio) && img.naturalHeight===img.naturalWidth
+ })).toBe(true)
  const art=await logo.evaluate(el=>{
   const img=el as HTMLImageElement
   const svg=new DOMParser().parseFromString(decodeURIComponent(img.src.split(",")[1]),"image/svg+xml")

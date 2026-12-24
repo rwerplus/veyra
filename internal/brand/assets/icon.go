@@ -12,6 +12,7 @@ import (
 
 	"github.com/srwiley/oksvg"
 	"github.com/srwiley/rasterx"
+	"golang.org/x/image/draw"
 )
 
 //go:embed app-*.svg
@@ -39,10 +40,22 @@ func ICO(state string, inverse bool) ([]byte, error) {
 	binary.LittleEndian.PutUint16(data[2:], 1)
 	binary.LittleEndian.PutUint16(data[4:], uint16(len(sizes)))
 	for n, size := range sizes {
+		// Sample the curves and thin strokes before reducing in premultiplied
+		// alpha. This keeps the rounded edge smooth on light and dark taskbars.
+		const oversample = 4
+		native := size * oversample
+		hi := image.NewRGBA(image.Rect(0, 0, native, native))
+		icon.SetTarget(0, 0, float64(native), float64(native))
+		scanner := rasterx.NewScannerGV(native, native, hi, hi.Bounds())
+		dasher := rasterx.NewDasher(native, native, scanner)
+		// oksvg transforms paths but rasterx takes absolute stroke widths.
+		// Work on a copy so successive frames never accumulate the scale.
+		for _, path := range icon.SVGPaths {
+			path.LineWidth *= float64(native) / icon.ViewBox.W
+			path.DrawTransformed(dasher, 1, icon.Transform)
+		}
 		img := image.NewRGBA(image.Rect(0, 0, size, size))
-		icon.SetTarget(0, 0, float64(size), float64(size))
-		scanner := rasterx.NewScannerGV(size, size, img, img.Bounds())
-		icon.Draw(rasterx.NewDasher(size, size, scanner), 1)
+		draw.CatmullRom.Scale(img, img.Bounds(), hi, hi.Bounds(), draw.Src, nil)
 		var out bytes.Buffer
 		if err := png.Encode(&out, img); err != nil {
 			return nil, err

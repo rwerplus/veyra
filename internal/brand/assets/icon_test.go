@@ -31,6 +31,23 @@ func TestWindowsIconFrames(t *testing.T) {
 			if _, _, _, alpha := frame.At(size/24, size/24).RGBA(); alpha != 0 {
 				t.Fatalf("lost rounded corners at %dpx", size)
 			}
+			// The central part of the left eye is 2.7 units wide on a
+			// 128-unit canvas. Integrate the fractional edge coverage.
+			if size >= 64 {
+				var weight float64
+				for y := 42 * size / 128; y < 51*size/128; y++ {
+					c, _, _, _ := frame.At(59*size/128, y).RGBA()
+					v := (float64(c)/257 - 24) / (255 - 24)
+					if !inverse {
+						v = 1 - v
+					}
+					weight += v
+				}
+				want := 2.7 * float64(size) / 128
+				if weight < want*0.8 || weight > want*1.2 {
+					t.Fatalf("eye width at %dpx: %.2f, want %.2f", size, weight, want)
+				}
+			}
 			r, _, _, a := frame.At(size/2, size/8).RGBA()
 			if a != 65535 || (r > 32768) != inverse {
 				t.Fatalf("wrong tile color at %dpx, inverse=%t", size, inverse)

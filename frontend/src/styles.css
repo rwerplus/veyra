@@ -351,8 +351,7 @@
     flex: none;
     width: 2.05rem;
     height: 2.05rem;
-    border-radius: 0.55rem;
-    overflow: hidden;
+    /* The artwork has its own rounded alpha edge. Avoid a second clip. */
   }
   .brand-image {
     width: 100%;
