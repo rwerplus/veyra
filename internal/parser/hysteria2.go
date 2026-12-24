@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -23,8 +24,6 @@ func SafeImportError(err error) string {
 	}
 	msg := err.Error()
 	switch {
-	case strings.Contains(msg, "unsupported scheme"):
-		return "不支持此分享链接协议（如 Hysteria 1、Realm）；请使用已支持的协议"
 	case strings.Contains(msg, "missing scheme"):
 		return "不是有效的节点分享链接或可识别的订阅内容"
 	case strings.Contains(msg, "missing password"), strings.Contains(msg, "missing uuid"):
@@ -157,6 +156,23 @@ func parseHysteria2(raw string) (*storage.Profile, error) {
 		}
 		switch key {
 		case "obfs", "obfs-password", "sni", "insecure", "allowInsecure", "alpn", "up", "down":
+		case "mport":
+			// Some exporters keep a single port for display and supply the
+			// complete hopping set in the query. Never add an extra port.
+			if values[0] == "" {
+				return nil, ImportIssue("HY2 跳跃端口 mport 不能为空")
+			}
+			first, ports, err := parseHysteria2Ports(values[0])
+			if err != nil {
+				return nil, err
+			}
+			if len(ports) == 0 {
+				ports = []string{fmt.Sprintf("%d:%d", first, first)}
+			}
+			if len(ranges) > 0 && !slices.Equal(ranges, ports) {
+				return nil, ImportIssue("HY2 链接中的端口范围与 mport 不一致，请只保留一种写法")
+			}
+			ranges = ports
 		case "pinSHA256", "pinsha256", "ech":
 			if values[0] != "" {
 				return nil, ImportIssue("HY2 证书指纹或 ECH 参数尚未接入内嵌核心；不得忽略证书验证要求")

@@ -104,9 +104,14 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 	defer engine.Stop()
 	settings := storage.DefaultSettings()
 	settings.MixedPort = pickFreePort(t)
-	run := func(auth string, trustCertificate bool) []byte {
+	run := func(auth string, trustCertificate bool, useMPort bool) []byte {
 		t.Helper()
 		uri := fmt.Sprintf("hysteria2://%s@127.0.0.1:%d/?obfs=salamander&obfs-password=%s#Fixture", auth, port, obfs)
+		if useMPort {
+			// The display port is deliberately different from the live endpoint.
+			// Traffic must reach the port in the query, with TLS still verified.
+			uri = fmt.Sprintf("hysteria2://%s@127.0.0.1:1?mport=%d-%d&insecure=0&obfs=salamander&obfs-password=%s#Fixture", auth, port, port, obfs)
+		}
 		p, err := parser.ParseLink(uri)
 		if err != nil {
 			t.Fatal(err)
@@ -154,7 +159,7 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 		}
 		return string(b), nil
 	}
-	rawClient := run(password, true)
+	rawClient := run(password, true, false)
 	got, err := request()
 	if err != nil || got != "verified-hy2-loopback" || delivered.Load() != 1 {
 		t.Fatalf("real QUIC tunnel did not relay fixture: %q %v count %d", got, err, delivered.Load())
@@ -163,12 +168,12 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 		t.Fatalf("protocol-aware probe failed: %d %v", ms, e)
 	}
 	// A wrong password must not silently fall back to direct.
-	run("wrong-authentication", true)
+	run("wrong-authentication", true, false)
 	if _, err = request(); err == nil || delivered.Load() != 2 {
 		t.Fatal("wrong authentication unexpectedly delivered data")
 	}
 	// Untrusted certificate must fail, not quietly disable verification.
-	run(password, false)
+	run(password, false, false)
 	if _, err = request(); err == nil || delivered.Load() != 2 {
 		t.Fatal("untrusted certificate unexpectedly delivered data")
 	}
@@ -187,5 +192,9 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 			t.Fatalf("actual Core TLS/connection error was not surfaced: %s", log)
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+	run(password, true, true)
+	if got, err = request(); err != nil || got != "verified-hy2-loopback" || delivered.Load() != 3 {
+		t.Fatalf("HY2 mport did not reach the local fixture: %v, count %d", err, delivered.Load())
 	}
 }

@@ -9,15 +9,24 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"veyra/internal/storage"
 )
+
+// A clipboard or subscription may start with a BOM or invisible text marks.
+// Do not search for embedded links or rewrite credentials and URI components.
+func trimImportText(s string) string {
+	return strings.TrimLeftFunc(strings.TrimSpace(s), func(r rune) bool {
+		return unicode.IsSpace(r) || r == '\ufeff' || r == '\u200b' || r == '\u2060' || r == '\u200e' || r == '\u200f'
+	})
+}
 
 // ParseBatch parses a multi-line text block (or base64-encoded subscription payload)
 // containing proxy share URIs. It returns all successfully parsed profiles along with
 // any per-line parse errors.
 func ParseBatch(input string) ([]*storage.Profile, []error) {
-	trimmed := strings.TrimSpace(input)
+	trimmed := trimImportText(input)
 	if trimmed == "" {
 		return nil, nil
 	}
@@ -25,7 +34,7 @@ func ParseBatch(input string) ([]*storage.Profile, []error) {
 	// If the whole payload doesn't contain "://", try decoding it as a base64 subscription blob.
 	if !strings.Contains(trimmed, "://") {
 		if decoded, err := decodeBase64Flexible(trimmed); err == nil && (strings.Contains(decoded, "://") || strings.Contains(decoded, "proxies:") || strings.Contains(decoded, `"proxies"`)) {
-			trimmed = decoded
+			trimmed = trimImportText(decoded)
 		}
 	}
 
@@ -38,7 +47,7 @@ func ParseBatch(input string) ([]*storage.Profile, []error) {
 		errs     []error
 	)
 	for i, line := range lines {
-		line = strings.TrimSpace(line)
+		line = trimImportText(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
@@ -55,7 +64,7 @@ func ParseBatch(input string) ([]*storage.Profile, []error) {
 // ParseLink parses a single proxy share URI into a storage.Profile.
 // Supported schemes: vless://, vmess://, ss://, trojan://, hy2://, hysteria2://, tuic://, socks://, socks5://, http://, https://
 func ParseLink(raw string) (*storage.Profile, error) {
-	raw = strings.TrimSpace(raw)
+	raw = trimImportText(raw)
 	if raw == "" {
 		return nil, errors.New("empty link")
 	}
@@ -81,8 +90,12 @@ func ParseLink(raw string) (*storage.Profile, error) {
 		return parseSOCKS(raw)
 	case "http", "https":
 		return parseHTTP(raw, scheme == "https")
+	case "hysteria", "hysteria1":
+		return nil, ImportIssue("暂不支持 Hysteria 1，请使用 Hysteria 2 节点")
+	case "realm", "hysteria2+realm", "hy2+realm":
+		return nil, ImportIssue("暂不支持 Realm 分享链接")
 	default:
-		return nil, fmt.Errorf("unsupported scheme %q", scheme)
+		return nil, ImportIssue("未识别分享链接协议，请从协议头开始粘贴，每行一个节点，不要带说明文字")
 	}
 }
 
