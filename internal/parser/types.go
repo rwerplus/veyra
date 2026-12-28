@@ -32,15 +32,24 @@ type NodeConfig struct {
 	RealityShortID    string   `json:"reality_short_id,omitempty"`
 
 	// Hysteria2 / TUIC specific
-	ServerPorts       []string `json:"server_ports,omitempty"`
-	HopInterval       string   `json:"hop_interval,omitempty"`
-	Obfs              string   `json:"obfs,omitempty"`
-	ObfsPassword      string   `json:"obfs_password,omitempty"`
-	UpMbps            int      `json:"up_mbps,omitempty"`
-	DownMbps          int      `json:"down_mbps,omitempty"`
-	CongestionControl string   `json:"congestion_control,omitempty"`
-	UDPRelayMode      string   `json:"udp_relay_mode,omitempty"`
-	ZeroRTT           bool     `json:"zero_rtt,omitempty"`
+	ServerPorts             []string `json:"server_ports,omitempty"`
+	HopInterval             string   `json:"hop_interval,omitempty"`
+	HopIntervalMax          string   `json:"hop_interval_max,omitempty"`
+	Obfs                    string   `json:"obfs,omitempty"`
+	ObfsPassword            string   `json:"obfs_password,omitempty"`
+	UpMbps                  int      `json:"up_mbps,omitempty"`
+	DownMbps                int      `json:"down_mbps,omitempty"`
+	BBRProfile              string   `json:"bbr_profile,omitempty"`
+	IdleTimeout             string   `json:"idle_timeout,omitempty"`
+	KeepAlivePeriod         string   `json:"keep_alive_period,omitempty"`
+	StreamReceiveWindow     uint64   `json:"stream_receive_window,omitempty"`
+	ConnectionReceiveWindow uint64   `json:"connection_receive_window,omitempty"`
+	MaxConcurrentStreams    int      `json:"max_concurrent_streams,omitempty"`
+	InitialPacketSize       int      `json:"initial_packet_size,omitempty"`
+	DisablePathMTUDiscovery bool     `json:"disable_path_mtu_discovery,omitempty"`
+	CongestionControl       string   `json:"congestion_control,omitempty"`
+	UDPRelayMode            string   `json:"udp_relay_mode,omitempty"`
+	ZeroRTT                 bool     `json:"zero_rtt,omitempty"`
 
 	// Raw share URI for export / debugging
 	RawURI string `json:"raw_uri,omitempty"`

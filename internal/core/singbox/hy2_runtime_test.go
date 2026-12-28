@@ -197,4 +197,30 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 	if got, err = request(); err != nil || got != "verified-hy2-loopback" || delivered.Load() != 3 {
 		t.Fatalf("HY2 mport did not reach the local fixture: %v, count %d", err, delivered.Load())
 	}
+
+	fm := url.QueryEscape(fmt.Sprintf(`{"udp":[{"type":"salamander","settings":{"password":"%s"}},{"type":"udphop","settings":{"remotePorts":"%d-%d","interval":"15-30"}}]}`, obfs, port, port))
+	extURI := fmt.Sprintf("hysteria2://%s@127.0.0.1:1?security=tls&fp=chrome&fastopen=1&upmbps=0&downmbps=100&hop-interval=15-30&disable_mtu_discovery=1&fm=%s#ExtFixture", password, fm)
+	extProfile, err := parser.ParseLink(extURI)
+	if err != nil {
+		t.Fatalf("extended HY2 URI parse: %v", err)
+	}
+	extRaw, err := builder.Build(builder.BuildInput{Profile: extProfile, Settings: settings})
+	if err != nil {
+		t.Fatalf("extended HY2 build: %v", err)
+	}
+	var compiled map[string]any
+	if err = json.Unmarshal(extRaw, &compiled); err != nil {
+		t.Fatal(err)
+	}
+	compiled["outbounds"].([]any)[0].(map[string]any)["tls"].(map[string]any)["certificate"] = []string{cert}
+	extRaw, err = json.Marshal(compiled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = engine.Start(ctx, extRaw); err != nil {
+		t.Fatalf("extended HY2 startup: %v", err)
+	}
+	if got, err = request(); err != nil || got != "verified-hy2-loopback" || delivered.Load() != 4 {
+		t.Fatalf("extended HY2 URI did not relay fixture: %q %v count %d", got, err, delivered.Load())
+	}
 }

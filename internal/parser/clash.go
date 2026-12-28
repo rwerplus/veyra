@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 	"veyra/internal/storage"
@@ -105,8 +104,12 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 	}
 	for k := range fields {
 		switch k {
-		case "name", "type", "server", "port", "ports", "hop-interval", "password", "sni", "skip-cert-verify", "obfs", "obfs-password", "up", "down", "alpn", "udp":
-		case "fingerprint", "pinSHA256", "ech-opts", "ech":
+		case "name", "type", "server", "port", "ports", "mport", "hop-interval", "password", "sni", "servername",
+			"skip-cert-verify", "obfs", "obfs-password", "up", "down", "up-mbps", "down-mbps", "upmbps", "downmbps",
+			"alpn", "udp", "tfo", "fast-open", "mptcp", "disable-mtu-discovery", "cwnd",
+			"init-stream-receive-window", "max-stream-receive-window", "init-conn-receive-window", "max-conn-receive-window",
+			"client-fingerprint":
+		case "fingerprint", "pinSHA256", "ech-opts", "ech", "ca", "ca-str":
 			return nil, ImportIssue("Clash HY2 证书指纹或 ECH 需要原生内核配置，禁止静默忽略")
 		default:
 			return nil, ImportIssue("Clash HY2 含当前未接入的配置字段；请使用原生 Mihomo 配置")
@@ -120,6 +123,7 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 	host, _ := scalar("server")
 	port, _ := scalar("port")
 	ports, _ := scalar("ports")
+	mport, _ := scalar("mport")
 	pw, _ := scalar("password")
 	name, _ := scalar("name")
 	if host == "" || pw == "" || strings.ContainsAny(host, "/@?# []\r\n\t") {
@@ -135,7 +139,40 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 		port = "443"
 	}
 	q := url.Values{}
-	for _, k := range []string{"sni", "obfs", "obfs-password", "up", "down"} {
+	if v, _ := scalar("sni"); v != "" {
+		q.Set("sni", v)
+	} else if v, _ := scalar("servername"); v != "" {
+		q.Set("sni", v)
+	}
+	if mport != "" {
+		q.Set("mport", mport)
+	}
+	if v, _ := scalar("obfs"); v != "" {
+		q.Set("obfs", v)
+	}
+	if v, _ := scalar("obfs-password"); v != "" {
+		q.Set("obfs-password", v)
+	}
+	if v, _ := scalar("up"); v != "" {
+		q.Set("up", v)
+	} else if v, _ := scalar("up-mbps"); v != "" {
+		q.Set("up", v)
+	} else if v, _ := scalar("upmbps"); v != "" {
+		q.Set("up", v)
+	}
+	if v, _ := scalar("down"); v != "" {
+		q.Set("down", v)
+	} else if v, _ := scalar("down-mbps"); v != "" {
+		q.Set("down", v)
+	} else if v, _ := scalar("downmbps"); v != "" {
+		q.Set("down", v)
+	}
+	for _, k := range []string{
+		"tfo", "fast-open", "disable-mtu-discovery", "cwnd",
+		"init-stream-receive-window", "max-stream-receive-window",
+		"init-conn-receive-window", "max-conn-receive-window",
+		"client-fingerprint",
+	} {
 		if v, _ := scalar(k); v != "" {
 			q.Set(k, v)
 		}
@@ -162,24 +199,24 @@ func parseClashHY2Node(node *yaml.Node) (*storage.Profile, error) {
 		}
 		q.Set("alpn", strings.Join(alpn, ","))
 	}
+	if hop, _ := scalar("hop-interval"); hop != "" {
+		lo, hi, err := parseHY2HopInterval(hop)
+		if err != nil {
+			return nil, ImportIssue("Clash HY2 跳跃间隔须为 1–86400 秒或有效范围")
+		}
+		if lo != "" {
+			q.Set("hop-interval", lo)
+		}
+		if hi != "" {
+			q.Set("hop-interval-max", hi)
+		}
+	}
 	uri := "hy2://" + url.User(pw).String() + "@" + host + ":" + port + "/?" + q.Encode() + "#" + url.PathEscape(name)
 	p, e := parseHysteria2(uri)
 	if e != nil {
 		return nil, e
 	}
-	cfg, e := DecodeNodeConfig(p.ConfigJSON)
-	if e != nil {
-		return nil, ImportIssue("Clash HY2 转换失败")
-	}
-	if hop, _ := scalar("hop-interval"); hop != "" {
-		n, e := strconv.Atoi(hop)
-		if e != nil || n < 1 || n > 86400 || len(cfg.ServerPorts) == 0 {
-			return nil, ImportIssue("Clash HY2 跳跃间隔须为 1–86400 整数秒且配置端口范围")
-		}
-		cfg.HopInterval = (time.Duration(n) * time.Second).String()
-	}
-	p.ConfigJSON, e = cfg.Marshal()
-	return p, e
+	return p, nil
 }
 
 func yamlStringSeq(n *yaml.Node) ([]string, error) {

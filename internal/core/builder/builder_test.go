@@ -83,3 +83,34 @@ func TestRejectUnsupportedTransportInsteadOfSilentFallback(t *testing.T) {
  if err != nil { t.Fatal(err) }
  if _, err = Build(BuildInput{Profile:profile,Settings:storage.DefaultSettings()}); err == nil || !strings.Contains(err.Error(), "XHTTP") { t.Fatalf("unsupported transport accepted: %v",err) }
 }
+
+func TestHY2ExtendedOptionsAndNoUTLS(t *testing.T) {
+	p, err := parser.ParseLink("hysteria2://hy2pw@tw.example.com:443?sni=tw.example.com&ports=20000-20010&hop-interval=15-30&bbr_profile=standard&disable_mtu_discovery=1&idle_timeout=30s&keep_alive_period=10s&recv_window=16MiB&recv_window_conn=64MiB&initial_packet_size=1280&max_concurrent_streams=64&fp=chrome#HY2-Ext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inject a legacy fingerprint manually to confirm builder still strips utls on QUIC.
+	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Fingerprint = "chrome"
+	p.ConfigJSON, err = cfg.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := Build(BuildInput{Profile: p, Settings: storage.DefaultSettings()})
+	if err != nil {
+		t.Fatalf("Build extended HY2 failed: %v", err)
+	}
+	if strings.Contains(string(raw), `"utls"`) {
+		t.Fatalf("QUIC outbound must not contain utls block:\n%s", string(raw))
+	}
+	opts, err := ParseAndValidate(context.Background(), raw)
+	if err != nil {
+		t.Fatalf("ParseAndValidate extended HY2 failed: %v\nJSON:\n%s", err, string(raw))
+	}
+	if len(opts.Outbounds) != 2 {
+		t.Fatalf("unexpected outbound count: %d", len(opts.Outbounds))
+	}
+}

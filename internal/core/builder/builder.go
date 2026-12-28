@@ -230,6 +230,12 @@ func buildOutbound(p *storage.Profile) (map[string]any, error) {
 			if cfg.HopInterval != "" {
 				out["hop_interval"] = cfg.HopInterval
 			}
+			if cfg.HopIntervalMax != "" {
+				out["hop_interval_max"] = cfg.HopIntervalMax
+			}
+		}
+		if cfg.Network == "tcp" {
+			out["network"] = "tcp"
 		}
 		if cfg.UpMbps > 0 {
 			out["up_mbps"] = cfg.UpMbps
@@ -237,13 +243,39 @@ func buildOutbound(p *storage.Profile) (map[string]any, error) {
 		if cfg.DownMbps > 0 {
 			out["down_mbps"] = cfg.DownMbps
 		}
+		if cfg.BBRProfile != "" {
+			out["bbr_profile"] = cfg.BBRProfile
+		}
+		if cfg.IdleTimeout != "" {
+			out["idle_timeout"] = cfg.IdleTimeout
+		}
+		if cfg.KeepAlivePeriod != "" {
+			out["keep_alive_period"] = cfg.KeepAlivePeriod
+		}
+		if cfg.StreamReceiveWindow > 0 {
+			out["stream_receive_window"] = cfg.StreamReceiveWindow
+		}
+		if cfg.ConnectionReceiveWindow > 0 {
+			out["connection_receive_window"] = cfg.ConnectionReceiveWindow
+		}
+		if cfg.MaxConcurrentStreams > 0 {
+			out["max_concurrent_streams"] = cfg.MaxConcurrentStreams
+		}
+		if cfg.InitialPacketSize > 0 {
+			out["initial_packet_size"] = cfg.InitialPacketSize
+		}
+		if cfg.DisablePathMTUDiscovery {
+			out["disable_path_mtu_discovery"] = true
+		}
 		if cfg.Obfs != "" {
 			out["obfs"] = map[string]any{
 				"type":     cfg.Obfs,
 				"password": cfg.ObfsPassword,
 			}
 		}
-		attachTLS(out, cfg, true)
+		hyCfg := cfg
+		hyCfg.Fingerprint = ""
+		attachTLS(out, hyCfg, true)
 		return out, nil
 
 	case "tuic":
