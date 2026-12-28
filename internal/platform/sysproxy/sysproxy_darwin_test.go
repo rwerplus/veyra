@@ -4,6 +4,7 @@ package sysproxy
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +17,65 @@ type fakeMac struct {
 	pac, auth   bool
 	failCommand string
 	writes      int
+}
+
+func TestMacRecoverAfterInterruptedNetworksetup(t *testing.T) {
+	// Three endpoints take two commands each, followed by the bypass list.
+	// Restore runs in reverse and can stop between setting and disabling.
+	for crashAt := 1; crashAt <= 14; crashAt++ {
+		t.Run(strconv.Itoa(crashAt), func(t *testing.T) {
+			dir := recoveryDir(t)
+			f := fixtureMac()
+			m := &darwinManager{run: func(args ...string) (string, error) {
+				out, err := f.run(args...)
+				if f.writes == crashAt {
+					panic("simulated crash")
+				}
+				return out, err
+			}}
+			if err := m.Recover(dir); err != nil {
+				t.Fatal(err)
+			}
+			interruptProxyWrite(t, func() error {
+				if err := m.Apply(Config{Enabled: true, Port: 2080, Bypass: []string{"localhost"}}); err != nil {
+					return err
+				}
+				return m.Restore()
+			})
+			restart := &darwinManager{run: f.run}
+			if err := restart.Recover(dir); err != nil {
+				t.Fatal(err)
+			}
+			original := fixtureMac()
+			if !maps.Equal(f.proxies, original.proxies) || !slices.Equal(f.bypass, original.bypass) {
+				t.Fatalf("did not restore original service: %+v", f)
+			}
+			assertRecovered(t, dir)
+		})
+	}
+}
+
+func TestMacRecoveryPreservesSubsequentChange(t *testing.T) {
+	dir := recoveryDir(t)
+	f := fixtureMac()
+	m := &darwinManager{run: f.run}
+	if err := m.Recover(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(Config{Enabled: true, Port: 2080}); err != nil {
+		t.Fatal(err)
+	}
+	external := fixtureMac().proxies["securewebproxy"]
+	external.Enabled = true
+	f.proxies["securewebproxy"] = external
+	restart := &darwinManager{run: f.run}
+	if err := restart.Recover(dir); err == nil || f.proxies["securewebproxy"] != external {
+		t.Fatal("external change must be reported and preserved")
+	}
+	if f.proxies["webproxy"] != fixtureMac().proxies["webproxy"] {
+		t.Fatal("unrelated proxy was not restored")
+	}
+	assertRecovered(t, dir)
 }
 
 func fixtureMac() *fakeMac {
@@ -50,14 +110,14 @@ func (f *fakeMac) run(args ...string) (string, error) {
 			return "", fmt.Errorf("unexpected read")
 		}
 		enabled := "No"
-		if p.enabled {
+		if p.Enabled {
 			enabled = "Yes"
 		}
 		auth := 0
 		if f.auth {
 			auth = 1
 		}
-		return fmt.Sprintf("Enabled: %s\nServer: %s\nPort: %d\nAuthenticated Proxy Enabled: %d", enabled, p.host, p.port, auth), nil
+		return fmt.Sprintf("Enabled: %s\nServer: %s\nPort: %d\nAuthenticated Proxy Enabled: %d", enabled, p.Host, p.Port, auth), nil
 	}
 	if strings.HasPrefix(cmd, "-set") {
 		f.writes++
@@ -69,7 +129,7 @@ func (f *fakeMac) run(args ...string) (string, error) {
 		if strings.HasSuffix(kind, "state") {
 			kind = strings.TrimSuffix(kind, "state")
 			p := f.proxies[kind]
-			p.enabled = args[2] == "on"
+			p.Enabled = args[2] == "on"
 			f.proxies[kind] = p
 			return "", nil
 		}

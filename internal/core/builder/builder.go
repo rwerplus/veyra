@@ -342,9 +342,6 @@ func attachTLS(out map[string]any, cfg parser.NodeConfig, forceTLS bool) {
 	if len(cfg.ALPN) > 0 {
 		tlsObj["alpn"] = cfg.ALPN
 	}
-	if cfg.Insecure {
-		tlsObj["insecure"] = true
-	}
 	if cfg.Fingerprint != "" {
 		tlsObj["utls"] = map[string]any{
 			"enabled":     true,

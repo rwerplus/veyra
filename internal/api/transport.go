@@ -80,6 +80,12 @@ func GenerateAndWriteToken(tokenPath string) (string, error) {
 	return token, nil
 }
 
+// CheckPrivateFile verifies ownership, file type and privacy without
+// changing permissions on an existing file.
+func CheckPrivateFile(path string) error {
+	return checkPrivateRegular(path)
+}
+
 func ReadToken(tokenPath string) (string, error) {
 	if err := checkPrivateRegular(tokenPath); err != nil {
 		return "", err

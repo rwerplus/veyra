@@ -22,6 +22,60 @@ type failingSystemProxy struct {
 	failRestore atomic.Bool
 }
 
+type recoveryProxy struct {
+	*sysproxy.MemoryManager
+	recoveryDir string
+}
+
+func (m *recoveryProxy) Recover(dir string) error {
+	m.recoveryDir = dir
+	return errors.New("simulated recovery conflict")
+}
+
+func TestProxyRecoveryRequiresEndpointOwnership(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	ep := api.DefaultEndpoint(dir)
+	if runtime.GOOS != "windows" {
+		socketDir, err := os.MkdirTemp("/tmp", "veyra-proxy-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(socketDir) })
+		ep.Address = filepath.Join(socketDir, "test.sock")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	newDaemon := func(m *recoveryProxy) *Daemon {
+		t.Helper()
+		d, err := New(ctx, Options{Endpoint: ep, DBPath: ":memory:", SysProxy: m})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.recoveryDir != "" {
+			t.Fatal("recovered before claiming the endpoint")
+		}
+		return d
+	}
+	owner := &recoveryProxy{MemoryManager: sysproxy.NewMemoryManager()}
+	d := newDaemon(owner)
+	if err := d.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(ctx)
+	if owner.recoveryDir != dir {
+		t.Fatal("missing startup recovery")
+	}
+	other := &recoveryProxy{MemoryManager: sysproxy.NewMemoryManager()}
+	if err := newDaemon(other).Start(ctx); err == nil || other.recoveryDir != "" {
+		t.Fatal("second daemon attempted to recover a live owner's proxy")
+	}
+	client := api.NewClient(ep.Address, d.Token())
+	defer client.Close()
+	if err := client.StopCore(ctx); err != nil {
+		t.Fatalf("recovery conflict prevented an IPC retry: %v", err)
+	}
+}
+
 func (m *failingSystemProxy) Apply(cfg sysproxy.Config) error {
 	if m.failApply.Load() {
 		return errors.New("test system proxy application failed")

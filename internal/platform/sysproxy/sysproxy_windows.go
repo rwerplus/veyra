@@ -5,6 +5,8 @@ package sysproxy
 import (
 	"errors"
 	"fmt"
+	"net/netip"
+	"strings"
 	"sync"
 
 	"golang.org/x/sys/windows"
@@ -35,20 +37,41 @@ type wininetKey interface {
 }
 
 type windowsValue struct {
-	present bool
-	kind    uint32
-	number  uint32
-	text    string
+	Present bool
+	Kind    uint32
+	Number  uint32
+	Text    string
 }
 
 type windowsSnapshot struct {
-	enable   windowsValue
-	server   windowsValue
-	override windowsValue
+	Enable   windowsValue
+	Server   windowsValue
+	Override windowsValue
+}
+
+// Before and After differ by at most one registry write. A completed
+// transaction stores the same snapshot in both fields.
+type recoveryRecord struct {
+	Original, Before, After windowsSnapshot
+}
+
+func (r recoveryRecord) valid() bool {
+	for _, s := range []windowsSnapshot{r.Original, r.Before, r.After} {
+		if s.Enable.Present && s.Enable.Kind != registry.DWORD {
+			return false
+		}
+		for _, v := range []windowsValue{s.Server, s.Override} {
+			if v.Present && (v.Kind != registry.SZ && v.Kind != registry.EXPAND_SZ || strings.ContainsRune(v.Text, 0)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 type windowsManager struct {
 	mu      sync.Mutex
+	journal journal
 	cur     Config           // Last successful, verified Velora configuration.
 	orig    *windowsSnapshot // The original registry values for this ownership session.
 	last    windowsSnapshot  // The expected state after our most recent transaction.
@@ -66,6 +89,13 @@ func NewSystemManager() Manager {
 	}
 }
 
+func (m *windowsManager) Recover(dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journal = newJournal(dir)
+	return m.restoreLocked()
+}
+
 func (m *windowsManager) Apply(cfg Config) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -75,8 +105,14 @@ func (m *windowsManager) Apply(cfg Config) error {
 	if !cfg.Enabled {
 		return m.restoreLocked()
 	}
-	if cfg.Port < 1 || cfg.Port > 65535 {
-		return fmt.Errorf("invalid system proxy port: %d", cfg.Port)
+	if m.journal.pending {
+		if err := m.restoreLocked(); err != nil {
+			return err
+		}
+	}
+	endpoint, err := netip.ParseAddrPort(cfg.Endpoint())
+	if err != nil || !endpoint.Addr().IsLoopback() || endpoint.Addr().Zone() != "" || endpoint.Port() == 0 {
+		return fmt.Errorf("invalid local system proxy endpoint")
 	}
 
 	k, err := m.openKey()
@@ -98,9 +134,9 @@ func (m *windowsManager) Apply(cfg Config) error {
 	}
 
 	desired := windowsSnapshot{
-		enable:   windowsValue{present: true, kind: registry.DWORD, number: 1},
-		server:   windowsValue{present: true, kind: registry.SZ, text: cfg.Endpoint()},
-		override: windowsValue{present: true, kind: registry.SZ, text: FormatWindowsBypass(cfg.Bypass)},
+		Enable:   windowsValue{Present: true, Kind: registry.DWORD, Number: 1},
+		Server:   windowsValue{Present: true, Kind: registry.SZ, Text: cfg.Endpoint()},
+		Override: windowsValue{Present: true, Kind: registry.SZ, Text: FormatWindowsBypass(cfg.Bypass)},
 	}
 	actual, verified, err := m.transition(k, before, desired)
 	m.last = actual
@@ -108,7 +144,7 @@ func (m *windowsManager) Apply(cfg Config) error {
 		// Keep the original snapshot for a later recovery when a partial
 		// rollback could not be completed; never claim that the apply succeeded.
 		if verified && actual == *m.orig {
-			m.releaseOwnership()
+			return errors.Join(err, m.releaseOwnership())
 		} else if !verified || actual != before {
 			m.cur = Config{}
 		}
@@ -126,7 +162,11 @@ func (m *windowsManager) Restore() error {
 }
 
 func (m *windowsManager) restoreLocked() error {
-	if m.orig == nil {
+	rec, err := m.journal.load()
+	if err != nil {
+		return err
+	}
+	if rec == nil && m.orig == nil {
 		return nil
 	}
 	k, err := m.openKey()
@@ -137,6 +177,14 @@ func (m *windowsManager) restoreLocked() error {
 	before, err := readWindowsSnapshot(k)
 	if err != nil {
 		return err
+	}
+	if rec != nil {
+		m.orig = &rec.Original
+		m.last = rec.After
+		if before == rec.Before || before == rec.Original {
+			m.last = before
+		}
+		m.journal.pending = false
 	}
 	if before != m.last {
 		return m.externalChange(before)
@@ -151,8 +199,7 @@ func (m *windowsManager) restoreLocked() error {
 	}
 	// Reset ownership after successful restoration. A future enable captures
 	// a fresh baseline, including configuration changes made between sessions.
-	m.releaseOwnership()
-	return nil
+	return m.releaseOwnership()
 }
 
 func (m *windowsManager) externalChange(observed windowsSnapshot) error {
@@ -161,19 +208,19 @@ func (m *windowsManager) externalChange(observed windowsSnapshot) error {
 	// If Windows still points at our endpoint, retain the recovery baseline
 	// and refuse future restoration attempts until the conflict is resolved;
 	// the daemon must not stop a proxy that Windows still uses.
-	if observed.enable.present && observed.enable.number != 0 &&
-		m.last.server.present && observed.server.present &&
-		observed.server.text == m.last.server.text {
+	if observed.Enable.Present && observed.Enable.Number != 0 &&
+		m.last.Server.Present && observed.Server.Present &&
+		observed.Server.Text == m.last.Server.Text {
 		return errors.New("Windows system proxy was changed outside Velora and still points to its endpoint; external settings were left unchanged; resolve the conflict before stopping Velora")
 	}
-	m.releaseOwnership()
-	return errors.New("Windows system proxy was changed outside Velora; external configuration was left unchanged")
+	return errors.Join(errors.New("Windows system proxy was changed outside Velora; external configuration was left unchanged"), m.releaseOwnership())
 }
 
-func (m *windowsManager) releaseOwnership() {
+func (m *windowsManager) releaseOwnership() error {
 	m.orig = nil
 	m.last = windowsSnapshot{}
 	m.cur = Config{}
+	return m.journal.clear()
 }
 
 func (m *windowsManager) Current() Config {
@@ -204,7 +251,7 @@ func readWindowsSnapshot(k wininetKey) (windowsSnapshot, error) {
 		if kind != registry.DWORD {
 			return s, fmt.Errorf("unsupported ProxyEnable registry value type: %d", kind)
 		}
-		s.enable = windowsValue{present: true, kind: kind, number: uint32(v)}
+		s.Enable = windowsValue{Present: true, Kind: kind, Number: uint32(v)}
 	} else if !errors.Is(err, registry.ErrNotExist) {
 		return s, fmt.Errorf("read ProxyEnable: %w", err)
 	}
@@ -219,59 +266,64 @@ func readWindowsSnapshot(k wininetKey) (windowsSnapshot, error) {
 		if kind != registry.SZ && kind != registry.EXPAND_SZ {
 			return windowsValue{}, fmt.Errorf("unsupported %s registry value type: %d", name, kind)
 		}
-		return windowsValue{present: true, kind: kind, text: v}, nil
+		return windowsValue{Present: true, Kind: kind, Text: v}, nil
 	}
-	if s.server, err = readString("ProxyServer"); err != nil {
+	if s.Server, err = readString("ProxyServer"); err != nil {
 		return s, err
 	}
-	if s.override, err = readString("ProxyOverride"); err != nil {
+	if s.Override, err = readString("ProxyOverride"); err != nil {
 		return s, err
 	}
 	return s, nil
 }
 
 func setWindowsValue(k wininetKey, name string, v windowsValue) error {
-	if !v.present {
+	if !v.Present {
 		err := k.DeleteValue(name)
 		if errors.Is(err, registry.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
-	switch v.kind {
+	switch v.Kind {
 	case registry.DWORD:
-		return k.SetDWordValue(name, v.number)
+		return k.SetDWordValue(name, v.Number)
 	case registry.SZ:
-		return k.SetStringValue(name, v.text)
+		return k.SetStringValue(name, v.Text)
 	case registry.EXPAND_SZ:
-		return k.SetExpandStringValue(name, v.text)
+		return k.SetExpandStringValue(name, v.Text)
 	default:
-		return fmt.Errorf("unsupported registry value type: %d", v.kind)
+		return fmt.Errorf("unsupported registry value type: %d", v.Kind)
 	}
 }
 
 // writeWindowsSnapshot writes the endpoint/bypass before enabling, and disables
 // before removing/changing an endpoint. On rollback, try each field and report
 // all errors so one failed write cannot silently skip the remaining restoration.
-func writeWindowsSnapshot(k wininetKey, state, target windowsSnapshot, bestEffort bool) (windowsSnapshot, error) {
+func (m *windowsManager) writeWindowsSnapshot(k wininetKey, state, target windowsSnapshot, bestEffort bool) (windowsSnapshot, error) {
 	names := []string{"ProxyServer", "ProxyOverride", "ProxyEnable"}
-	if !target.enable.present || target.enable.number == 0 {
+	if !target.Enable.Present || target.Enable.Number == 0 {
 		names = []string{"ProxyEnable", "ProxyServer", "ProxyOverride"}
 	}
 	var errs error
 	for _, name := range names {
+		next := state
 		var field *windowsValue
 		var value windowsValue
 		switch name {
 		case "ProxyEnable":
-			field, value = &state.enable, target.enable
+			field, value = &next.Enable, target.Enable
 		case "ProxyServer":
-			field, value = &state.server, target.server
+			field, value = &next.Server, target.Server
 		case "ProxyOverride":
-			field, value = &state.override, target.override
+			field, value = &next.Override, target.Override
 		}
 		if *field == value {
 			continue
+		}
+		*field = value
+		if err := m.journal.save(recoveryRecord{*m.orig, state, next}); err != nil {
+			return state, errors.Join(errs, err)
 		}
 		if err := setWindowsValue(k, name, value); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("write %s: %w", name, err))
@@ -279,7 +331,7 @@ func writeWindowsSnapshot(k wininetKey, state, target windowsSnapshot, bestEffor
 				break
 			}
 		} else {
-			*field = value
+			state = next
 		}
 	}
 	return state, errs
@@ -290,29 +342,38 @@ func writeWindowsSnapshot(k wininetKey, state, target windowsSnapshot, bestEffor
 // adapter. Read back each completed write set; refuse to roll back if the
 // observed values differ from ours, to avoid overwriting third-party changes.
 func (m *windowsManager) transition(k wininetKey, before, target windowsSnapshot) (windowsSnapshot, bool, error) {
-	expected, applyErr := writeWindowsSnapshot(k, before, target, false)
+	expected, applyErr := m.writeWindowsSnapshot(k, before, target, false)
 	if applyErr == nil {
 		applyErr = m.notify()
 	}
 	observed, readErr := readWindowsSnapshot(k)
 	if readErr != nil {
+		m.journal.pending = m.journal.path != ""
 		return expected, false, errors.Join(applyErr, fmt.Errorf("verify WinINET update: %w", readErr))
 	}
 	if observed != expected {
+		m.journal.pending = m.journal.path != ""
 		return expected, false, errors.Join(applyErr, errors.New("WinINET values changed during update; refusing to overwrite unexpected values"))
+	}
+	if applyErr == nil && target != *m.orig {
+		applyErr = m.journal.save(recoveryRecord{*m.orig, expected, expected})
 	}
 	if applyErr == nil {
 		return expected, true, nil
 	}
 
-	expected, rollbackErr := writeWindowsSnapshot(k, expected, before, true)
+	expected, rollbackErr := m.writeWindowsSnapshot(k, expected, before, true)
 	refreshErr := m.notify()
 	observed, readErr = readWindowsSnapshot(k)
 	recoveryErr := errors.Join(rollbackErr, refreshErr, readErr)
 	if readErr == nil && observed != expected {
 		recoveryErr = errors.Join(recoveryErr, errors.New("WinINET values changed during rollback"))
 	}
+	if readErr == nil && observed == expected && expected != *m.orig {
+		recoveryErr = errors.Join(recoveryErr, m.journal.save(recoveryRecord{*m.orig, expected, expected}))
+	}
 	if recoveryErr != nil {
+		m.journal.pending = m.journal.path != ""
 		return expected, false, errors.Join(applyErr, fmt.Errorf("WinINET rollback incomplete: %w", recoveryErr))
 	}
 	if expected != before {

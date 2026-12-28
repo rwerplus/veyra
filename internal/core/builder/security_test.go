@@ -38,6 +38,15 @@ func TestRejectImportedTLSBypass(t *testing.T) {
 	}
 }
 
+func TestAttachTLSNeverEmitsCertificateBypass(t *testing.T) {
+	out := map[string]any{}
+	attachTLS(out, parser.NodeConfig{Insecure: true}, true)
+	tls, ok := out["tls"].(map[string]any)
+	if !ok || tls["enabled"] != true || tls["insecure"] == true {
+		t.Fatalf("unexpected TLS settings: %v", tls)
+	}
+}
+
 func TestAuthenticatedLANCreatesOnlySeparateRestrictedListener(t *testing.T) {
 	p, e := parser.ParseLink("socks5://127.0.0.1:1080")
 	if e != nil {

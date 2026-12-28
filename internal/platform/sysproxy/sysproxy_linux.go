@@ -3,14 +3,16 @@
 package sysproxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os/exec"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 type settingKey struct{ schema, name string }
@@ -28,18 +30,74 @@ var linuxKeys = []settingKey{
 
 type linuxSnapshot map[settingKey]string
 
+func (k settingKey) MarshalText() ([]byte, error) {
+	return []byte(k.schema + "/" + k.name), nil
+}
+
+func (k *settingKey) UnmarshalText(raw []byte) error {
+	for _, known := range linuxKeys {
+		if string(raw) == known.schema+"/"+known.name {
+			*k = known
+			return nil
+		}
+	}
+	return errInvalidJournal
+}
+
+type recoveryRecord struct {
+	Original, Before, After linuxSnapshot
+}
+
+func (r recoveryRecord) valid() bool {
+	for _, s := range []linuxSnapshot{r.Original, r.Before, r.After} {
+		for _, k := range linuxKeys {
+			if s[k] == "" || strings.ContainsRune(s[k], 0) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 type linuxManager struct {
 	mu             sync.Mutex
+	journal        journal
+	recoverBy      time.Time
 	cur            Config
 	original, last linuxSnapshot
 	run            func(args ...string) (string, error)
 }
 
 func NewSystemManager() Manager {
-	return &linuxManager{run: func(args ...string) (string, error) {
-		out, err := exec.Command("gsettings", args...).Output()
-		return strings.TrimSpace(string(out)), err
-	}}
+	m := &linuxManager{}
+	m.run = func(args ...string) (string, error) {
+		return runGSettingsWithTimeout(proxyCommandTimeout(m.recoverBy), args...)
+	}
+	return m
+}
+
+func runGSettingsWithTimeout(timeout time.Duration, args ...string) (string, error) {
+	if timeout <= 0 {
+		return "", context.DeadlineExceeded
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gsettings", args...)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return strings.TrimSpace(string(out)), err
+}
+
+func (m *linuxManager) Recover(dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journal = newJournal(dir)
+	m.recoverBy = time.Now().Add(startupRecoveryBudget)
+	defer func() { m.recoverBy = time.Time{} }()
+	return m.restoreLocked()
 }
 
 func (m *linuxManager) read() (linuxSnapshot, error) {
@@ -57,11 +115,7 @@ func (m *linuxManager) read() (linuxSnapshot, error) {
 	return s, nil
 }
 func copyLinux(s linuxSnapshot) linuxSnapshot {
-	out := make(linuxSnapshot, len(s))
-	for k, v := range s {
-		out[k] = v
-	}
-	return out
+	return maps.Clone(s)
 }
 
 // GVariant strings are quoted, never interpreted by a shell.
@@ -73,7 +127,8 @@ func gvariantString(s string) string {
 	return "'" + s + "'"
 }
 
-func (m *linuxManager) write(before, target linuxSnapshot, bestEffort bool) error {
+func (m *linuxManager) write(before, target linuxSnapshot) (recoveryRecord, error) {
+	state := copyLinux(before)
 	order := append([]settingKey(nil), linuxKeys[1:]...)
 	mode := linuxKeys[0]
 	if target[mode] == "'manual'" {
@@ -81,46 +136,59 @@ func (m *linuxManager) write(before, target linuxSnapshot, bestEffort bool) erro
 	} else {
 		order = append([]settingKey{mode}, order...)
 	}
-	var result error
 	for _, k := range order {
-		if before[k] == target[k] {
+		if state[k] == target[k] {
 			continue
+		}
+		next := copyLinux(state)
+		next[k] = target[k]
+		change := recoveryRecord{m.original, state, next}
+		if err := m.journal.save(change); err != nil {
+			return recoveryRecord{m.original, state, state}, err
 		}
 		_, err := m.run("set", k.schema, k.name, target[k])
 		if err != nil {
-			result = errors.Join(result, fmt.Errorf("write GNOME system proxy %s/%s: %w", k.schema, k.name, err))
-			if !bestEffort {
-				return result
-			}
+			// Don't replace the journal until we know if this write landed.
+			return change, fmt.Errorf("write GNOME system proxy %s/%s: %w", k.schema, k.name, err)
 		}
+		state = next
 	}
-	return result
+	return recoveryRecord{m.original, state, state}, nil
 }
 
 func (m *linuxManager) transition(before, target linuxSnapshot) (linuxSnapshot, error) {
-	err := m.write(before, target, false)
-	if err == nil {
-		actual, e := m.read()
-		if e == nil && reflect.DeepEqual(actual, target) {
-			return actual, nil
-		}
-		err = errors.Join(e, errors.New("GNOME proxy readback did not match requested values"))
-	}
+	expected, err := m.write(before, target)
 	actual, readErr := m.read()
-	if readErr != nil {
-		// We can no longer determine which writes took effect; attempt all
-		// fields from the known prior snapshot, then read back the result.
-		actual = make(linuxSnapshot)
+	// A failed or timed-out setter may have taken effect. Only undo a
+	// state we could have produced, never roll back unknown values.
+	if readErr != nil || (!maps.Equal(actual, expected.Before) && !maps.Equal(actual, expected.After)) {
+		m.journal.pending = m.journal.path != ""
+		return expected.After, errors.Join(err, readErr, errors.New("GNOME proxy update not confirmed"))
 	}
-	rollbackErr := m.write(actual, before, true)
+	if err == nil && !maps.Equal(actual, m.original) {
+		err = m.journal.save(recoveryRecord{m.original, actual, actual})
+	}
+	if err == nil {
+		return actual, nil
+	}
+	expected, rollbackErr := m.write(actual, before)
 	after, verifyErr := m.read()
-	if verifyErr != nil || !reflect.DeepEqual(after, before) {
-		return after, errors.Join(err, readErr, rollbackErr, verifyErr, errors.New("GNOME proxy rollback not confirmed"))
+	if verifyErr != nil || !maps.Equal(after, expected.After) || !maps.Equal(after, before) {
+		m.journal.pending = m.journal.path != ""
+		return expected.After, errors.Join(err, rollbackErr, verifyErr, errors.New("GNOME proxy rollback not confirmed"))
+	}
+	if !maps.Equal(after, m.original) {
+		rollbackErr = errors.Join(rollbackErr, m.journal.save(recoveryRecord{m.original, after, after}))
 	}
 	return after, errors.Join(err, rollbackErr)
 }
 
-func (m *linuxManager) release() { m.original = nil; m.last = nil; m.cur = Config{} }
+func (m *linuxManager) release() error {
+	m.original = nil
+	m.last = nil
+	m.cur = Config{}
+	return m.journal.clear()
+}
 func (m *linuxManager) externalChange(actual linuxSnapshot) error {
 	// If external settings still route traffic to our endpoint, don't
 	// relinquish ownership and then let the caller stop the core. Keep it
@@ -132,8 +200,7 @@ func (m *linuxManager) externalChange(actual linuxSnapshot) error {
 			}
 		}
 	}
-	m.release()
-	return errors.New("GNOME system proxy changed externally; external configuration left unchanged")
+	return errors.Join(errors.New("GNOME system proxy changed externally; external configuration left unchanged"), m.release())
 }
 
 func (m *linuxManager) Apply(cfg Config) error {
@@ -141,6 +208,11 @@ func (m *linuxManager) Apply(cfg Config) error {
 	defer m.mu.Unlock()
 	if !cfg.Enabled {
 		return m.restoreLocked()
+	}
+	if m.journal.pending {
+		if err := m.restoreLocked(); err != nil {
+			return err
+		}
 	}
 	host := strings.TrimSpace(cfg.Host)
 	if host == "" {
@@ -154,7 +226,7 @@ func (m *linuxManager) Apply(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	if m.original != nil && !reflect.DeepEqual(before, m.last) {
+	if m.original != nil && !maps.Equal(before, m.last) {
 		return m.externalChange(before)
 	}
 	if m.original == nil {
@@ -185,9 +257,9 @@ func (m *linuxManager) Apply(cfg Config) error {
 	after, err := m.transition(before, target)
 	m.last = after
 	if err != nil {
-		if reflect.DeepEqual(after, m.original) {
-			m.release()
-		} else if !reflect.DeepEqual(after, before) {
+		if !m.journal.pending && maps.Equal(after, m.original) {
+			return errors.Join(err, m.release())
+		} else if m.journal.pending || !maps.Equal(after, before) {
 			m.cur = Config{}
 		}
 		return err
@@ -199,26 +271,36 @@ func (m *linuxManager) Apply(cfg Config) error {
 }
 
 func (m *linuxManager) restoreLocked() error {
-	if m.original == nil {
+	rec, err := m.journal.load()
+	if err != nil {
+		return err
+	}
+	if rec == nil && m.original == nil {
 		return nil
 	}
 	before, err := m.read()
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(before, m.last) {
+	if rec != nil {
+		m.original, m.last = rec.Original, rec.After
+		if maps.Equal(before, rec.Before) || maps.Equal(before, rec.Original) {
+			m.last = before
+		}
+		m.journal.pending = false
+	}
+	if !maps.Equal(before, m.last) {
 		return m.externalChange(before)
 	}
 	after, err := m.transition(before, m.original)
 	m.last = after
 	if err != nil {
-		if !reflect.DeepEqual(after, before) {
+		if m.journal.pending || !maps.Equal(after, before) {
 			m.cur = Config{}
 		}
 		return err
 	}
-	m.release()
-	return nil
+	return m.release()
 }
 func (m *linuxManager) Restore() error { m.mu.Lock(); defer m.mu.Unlock(); return m.restoreLocked() }
 func (m *linuxManager) Current() Config {

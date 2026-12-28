@@ -18,27 +18,78 @@ import (
 
 type macRun func(...string) (string, error)
 type macProxy struct {
-	enabled bool
-	host    string
-	port    int
+	Enabled bool
+	Host    string
+	Port    int
 }
 type macChange struct {
-	service, kind                 string
-	previous, applied             macProxy
-	previousBypass, appliedBypass []string
-}
-type darwinManager struct {
-	mu    sync.Mutex
-	cur   Config
-	owned []macChange
-	run   macRun
+	Service, Kind                 string
+	Previous, Applied             macProxy
+	PreviousBypass, AppliedBypass []string
+	Restoring                     bool
 }
 
-func NewSystemManager() Manager { return &darwinManager{run: runNetworksetup} }
-func runNetworksetup(args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+type recoveryRecord struct {
+	Changes []macChange
+}
+
+func (r recoveryRecord) valid() bool {
+	for _, c := range r.Changes {
+		if c.Service == "" || strings.ContainsAny(c.Service, "\x00\r\n") {
+			return false
+		}
+		switch c.Kind {
+		case "bypass":
+			if len(c.AppliedBypass) == 0 {
+				return false
+			}
+		case "webproxy", "securewebproxy", "socksfirewallproxy":
+			for _, p := range []macProxy{c.Previous, c.Applied} {
+				if p.Host == "" || strings.ContainsAny(p.Host, "\x00\r\n") || p.Port < 1 || p.Port > 65535 {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return len(r.Changes) > 0
+}
+
+type darwinManager struct {
+	mu        sync.Mutex
+	journal   journal
+	recoverBy time.Time
+	cur       Config
+	owned     []macChange
+	run       macRun
+}
+
+func NewSystemManager() Manager {
+	m := &darwinManager{}
+	m.run = func(args ...string) (string, error) {
+		return runNetworksetup(proxyCommandTimeout(m.recoverBy), args...)
+	}
+	return m
+}
+
+func (m *darwinManager) Recover(dir string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.journal = newJournal(dir)
+	m.recoverBy = time.Now().Add(startupRecoveryBudget)
+	defer func() { m.recoverBy = time.Time{} }()
+	return m.restoreLocked()
+}
+
+func runNetworksetup(timeout time.Duration, args ...string) (string, error) {
+	if timeout <= 0 {
+		return "", context.DeadlineExceeded
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	c := exec.CommandContext(ctx, "/usr/sbin/networksetup", args...)
+	c.WaitDelay = time.Second
 	c.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	out, err := c.CombinedOutput()
 	if err != nil || ctx.Err() != nil {
@@ -136,11 +187,11 @@ func (m *darwinManager) readBypass(svc string) ([]string, error) {
 	return domains, nil
 }
 func (m *darwinManager) setProxy(svc, kind string, p macProxy) error {
-	if _, err := m.run("-set"+kind, svc, p.host, strconv.Itoa(p.port), "off"); err != nil {
+	if _, err := m.run("-set"+kind, svc, p.Host, strconv.Itoa(p.Port), "off"); err != nil {
 		return err
 	}
 	state := "off"
-	if p.enabled {
+	if p.Enabled {
 		state = "on"
 	}
 	_, err := m.run("-set"+kind+"state", svc, state)
@@ -186,12 +237,12 @@ func (m *darwinManager) plan(cfg Config) ([]macChange, error) {
 			}
 			// networksetup documents setting a domain and port, but does not document
 			// a reliable exact reset of an unset endpoint. Never overwrite such state.
-			if old.host == "" || old.port <= 0 || old.port > 65535 {
+			if old.Host == "" || old.Port <= 0 || old.Port > 65535 {
 				return nil, fmt.Errorf("service %q has an unset %s endpoint; this beta cannot restore it exactly; use the app's local proxy manually", svc, kind)
 			}
 			wanted := macProxy{true, host, cfg.Port}
 			if old != wanted {
-				changes = append(changes, macChange{service: svc, kind: kind, previous: old, applied: wanted})
+				changes = append(changes, macChange{Service: svc, Kind: kind, Previous: old, Applied: wanted})
 			}
 		}
 		if len(cfg.Bypass) > 0 {
@@ -200,7 +251,7 @@ func (m *darwinManager) plan(cfg Config) ([]macChange, error) {
 				return nil, err
 			}
 			if !slices.Equal(old, cfg.Bypass) {
-				changes = append(changes, macChange{service: svc, kind: "bypass", previousBypass: old, appliedBypass: slices.Clone(cfg.Bypass)})
+				changes = append(changes, macChange{Service: svc, Kind: "bypass", PreviousBypass: old, AppliedBypass: slices.Clone(cfg.Bypass)})
 			}
 		}
 	}
@@ -210,101 +261,133 @@ func (m *darwinManager) plan(cfg Config) ([]macChange, error) {
 // A readback is required after each write, even on failure. Track ownership
 // only of observed changes compatible with the attempted operation.
 func (m *darwinManager) applyChange(c macChange) (*macChange, error) {
-	if c.kind == "bypass" {
-		before, err := m.readBypass(c.service)
+	if c.Kind == "bypass" {
+		before, err := m.readBypass(c.Service)
 		if err != nil {
 			return nil, err
 		}
-		if !slices.Equal(before, c.previousBypass) {
-			return nil, fmt.Errorf("proxy bypass changed externally on %q", c.service)
+		if !slices.Equal(before, c.PreviousBypass) {
+			return nil, fmt.Errorf("proxy bypass changed externally on %q", c.Service)
 		}
-		e := m.setBypass(c.service, c.appliedBypass)
-		observed, err := m.readBypass(c.service)
+		if err := m.journal.save(recoveryRecord{append(m.owned, c)}); err != nil {
+			return nil, err
+		}
+		e := m.setBypass(c.Service, c.AppliedBypass)
+		observed, err := m.readBypass(c.Service)
 		if err != nil {
 			return &c, errors.Join(e, err)
 		}
-		if slices.Equal(observed, c.appliedBypass) {
+		if slices.Equal(observed, c.AppliedBypass) {
 			return &c, e
 		}
-		if slices.Equal(observed, c.previousBypass) {
-			return nil, errors.Join(e, fmt.Errorf("proxy bypass did not change on %q", c.service))
+		if slices.Equal(observed, c.PreviousBypass) {
+			return nil, errors.Join(e, fmt.Errorf("proxy bypass did not change on %q", c.Service))
 		}
-		return nil, errors.Join(e, fmt.Errorf("proxy bypass changed unexpectedly on %q; external state preserved", c.service))
+		return nil, errors.Join(e, fmt.Errorf("proxy bypass changed unexpectedly on %q; external state preserved", c.Service))
 	}
-	before, err := m.readProxy(c.service, c.kind)
+	before, err := m.readProxy(c.Service, c.Kind)
 	if err != nil {
 		return nil, err
 	}
-	if before != c.previous {
-		return nil, fmt.Errorf("%s changed externally on %q", c.kind, c.service)
+	if before != c.Previous {
+		return nil, fmt.Errorf("%s changed externally on %q", c.Kind, c.Service)
 	}
-	e := m.setProxy(c.service, c.kind, c.applied)
-	observed, err := m.readProxy(c.service, c.kind)
+	if err := m.journal.save(recoveryRecord{append(m.owned, c)}); err != nil {
+		return nil, err
+	}
+	e := m.setProxy(c.Service, c.Kind, c.Applied)
+	observed, err := m.readProxy(c.Service, c.Kind)
 	if err != nil {
 		return &c, errors.Join(e, err)
 	}
-	if observed == c.applied {
+	if observed == c.Applied {
 		return &c, e
 	}
-	if observed == c.previous {
-		return nil, errors.Join(e, fmt.Errorf("%s did not change on %q", c.kind, c.service))
+	if observed == c.Previous {
+		return nil, errors.Join(e, fmt.Errorf("%s did not change on %q", c.Kind, c.Service))
 	}
-	if (observed.host == c.applied.host && observed.port == c.applied.port) || (observed.host == c.previous.host && observed.port == c.previous.port) {
-		c.applied = observed
-		return &c, errors.Join(e, fmt.Errorf("%s only partly changed on %q", c.kind, c.service))
+	if (observed.Host == c.Applied.Host && observed.Port == c.Applied.Port) || (observed.Host == c.Previous.Host && observed.Port == c.Previous.Port) {
+		c.Applied = observed
+		return &c, errors.Join(e, fmt.Errorf("%s only partly changed on %q", c.Kind, c.Service))
 	}
-	return nil, errors.Join(e, fmt.Errorf("%s changed unexpectedly on %q; external state preserved", c.kind, c.service))
+	return nil, errors.Join(e, fmt.Errorf("%s changed unexpectedly on %q; external state preserved", c.Kind, c.Service))
 }
 
 // Restore only settings whose values still match the state this manager wrote.
 func (m *darwinManager) restoreLocked() error {
+	rec, err := m.journal.load()
+	if err != nil {
+		return err
+	}
+	if rec != nil {
+		m.owned = rec.Changes
+		m.journal.pending = false
+	}
+	if len(m.owned) == 0 && !m.cur.Enabled {
+		return nil
+	}
 	var failures []error
 	var remaining []macChange
 	for i := len(m.owned) - 1; i >= 0; i-- {
 		c := m.owned[i]
-		if c.kind == "bypass" {
-			now, err := m.readBypass(c.service)
+		if c.Kind == "bypass" {
+			now, err := m.readBypass(c.Service)
 			if err != nil {
 				failures = append(failures, err)
 				remaining = append(remaining, c)
 				continue
 			}
-			if slices.Equal(now, c.previousBypass) {
+			if slices.Equal(now, c.PreviousBypass) {
 				continue
 			}
-			if !slices.Equal(now, c.appliedBypass) {
-				failures = append(failures, fmt.Errorf("proxy bypass changed externally on %q; not overwritten", c.service))
+			if !slices.Equal(now, c.AppliedBypass) {
+				failures = append(failures, fmt.Errorf("proxy bypass changed externally on %q; not overwritten", c.Service))
 				continue
 			}
-			err = m.setBypass(c.service, c.previousBypass)
-			observed, checkErr := m.readBypass(c.service)
-			if err != nil || checkErr != nil || !slices.Equal(observed, c.previousBypass) {
-				failures = append(failures, errors.Join(err, checkErr, fmt.Errorf("proxy bypass restore unverified on %q", c.service)))
+			err = m.setBypass(c.Service, c.PreviousBypass)
+			observed, checkErr := m.readBypass(c.Service)
+			if err != nil || checkErr != nil || !slices.Equal(observed, c.PreviousBypass) {
+				failures = append(failures, errors.Join(err, checkErr, fmt.Errorf("proxy bypass restore unverified on %q", c.Service)))
 				remaining = append(remaining, c)
 			}
 			continue
 		}
-		now, err := m.readProxy(c.service, c.kind)
+		now, err := m.readProxy(c.Service, c.Kind)
 		if err != nil {
 			failures = append(failures, err)
 			remaining = append(remaining, c)
 			continue
 		}
-		if now == c.previous {
+		if now == c.Previous {
 			continue
 		}
-		if now != c.applied {
-			failures = append(failures, fmt.Errorf("%s changed externally on %q; not overwritten", c.kind, c.service))
+		// networksetup sets the endpoint (and enables it) before the
+		// separate state command can disable a previously inactive proxy.
+		intermediate := c.Previous
+		intermediate.Enabled = true
+		if now != c.Applied && !(c.Restoring && now == intermediate) {
+			failures = append(failures, fmt.Errorf("%s changed externally on %q; not overwritten", c.Kind, c.Service))
 			continue
 		}
-		err = m.setProxy(c.service, c.kind, c.previous)
-		observed, checkErr := m.readProxy(c.service, c.kind)
-		if err != nil || checkErr != nil || observed != c.previous {
-			failures = append(failures, errors.Join(err, checkErr, fmt.Errorf("%s restore unverified on %q", c.kind, c.service)))
+		if !c.Previous.Enabled && !c.Restoring {
+			c.Restoring = true
+			m.owned[i] = c
+			if err := m.journal.save(recoveryRecord{m.owned}); err != nil {
+				c.Restoring = false
+				m.owned[i] = c
+				failures = append(failures, err)
+				remaining = append(remaining, c)
+				continue
+			}
+		}
+		err = m.setProxy(c.Service, c.Kind, c.Previous)
+		observed, checkErr := m.readProxy(c.Service, c.Kind)
+		if err != nil || checkErr != nil || observed != c.Previous {
+			failures = append(failures, errors.Join(err, checkErr, fmt.Errorf("%s restore unverified on %q", c.Kind, c.Service)))
 			// A partly restored endpoint is still ours if it equals one of the
 			// endpoints we just touched, permitting a subsequent safe retry.
-			if checkErr == nil && ((observed.host == c.previous.host && observed.port == c.previous.port) || (observed.host == c.applied.host && observed.port == c.applied.port)) {
-				c.applied = observed
+			if checkErr == nil && ((observed.Host == c.Previous.Host && observed.Port == c.Previous.Port) || (observed.Host == c.Applied.Host && observed.Port == c.Applied.Port)) {
+				c.Applied = observed
 			}
 			remaining = append(remaining, c)
 		}
@@ -313,6 +396,9 @@ func (m *darwinManager) restoreLocked() error {
 	m.owned = remaining
 	if len(remaining) == 0 {
 		m.cur = Config{}
+		failures = append(failures, m.journal.clear())
+	} else {
+		failures = append(failures, m.journal.save(recoveryRecord{remaining}))
 	}
 	return errors.Join(failures...)
 }
@@ -322,7 +408,7 @@ func (m *darwinManager) Apply(cfg Config) error {
 	if !cfg.Enabled {
 		return m.restoreLocked()
 	}
-	if len(m.owned) > 0 {
+	if m.journal.pending || len(m.owned) > 0 {
 		if err := m.restoreLocked(); err != nil {
 			return err
 		}

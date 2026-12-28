@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -236,6 +237,28 @@ func versionMatches(out, version string) bool {
 	}
 	return false
 }
+
+// Linux sends Pdeathsig on exit of the creating thread. Keep that thread
+// alive until Wait finishes, including for version and validation commands.
+func runCoreCommand(cmd *exec.Cmd, started chan<- error) error {
+	if runtime.GOOS == "linux" {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+	}
+	err := configureCommand(cmd)
+	if err == nil {
+		cmd.WaitDelay = time.Second
+		err = cmd.Start()
+	}
+	if started != nil {
+		started <- err
+	}
+	if err != nil {
+		return err
+	}
+	return cmd.Wait()
+}
+
 func strictJSONObject(raw []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
@@ -396,18 +419,21 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 		args = xray.VersionArgs()
 	}
 	versionCmd := exec.CommandContext(versionCtx, info.Path, args...)
-	configureCommand(versionCmd)
 	versionCmd.Dir = dir
 	versionCmd.Env = childEnv(dir, info)
-	out, versionErr := versionCmd.CombinedOutput()
+	var out limitedDiagnostic
+	versionCmd.Stdout, versionCmd.Stderr = &out, &out
+	versionErr := runCoreCommand(versionCmd, nil)
 	cancelVersion()
-	if versionErr != nil || len(out) > 16384 || !versionMatches(string(out), info.Version) {
+	if versionErr != nil {
+		return nil, fmt.Errorf("无法运行内核版本检查: %w", versionErr)
+	}
+	if out.truncated || !versionMatches(out.String(), info.Version) {
 		return nil, errors.New("真实内核版本未匹配已校验的安装版本")
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	check := exec.CommandContext(checkCtx, info.Path, commandArgs(info.Kind, path, dir, true)...)
-	configureCommand(check)
 	check.Dir = dir
 	check.Env = childEnv(dir, info)
 	check.Stdout, check.Stderr = io.Discard, io.Discard
@@ -415,7 +441,7 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	if s.diagnostic != nil {
 		check.Stdout, check.Stderr = &diagnostic, &diagnostic
 	}
-	if err = check.Run(); err != nil {
+	if err = runCoreCommand(check, nil); err != nil {
 		if s.diagnostic != nil {
 			fmt.Fprintf(s.diagnostic, "native %s configuration diagnostic (synthetic CI only): %s\n", info.Kind, strings.ReplaceAll(diagnostic.String(), secret, "[redacted]"))
 		}
@@ -428,7 +454,6 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 		x.state.ModesAvailable = true
 	}
 	x.cmd = exec.Command(info.Path, commandArgs(info.Kind, path, dir, false)...)
-	configureCommand(x.cmd)
 	x.cmd.Dir = dir
 	x.cmd.Env = childEnv(dir, info)
 	x.cmd.Stdout, x.cmd.Stderr = io.Discard, io.Discard
@@ -463,10 +488,15 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 	if err := portAvailable(x.state.Port); err != nil {
 		return err
 	}
-	if err := x.cmd.Start(); err != nil {
+	started := make(chan error)
+	go func() {
+		_ = runCoreCommand(x.cmd, started)
+		close(x.done)
+		s.exited(x)
+	}()
+	if err := <-started; err != nil {
 		return err
 	}
-	go func() { _ = x.cmd.Wait(); close(x.done); go s.exited(x) }()
 	startup := 12 * time.Second
 	if x.info.Kind == "mihomo" && bytes.Contains(x.raw, []byte("rule-providers")) {
 		startup = 50 * time.Second
@@ -699,8 +729,9 @@ func (s *Supervisor) CurrentConfig() (State, []byte) {
 // Only the synthetic CI fixture sets Supervisor.diagnostic. Production never
 // captures a native configuration error that might quote private node data.
 type limitedDiagnostic struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	truncated bool
 }
 
 func (l *limitedDiagnostic) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.buf.String() }
@@ -722,10 +753,11 @@ func (l *limitedDiagnostic) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	n := len(p)
 	left := 16384 - l.buf.Len()
+	if n > left {
+		l.truncated = true
+		p = p[:left]
+	}
 	if left > 0 {
-		if left < n {
-			p = p[:left]
-		}
 		_, _ = l.buf.Write(p)
 	}
 	return n, nil

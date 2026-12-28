@@ -172,6 +172,13 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.token = token
 	d.listener = ln
+	// Only the endpoint owner may recover a previous daemon's OS changes.
+	// Leave IPC available on failure so Stop can retry a transient error.
+	if proxy, ok := d.sysproxy.(sysproxy.Recoverable); ok {
+		if err := proxy.Recover(d.opts.Endpoint.DataDir); err != nil {
+			d.appendLog("error", "sysproxy", "启动时未能确认系统代理恢复，请检查系统设置并重试停止内核："+err.Error())
+		}
+	}
 	// Recover interrupted local encrypted backup restoration before accepting any IPC.
 	if err := d.recoverBackupRestore(ctx); err != nil {
 		_ = ln.Close()
@@ -241,8 +248,8 @@ func (d *Daemon) Shutdown(ctx context.Context) error {
 	if d.cancel != nil {
 		d.cancel()
 	}
-	proxyErr := d.sysproxy.Restore()
 	d.policyMu.Lock()
+	proxyErr := d.sysproxy.Restore()
 	engineErr := errors.Join(d.stopEmbeddedAndRestoreTUN(), d.external.Stop())
 	d.policyMu.Unlock()
 	var serverErr error

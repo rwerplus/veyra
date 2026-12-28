@@ -4,10 +4,14 @@ package sysproxy
 
 import (
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"golang.org/x/sys/windows/registry"
+	"veyra/internal/api"
 )
 
 var errFakeRegistry = errors.New("injected registry failure")
@@ -19,14 +23,15 @@ type fakeWininetKey struct {
 	failWrite map[string]map[int]bool
 	attempts  map[string]int
 	writes    []string
+	crashAt   int
 }
 
 func fakeDWord(v uint32) windowsValue {
-	return windowsValue{present: true, kind: registry.DWORD, number: v}
+	return windowsValue{Present: true, Kind: registry.DWORD, Number: v}
 }
-func fakeStr(v string) windowsValue { return windowsValue{present: true, kind: registry.SZ, text: v} }
+func fakeStr(v string) windowsValue { return windowsValue{Present: true, Kind: registry.SZ, Text: v} }
 func fakeExpand(v string) windowsValue {
-	return windowsValue{present: true, kind: registry.EXPAND_SZ, text: v}
+	return windowsValue{Present: true, Kind: registry.EXPAND_SZ, Text: v}
 }
 
 func newFakeWininet(orig windowsSnapshot) *fakeWininetKey {
@@ -37,9 +42,9 @@ func newFakeWininet(orig windowsSnapshot) *fakeWininetKey {
 		attempts:  make(map[string]int),
 	}
 	for name, value := range map[string]windowsValue{
-		"ProxyEnable": orig.enable, "ProxyServer": orig.server, "ProxyOverride": orig.override,
+		"ProxyEnable": orig.Enable, "ProxyServer": orig.Server, "ProxyOverride": orig.Override,
 	} {
-		if value.present {
+		if value.Present {
 			f.values[name] = value
 		}
 	}
@@ -54,7 +59,7 @@ func (f *fakeWininetKey) GetIntegerValue(name string) (uint64, uint32, error) {
 	if !ok {
 		return 0, 0, registry.ErrNotExist
 	}
-	return uint64(v.number), v.kind, nil
+	return uint64(v.Number), v.Kind, nil
 }
 func (f *fakeWininetKey) GetStringValue(name string) (string, uint32, error) {
 	if err := f.reads[name]; err != nil {
@@ -64,7 +69,7 @@ func (f *fakeWininetKey) GetStringValue(name string) (string, uint32, error) {
 	if !ok {
 		return "", 0, registry.ErrNotExist
 	}
-	return v.text, v.kind, nil
+	return v.Text, v.Kind, nil
 }
 func (f *fakeWininetKey) set(name string, v windowsValue) error {
 	f.writes = append(f.writes, name)
@@ -72,10 +77,13 @@ func (f *fakeWininetKey) set(name string, v windowsValue) error {
 	if f.failWrite[name][f.attempts[name]] {
 		return errFakeRegistry
 	}
-	if v.present {
+	if v.Present {
 		f.values[name] = v
 	} else {
 		delete(f.values, name)
+	}
+	if len(f.writes) == f.crashAt {
+		panic("simulated crash")
 	}
 	return nil
 }
@@ -113,8 +121,115 @@ func assertWininetSnapshot(t *testing.T, f *fakeWininetKey, want windowsSnapshot
 
 var testWindowsConfig = Config{Enabled: true, Host: "127.0.0.1", Port: 2080, Bypass: []string{"localhost"}}
 
+func TestWindowsRecoverAtEveryRegistryWrite(t *testing.T) {
+	for i := 1; i <= 6; i++ {
+		t.Run(fmt.Sprint(i), func(t *testing.T) {
+			dir := recoveryDir(t)
+			orig := windowsSnapshot{Server: fakeExpand("%ORIGINAL%")}
+			f := newFakeWininet(orig)
+			m := fakeWindowsManager(f)
+			if err := m.Recover(dir); err != nil {
+				t.Fatal(err)
+			}
+			f.crashAt = i
+			interruptProxyWrite(t, func() error {
+				if err := m.Apply(testWindowsConfig); err != nil {
+					return err
+				}
+				return m.Restore()
+			})
+			if err := api.CheckPrivateFile(newJournal(dir).path); err != nil {
+				t.Fatal(err)
+			}
+			if err := fakeWindowsManager(f).Recover(dir); err != nil {
+				t.Fatal(err)
+			}
+			assertWininetSnapshot(t, f, orig)
+			assertRecovered(t, dir)
+		})
+	}
+}
+
+func TestWindowsRecoverReapplyAndRetry(t *testing.T) {
+	dir := recoveryDir(t)
+	orig := windowsSnapshot{Enable: fakeDWord(1), Server: fakeStr("original:3128"), Override: fakeExpand("%LOCAL%")}
+	f := newFakeWininet(orig)
+	m := fakeWindowsManager(f)
+	if err := m.Recover(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{2080, 2081} {
+		cfg := testWindowsConfig
+		cfg.Port = port
+		if err := m.Apply(cfg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.reads["ProxyServer"] = errFakeRegistry
+	restart := fakeWindowsManager(f)
+	if err := restart.Recover(dir); !errors.Is(err, errFakeRegistry) {
+		t.Fatalf("failed snapshot read: %v", err)
+	}
+	delete(f.reads, "ProxyServer")
+	f.failWrite["ProxyServer"] = map[int]bool{3: true}
+	if err := restart.Restore(); !errors.Is(err, errFakeRegistry) {
+		t.Fatalf("failed recovery: %v", err)
+	}
+	if err := fakeWindowsManager(f).Recover(dir); err != nil {
+		t.Fatal(err)
+	}
+	assertWininetSnapshot(t, f, orig)
+	assertRecovered(t, dir)
+}
+
+func TestWindowsRecoveryPreservesExternalChange(t *testing.T) {
+	dir := recoveryDir(t)
+	f := newFakeWininet(windowsSnapshot{Enable: fakeDWord(0)})
+	m := fakeWindowsManager(f)
+	if err := m.Recover(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(testWindowsConfig); err != nil {
+		t.Fatal(err)
+	}
+	// This was a legitimate intermediate state *before* committing Apply.
+	f.values["ProxyEnable"] = fakeDWord(0)
+	writes := len(f.writes)
+	if err := fakeWindowsManager(f).Recover(dir); err == nil || len(f.writes) != writes {
+		t.Fatal("recovery overwrote a later user change or hid the conflict")
+	}
+	assertRecovered(t, dir)
+}
+
+func TestWindowsJournalFailureNeverTakesOver(t *testing.T) {
+	dir := recoveryDir(t)
+	f := newFakeWininet(windowsSnapshot{})
+	m := fakeWindowsManager(f)
+	if err := m.Recover(dir); err != nil {
+		t.Fatal(err)
+	}
+	m.journal.path = filepath.Join(dir, "missing", "journal")
+	if err := m.Apply(testWindowsConfig); err == nil || len(f.writes) != 0 {
+		t.Fatal("failed journal write allowed registry changes")
+	}
+	path := newJournal(dir).path
+	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.SecurePrivateFile(path); err != nil {
+		t.Fatal(err)
+	}
+	restart := fakeWindowsManager(f)
+	if !errors.Is(restart.Recover(dir), errInvalidJournal) || !errors.Is(restart.Apply(testWindowsConfig), errInvalidJournal) {
+		t.Fatal("corrupt journal must block takeover and stay available for recovery")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "broken" || len(f.writes) != 0 {
+		t.Fatal("invalid journal or proxy was overwritten")
+	}
+}
+
 func TestWindowsDisableUnownedProxyLeavesOriginalUntouched(t *testing.T) {
-	orig := windowsSnapshot{enable: fakeDWord(1), server: fakeStr("external:8080"), override: fakeStr("<local>")}
+	orig := windowsSnapshot{Enable: fakeDWord(1), Server: fakeStr("external:8080"), Override: fakeStr("<local>")}
 	f := newFakeWininet(orig)
 	m := fakeWindowsManager(f)
 	m.openKey = func() (wininetKey, error) {
@@ -131,7 +246,7 @@ func TestWindowsDisableUnownedProxyLeavesOriginalUntouched(t *testing.T) {
 }
 
 func TestWindowsSnapshotRestoresAbsenceAndTypesAcrossSessions(t *testing.T) {
-	orig := windowsSnapshot{server: fakeExpand("%EXTERNAL_PROXY%")}
+	orig := windowsSnapshot{Server: fakeExpand("%EXTERNAL_PROXY%")}
 	f := newFakeWininet(orig)
 	m := fakeWindowsManager(f)
 	if err := m.Apply(testWindowsConfig); err != nil {
@@ -149,7 +264,7 @@ func TestWindowsSnapshotRestoresAbsenceAndTypesAcrossSessions(t *testing.T) {
 	assertWininetSnapshot(t, f, orig)
 
 	// Simulate an external proxy configured between Veyra sessions.
-	next := windowsSnapshot{enable: fakeDWord(1), server: fakeStr("other-proxy:8080"), override: fakeExpand("%LOCAL%")}
+	next := windowsSnapshot{Enable: fakeDWord(1), Server: fakeStr("other-proxy:8080"), Override: fakeExpand("%LOCAL%")}
 	f.values = newFakeWininet(next).values
 	if err := m.Apply(testWindowsConfig); err != nil {
 		t.Fatal(err)
@@ -161,7 +276,7 @@ func TestWindowsSnapshotRestoresAbsenceAndTypesAcrossSessions(t *testing.T) {
 }
 
 func TestWindowsFailedApplyRollsBackAndReturnsError(t *testing.T) {
-	orig := windowsSnapshot{enable: fakeDWord(0), server: fakeStr("external:8080"), override: fakeStr("external-bypass")}
+	orig := windowsSnapshot{Enable: fakeDWord(0), Server: fakeStr("external:8080"), Override: fakeStr("external-bypass")}
 	f := newFakeWininet(orig)
 	f.failWrite["ProxyOverride"] = map[int]bool{1: true}
 	m := fakeWindowsManager(f)
@@ -175,7 +290,7 @@ func TestWindowsFailedApplyRollsBackAndReturnsError(t *testing.T) {
 }
 
 func TestWindowsFailedRestoreRetainsOriginalAndAllowsRetry(t *testing.T) {
-	orig := windowsSnapshot{enable: fakeDWord(0), server: fakeStr("external:8080"), override: fakeStr("external-bypass")}
+	orig := windowsSnapshot{Enable: fakeDWord(0), Server: fakeStr("external:8080"), Override: fakeStr("external-bypass")}
 	f := newFakeWininet(orig)
 	m := fakeWindowsManager(f)
 	if err := m.Apply(testWindowsConfig); err != nil {
@@ -197,7 +312,7 @@ func TestWindowsFailedRestoreRetainsOriginalAndAllowsRetry(t *testing.T) {
 }
 
 func TestWindowsRollbackFailureRetainsBaselineForRecovery(t *testing.T) {
-	orig := windowsSnapshot{enable: fakeDWord(0), server: fakeStr("external:8080")}
+	orig := windowsSnapshot{Enable: fakeDWord(0), Server: fakeStr("external:8080")}
 	f := newFakeWininet(orig)
 	f.failWrite["ProxyOverride"] = map[int]bool{1: true}
 	f.failWrite["ProxyServer"] = map[int]bool{2: true}
@@ -215,7 +330,7 @@ func TestWindowsRollbackFailureRetainsBaselineForRecovery(t *testing.T) {
 }
 
 func TestWindowsExternalChangeIsNotClobbered(t *testing.T) {
-	f := newFakeWininet(windowsSnapshot{enable: fakeDWord(0), server: fakeStr("original:8080")})
+	f := newFakeWininet(windowsSnapshot{Enable: fakeDWord(0), Server: fakeStr("original:8080")})
 	m := fakeWindowsManager(f)
 	if err := m.Apply(testWindowsConfig); err != nil {
 		t.Fatal(err)
@@ -248,7 +363,7 @@ func TestWindowsReadFailurePreventsAnyWrite(t *testing.T) {
 }
 
 func TestWindowsNotificationFailureRollsBack(t *testing.T) {
-	orig := windowsSnapshot{enable: fakeDWord(0), server: fakeStr("original:8080")}
+	orig := windowsSnapshot{Enable: fakeDWord(0), Server: fakeStr("original:8080")}
 	f := newFakeWininet(orig)
 	m := fakeWindowsManager(f)
 	calls := 0
@@ -269,7 +384,7 @@ func TestWindowsNotificationFailureRollsBack(t *testing.T) {
 }
 
 func TestWindowsExternalBypassChangeKeepsRecoveryBaseline(t *testing.T) {
-	f := newFakeWininet(windowsSnapshot{enable: fakeDWord(0)})
+	f := newFakeWininet(windowsSnapshot{Enable: fakeDWord(0)})
 	m := fakeWindowsManager(f)
 	if err := m.Apply(testWindowsConfig); err != nil {
 		t.Fatal(err)
@@ -285,15 +400,15 @@ func TestWindowsExternalBypassChangeKeepsRecoveryBaseline(t *testing.T) {
 		t.Fatal("external change was overwritten or recovery ownership was lost")
 	}
 	// Simulate resolving the external conflict; restoring is now safe.
-	f.values["ProxyOverride"] = m.last.override
+	f.values["ProxyOverride"] = m.last.Override
 	if err := m.Restore(); err != nil {
 		t.Fatal(err)
 	}
-	assertWininetSnapshot(t, f, windowsSnapshot{enable: fakeDWord(0)})
+	assertWininetSnapshot(t, f, windowsSnapshot{Enable: fakeDWord(0)})
 }
 
 func TestWindowsCurrentReadsBackActualRegistry(t *testing.T) {
-	f := newFakeWininet(windowsSnapshot{enable: fakeDWord(0)})
+	f := newFakeWininet(windowsSnapshot{Enable: fakeDWord(0)})
 	m := fakeWindowsManager(f)
 	if err := m.Apply(testWindowsConfig); err != nil {
 		t.Fatal(err)
