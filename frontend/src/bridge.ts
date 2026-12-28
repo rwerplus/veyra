@@ -23,6 +23,7 @@ export interface Settings {
   disable_tray: boolean; skip_delete_confirm: boolean; minimize_to_tray_on_close: boolean;
   tun_stack: string; xray_interface?: string; tun_interface_name: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
   tun_fake_ip?: boolean; tun_fake_ip_exclude?: string[] | null;
+  tun_parallel_dns?: boolean; tun_split_dns?: boolean; tun_auto_mtu?: boolean;
   ad_block_domains: string[]; tls_fragment_enabled: boolean; tls_fragment_range: string;
 }
 export interface Group {
@@ -75,6 +76,7 @@ const METHODS = new Set([
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
   "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",
+  "CompareClients","CancelComparison",
   "ManagedCoreCatalog","CheckCoreRelease","InstallCore","NativeCoreConfig","SaveNativeCoreConfig","StartNativeCore",
   "SetNativeCoreMode","NativeRuleTargets","AssignNativeRule","AssignConnectionRule","ListBackups","CreateBackup","PreviewBackup","RestoreBackup",
   "CheckAppUpdate","DownloadAppUpdate","ResolveAppUpdate","ExportDiagnostics","BuiltinMihomoScript","MihomoProfileDraft","PreviewJS","ParseMihomoGroups",
@@ -101,7 +103,7 @@ export async function invoke<T = void>(method:string,...args:unknown[]):Promise<
   if (!fn) throw new Error("本地守护进程接口尚未就绪")
   return await fn.apply(host,args) as T
 }
-export function subscribe(name:"veyra:state"|"veyra:update-progress",callback:(...args:unknown[])=>void):()=>void{
+export function subscribe(name:"veyra:state"|"veyra:update-progress"|"veyra:benchmark",callback:(...args:unknown[])=>void):()=>void{
   const runtime=window.runtime
   const cleanup=runtime?.EventsOn?.(name,callback)
   return typeof cleanup==="function" ? cleanup : ()=>runtime?.EventsOff?.(name)

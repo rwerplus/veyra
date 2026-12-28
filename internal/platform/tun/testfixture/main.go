@@ -110,7 +110,21 @@ func (f *fixture) socks(c net.Conn) {
 			return
 		}
 		payload := make([]byte, len("tun-probe"))
-		if _, err := io.ReadFull(c, payload); err != nil || string(payload) != "tun-probe" {
+		if _, err := io.ReadFull(c, payload); err != nil {
+			return
+		}
+		if string(payload) == "tun-bench" {
+			// One fixed, bounded MiB. Never dial or forward an arbitrary target.
+			var block [32768]byte
+			block[0] = 0x56
+			for range 32 {
+				if _, err := c.Write(block[:]); err != nil {
+					return
+				}
+			}
+			return
+		}
+		if string(payload) != "tun-probe" {
 			return
 		}
 		if _, err := c.Write([]byte("tun-marker")); err == nil {

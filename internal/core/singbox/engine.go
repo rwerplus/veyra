@@ -79,6 +79,13 @@ func NewEngine(logSink LogSink) *Engine {
 // Start compiles and launches sing-box from raw JSON config.
 // If an instance is already running, it cleanly stops the previous instance first.
 func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
+	return e.StartWithHandoff(ctx, rawJSON, nil)
+}
+
+// StartWithHandoff constructs the inactive candidate while the old listener
+// still handles traffic. The daemon may veto the swap before any old socket
+// is closed. It serializes transitions and owns the system proxy.
+func (e *Engine) StartWithHandoff(ctx context.Context, rawJSON []byte, beforeSwap func() error) error {
 	runCtx, cancel := context.WithCancel(include.Context(ctx))
 	opts, err := builder.ParseAndValidate(runCtx, rawJSON)
 	if err != nil {
@@ -136,6 +143,14 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 
 	if router := inst.Router(); router != nil {
 		router.AppendTracker(e.tracker)
+	}
+
+	if beforeSwap != nil {
+		if err := beforeSwap(); err != nil {
+			_ = inst.Close()
+			cancel()
+			return err
+		}
 	}
 
 	e.mu.Lock()

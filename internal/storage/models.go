@@ -138,6 +138,9 @@ type GlobalSettings struct {
 	TUNStack               string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
 	TUNFakeIP              bool     `json:"tun_fake_ip"`
 	TUNFakeIPExclude       []string `json:"tun_fake_ip_exclude"`
+	TUNParallelDNS         bool     `json:"tun_parallel_dns"`
+	TUNSplitDNS            bool     `json:"tun_split_dns"`
+	TUNAutoMTU             bool     `json:"tun_auto_mtu"`
 	DNSLeakProtect         bool     `json:"dns_leak_protect"`
 	StrictRoute            bool     `json:"strict_route"`
 	AdBlockEnabled         bool     `json:"ad_block_enabled"`

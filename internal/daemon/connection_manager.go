@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -157,9 +159,6 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 //
 // Caller owns policyMu; recovery does not inherit the IPC request cancellation.
 func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte, relay *external.Supervisor, finishMembers func(bool)) (int, error) {
-	if _, err := builder.ParseAndValidate(ctx, raw); err != nil {
-		return 400, errors.New("节点配置未通过内核校验")
-	}
 	if err := ctx.Err(); err != nil {
 		return 409, errors.New("连接请求已取消")
 	}
@@ -168,12 +167,44 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	previousProxy := d.sysproxy.Current()
 	hadTUN := d.tunSession != nil
 	needProxy := previousProxy.Enabled || (settings.AutoSetSystemProxy && !preserveProxy)
-	if err := d.sysproxy.Restore(); err != nil {
-		return 409, fmt.Errorf("切换前无法恢复原系统代理：%w", err)
+	// The HTTPS check already performs its own SOCKS handshake. Never reuse
+	// cached connectivity evidence, even for a repeated selection.
+	verify := func() error {
+		if needProxy || hadTUN {
+			return d.verifyRunningPath(ctx, settings)
+		}
+		return d.verifyLocalProxy(ctx, settings)
 	}
-	d.mu.Lock()
-	d.lanVerified = false
-	d.mu.Unlock()
+	d.mu.RLock()
+	same := d.activeProfile != nil && *d.activeProfile == *profile && d.profileXray == relay &&
+		((route == nil && d.activeRouting == nil) || (route != nil && d.activeRouting != nil && *route == *d.activeRouting))
+	d.mu.RUnlock()
+	if same && !hadTUN && !settings.AllowLAN && len(previousRaw) > 0 && bytes.Equal(previousRaw, raw) &&
+		settings.ActiveProfileID == profile.ID && (route == nil || settings.ActiveRoutingID == route.ID) &&
+		(!needProxy || (previousProxy.Enabled && previousProxy.Host == settings.MixedListenAddr &&
+			previousProxy.Port == settings.MixedPort && slices.Equal(previousProxy.Bypass, settings.SystemProxyBypass))) &&
+		(relay == nil || relay.State().Running) && d.policyXrays.running() && verify() == nil {
+		// No listener, relay, route or OS proxy mutation. The caller's staged
+		// relay cleanup retains all already-owned members.
+		return 200, nil
+	}
+	swapping := false
+	var handoffErr error
+	begin := func() error {
+		if ctx.Err() != nil {
+			handoffErr = errors.New("连接请求已取消")
+		} else if err := d.sysproxy.Restore(); err != nil {
+			handoffErr = fmt.Errorf("切换前无法恢复原系统代理：%w", err)
+		}
+		if handoffErr != nil {
+			return handoffErr
+		}
+		swapping = true
+		d.mu.Lock()
+		d.lanVerified = false
+		d.mu.Unlock()
+		return nil
+	}
 
 	var tunRollback func() error
 	rollback := func() error {
@@ -204,9 +235,21 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 
 	var err error
 	if hadTUN {
+		if _, err := builder.ParseAndValidate(ctx, raw); err != nil {
+			return 400, errors.New("节点配置未通过内核校验")
+		}
+		if err = begin(); err != nil {
+			return 409, err
+		}
 		tunRollback, err = d.applyEmbeddedTUN(ctx, raw, directRouting(route))
 	} else {
-		err = d.engine.Start(context.Background(), raw)
+		err = d.engine.StartWithHandoff(context.Background(), raw, begin)
+		if err != nil && !swapping {
+			if handoffErr != nil {
+				return 409, handoffErr
+			}
+			return 400, errors.New("新节点准备失败，未切换当前连接：" + singbox.DiagnosticReason(err.Error()))
+		}
 		if err == nil {
 			err = singbox.VerifyLANListener(ctx, settings)
 		}
@@ -214,13 +257,8 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	if err != nil {
 		return reject(errors.New(singbox.DiagnosticReason(err.Error())))
 	}
-	if err = d.verifyLocalProxy(ctx, settings); err != nil {
+	if err = verify(); err != nil {
 		return reject(err)
-	}
-	if needProxy || hadTUN {
-		if err = d.verifyRunningPath(ctx, settings); err != nil {
-			return reject(err)
-		}
 	}
 
 	if relay != nil && !relay.State().Running {

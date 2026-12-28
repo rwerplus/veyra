@@ -368,6 +368,22 @@ test("Fake-IP is opt-in, saves local DNS exclusions and locks only while TUN own
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.status)).toMatchObject({system_proxy:true,running:true})
 })
 
+test("TUN tuning is opt-in and cannot change the active network",async({page},info)=>{
+ await setup(page,fixture())
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await page.getByRole("tab",{name:"网络与代理"}).click()
+ const switches=["国内 DNS 分流","DNS 并发择优","自动调整 MTU"].map(name=>page.getByRole("switch",{name,exact:true}))
+ for(const item of switches){
+   await expect(item).not.toBeChecked()
+   await item.click()
+ }
+ await page.getByRole("button",{name:"保存设置",exact:true}).click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings)).toMatchObject({tun_split_dns:true,tun_parallel_dns:true,tun_auto_mtu:true})
+ await page.screenshot({path:info.outputPath("network-performance.png")})
+ await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:true})})
+ for (const item of switches) await expect(item).toBeDisabled()
+})
+
 test("TUN adapter stays locked while running or where assigned by the OS", async ({page}) => {
  const state=fixture()
  state.settings.tun_interface_name="Office_VPN"
@@ -633,6 +649,39 @@ test("HY2 import errors appear inside dialog and HY2 editor hides uTLS and TLS f
  await expect(editDlg.getByText("端口跳跃（逗号分隔）")).toBeVisible()
  await expect(editDlg.getByText("uTLS 指纹")).toHaveCount(0)
  await expect(editDlg.getByText("TLS 记录分片")).toHaveCount(0)
+})
+
+test("comparison only uses explicit distinct local ports and shows measured results",async({page},info)=>{
+ const state=fixture()
+ state.settings.accent_color="graphite"
+ await setup(page,state)
+ await page.evaluate(()=>{
+   const w=window as any
+   w.go.reactshell.Bridge.CompareClients=async(...args:any[])=>{
+     w.__veyraQA.calls.push({method:"CompareClients",args})
+     return ["Velora","Throne","Clash Verge Rev"].map((name,i)=>({name,success:i===2?0:5,first_ms:13+i,p95_ms:19+i,mbps:70+i}))
+   }
+ })
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await page.getByRole("button",{name:"诊断工具",exact:true}).click()
+ const run=page.getByRole("button",{name:"开始对比",exact:true})
+ await expect(run).toBeDisabled()
+ const throne=page.getByLabel("Throne 端口")
+ const verge=page.getByLabel("Clash Verge Rev 端口")
+ await throne.fill("2080")
+ await expect(run).toBeDisabled()
+ await throne.fill("2081")
+ await verge.fill("2081")
+ await expect(run).toBeDisabled()
+ await verge.fill("7897")
+ await run.click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.filter((c:any)=>c.method==="CompareClients"))).toEqual([{method:"CompareClients",args:[2081,7897]}])
+ await expect(page.getByText("70 Mbps",{exact:true})).toBeVisible()
+ await expect(page.getByText("0/5",{exact:true})).toBeVisible()
+ await page.screenshot({path:info.outputPath("comparison-fixture.png")})
+ await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:true})})
+ await expect(run).toBeDisabled()
+ await expect(page.getByText("70 Mbps",{exact:true})).toHaveCount(0)
 })
 
 test("Tools page shows core-stopped hint, localizes errors, and supports WARP copy and one-click check",async({page})=>{

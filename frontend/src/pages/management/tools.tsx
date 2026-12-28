@@ -1,7 +1,9 @@
+import { useState } from "react"
 import { Copy, FileDown } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { invoke } from "@/bridge"
+import { ClientBenchmark } from "./client-benchmark"
 import {
   type PageProps, list, str, num, rec, errorText, useAction, Notice, Header, Box,
 } from "./shared"
@@ -11,6 +13,7 @@ export default function Tools({ snapshot, refresh }: PageProps) {
   const status = rec(s.status)
   const running = snapshot.status_verified === true && status.running === true
   const a = useAction(refresh)
+  const [comparing, setComparing] = useState(false)
   const serviceRows = list(s.service_results)
   const warpRows = list(s.warp_results)
 
@@ -71,13 +74,14 @@ export default function Tools({ snapshot, refresh }: PageProps) {
               <FileDown />
               导出诊断报告
             </Button>
-            <Button size="sm" disabled={a.busy} onClick={runAll}>
+            <Button size="sm" disabled={a.busy || comparing} onClick={runAll}>
               一键综合体检
             </Button>
           </>
         }
       />
       <Notice a={a} />
+      <ClientBenchmark snapshot={snapshot} busy={a.busy} onRunning={setComparing} />
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
         <Box
           title="常用服务连通性探测"
@@ -85,7 +89,7 @@ export default function Tools({ snapshot, refresh }: PageProps) {
           extra={
             <Button
               size="sm"
-              disabled={!running || a.busy}
+              disabled={!running || a.busy || comparing}
               onClick={() => void a.run(() => invoke("CheckServices"), "服务可达性检测完成")}
             >
               开始检测
@@ -154,7 +158,7 @@ export default function Tools({ snapshot, refresh }: PageProps) {
             <Button
               size="sm"
               variant="outline"
-              disabled={a.busy}
+              disabled={a.busy || comparing}
               onClick={() => void a.run(() => invoke("ScanWARP"), "端点扫描完成")}
             >
               开始扫描

@@ -71,6 +71,11 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
   const lanError = lanValidation(d)
   const dnsLocked = s.status_verified !== true || !!status.tun_enabled || (!!status.tun_state && status.tun_state !== "off")
   const fakeIP = d.tun_fake_ip === true
+  const tuning = [
+    ["tun_split_dns", "国内 DNS 分流", "仅将直连规则命中的 .cn 及常见国内站点交给阿里 DoH 直连解析。全局代理模式不分流。"],
+    ["tun_parallel_dns", "DNS 并发择优", "真实地址查询同时请求同组的两个加密 DNS，采用先返回的有效地址。会增加查询次数。"],
+    ["tun_auto_mtu", "自动调整 MTU", "根据启动前的出口网卡估算数据包大小。无法判断时使用默认值 1400。"],
+  ] as const
   const defaultTUNName = str(rec(s.capabilities).default_tun_name)
   const tunName = str(d.tun_interface_name)
   const invalidTUNName = !!defaultTUNName && !/^[A-Za-z][A-Za-z0-9_-]{0,14}$/.test(tunName)
@@ -98,8 +103,8 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
           if (JSON.stringify(current[k]) !== JSON.stringify(base.current?.[k]))
             throw Error("设置已在其他页面修改，请取消草稿后重新编辑：" + k)
           if (lanLocked && networkKeys.includes(k)) throw Error("请先停止核心并恢复系统路由")
-          if (dnsLocked && (k === "tun_fake_ip" || k === "tun_fake_ip_exclude"))
-            throw Error("请先关闭 TUN 并确认路由已恢复，再修改 DNS 设置")
+          if (dnsLocked && (k === "tun_fake_ip" || k === "tun_fake_ip_exclude" || tuning.some(([key]) => key === k)))
+            throw Error("请先关闭 TUN 并确认路由已恢复，再修改 DNS 或 MTU 设置")
           next[k] = d[k]
         }
       if (next.allow_lan === true) {
@@ -260,7 +265,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
         </TabsContent>
 
         <TabsContent value="network" className="space-y-3.5">
-          <Box title="TUN 域名解析">
+          <Box title="TUN 域名解析与性能">
             <div className="flex items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -281,7 +286,25 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                 onCheckedChange={(v) => set({ ...d, tun_fake_ip: v })}
               />
             </div>
-            {fakeIP && (
+            {tuning.map(([key, label, hint]) => (
+              <div key={key} className="flex items-center justify-between gap-4 border-t pt-3">
+                <div className="space-y-1">
+                  <label htmlFor={key} className="text-sm font-medium">{label}</label>
+                  <p id={key + "-hint"} className="text-xs text-muted-foreground">
+                    {hint}
+                    {key === "tun_parallel_dns" && fakeIP && " Fake-IP 在本机分配地址，不发送并发请求。"}
+                  </p>
+                </div>
+                <Switch
+                  id={key}
+                  aria-describedby={key + "-hint"}
+                  checked={d[key] === true}
+                  disabled={dnsLocked || a.busy}
+                  onCheckedChange={(v) => set({ ...d, [key]: v })}
+                />
+              </div>
+            ))}
+            {(fakeIP || d.tun_split_dns === true || d.tun_parallel_dns === true) && (
               <div className="space-y-1.5">
                 <label htmlFor="tun-local-domains" className="text-sm font-medium">补充内网域名（可选）</label>
                 <Textarea
@@ -296,12 +319,12 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                   onChange={(e) => set({ ...d, tun_fake_ip_exclude: e.target.value.split("\n") })}
                 />
                 <p id="tun-domains-hint" className="text-xs text-muted-foreground">
-                  每行一个域名，包含其子域名。内网域名由本地 DNS 解析，hosts 记录优先。此处不改变代理分流规则。
+                  每行一个域名，包含其子域名。hosts 记录优先，局域网和系统内网后缀使用本地 DNS。此处不改变代理分流规则。
                 </p>
               </div>
             )}
             <p id="tun-dns-state" className="text-xs text-muted-foreground">
-              {dnsLocked ? "请先关闭 TUN 并确认路由已恢复，再更改 DNS 设置。" : "保存后下次开启 TUN 生效。仅使用系统代理或独立内核时不生效。"}
+              {dnsLocked ? "请先关闭 TUN 并确认路由已恢复，再更改 DNS 或 MTU 设置。" : "保存后下次开启 TUN 生效。仅使用系统代理或独立内核时不生效。"}
             </p>
           </Box>
           <Box title="本地代理与 TUN">
@@ -311,7 +334,10 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
               {snapshot.status.windows_tun_access && (
                 <WindowsNetwork draft={d} change={set} locked={lanLocked || a.busy} access={snapshot.status.windows_tun_access} />
               )}
-              {pick("tun_stack", "TUN 网络栈", ["mixed", "gvisor", "system"])}
+              <div className="space-y-1.5">
+                {pick("tun_stack", "TUN 网络栈", ["mixed", "gvisor", "system"])}
+                <p className="text-xs text-muted-foreground">默认 mixed 使用系统 TCP 和 gVisor UDP。切换后建议在相同线路下对比。</p>
+              </div>
               <Field name="TUN 网卡名称">
                 {defaultTUNName ? (
                   <>

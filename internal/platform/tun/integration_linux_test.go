@@ -23,7 +23,8 @@ import (
 // Run ONLY in a disposable network namespace provisioned with a local,
 // controlled SOCKS5 marker/DoH fixture (see QA.md). This test is excluded from
 // ordinary CI and cannot run against a host namespace by accident.
-func TestIsolatedTUNRealRouteAndDNS(t *testing.T) {
+func requireIsolatedNamespace(t *testing.T) {
+	t.Helper()
 	if os.Getenv("RUN_ISOLATED_TUN_TEST") != "1" {
 		t.Skip("requires explicitly provisioned isolated network namespace")
 	}
@@ -35,6 +36,10 @@ func TestIsolatedTUNRealRouteAndDNS(t *testing.T) {
 	if err != nil || self == init {
 		t.Fatal("refusing to modify host networking; distinct network namespace required")
 	}
+}
+
+func TestIsolatedTUNRealRouteAndDNS(t *testing.T) {
+	requireIsolatedNamespace(t)
 	proxy := os.Getenv("TUN_FIXTURE_PROXY_IP")
 	resolver := os.Getenv("TUN_FIXTURE_DOH_IP")
 	target := os.Getenv("TUN_FIXTURE_TARGET_IP")

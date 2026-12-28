@@ -49,6 +49,9 @@ type Options struct {
 	DirectDNS bool
 	// Only client DNS intercepted on the managed TUN can use Fake-IP.
 	FakeIP       bool
+	ParallelDNS  bool
+	SplitDNS     bool
+	MTU          int
 	LocalDomains []string
 }
 
@@ -64,7 +67,7 @@ func DefaultOptions() Options {
 	} // native utun naming chosen by core
 	return Options{
 		Spec:  Spec{Platform: runtime.GOOS, InterfaceName: name, IPv4: netip.MustParsePrefix("198.19.0.1/30"), IPv6: netip.MustParsePrefix("fdfe:dcba:9876::1/126"), TableIndex: 28742, RuleIndex: 18742},
-		Stack: "mixed", DNS: resolver, Bootstrap: resolver,
+		Stack: "mixed", MTU: 1400, DNS: resolver, Bootstrap: resolver,
 	}
 }
 
@@ -147,6 +150,12 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 	if opts.Stack != "mixed" && opts.Stack != "system" && opts.Stack != "gvisor" {
 		return nil, errors.New("TUN 协议栈无效")
 	}
+	if opts.MTU == 0 {
+		opts.MTU = 1400
+	}
+	if opts.MTU < 1280 || opts.MTU > 1500 {
+		return nil, errors.New("TUN MTU 不在双栈安全范围内")
+	}
 	if err := validateResolver(opts.DNS); err != nil {
 		return nil, err
 	}
@@ -199,7 +208,7 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 		tag, _ := outbound["tag"].(string)
 		typ, _ := outbound["type"].(string)
 		if tag == "" || tags[tag] || tag == DNSTag || tag == BootstrapTag || tag == InboundTag ||
-			(opts.FakeIP && (tag == fakeTag || tag == hostsTag || tag == localTag)) {
+			((opts.FakeIP || opts.ParallelDNS || opts.SplitDNS) && (tag == fakeTag || tag == hostsTag || tag == localTag || tag == remoteAltTag || tag == chinaTag || tag == chinaAltTag)) {
 			return nil, errors.New("TUN 出站标识缺失或冲突")
 		}
 		tags[tag] = true
@@ -280,15 +289,15 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 		servers = append(servers, dnsServer(BootstrapTag, opts.Bootstrap, ""))
 	}
 	dns := map[string]any{"servers": servers, "final": DNSTag, "reverse_mapping": true}
-	if opts.FakeIP {
-		if err := enableFakeIP(dns, opts); err != nil {
+	if opts.FakeIP || opts.ParallelDNS || opts.SplitDNS {
+		if err := configureDNS(dns, opts, rules[1:], detour); err != nil {
 			return nil, err
 		}
 	}
 	doc["dns"] = dns
 	tun := map[string]any{
 		"type": "tun", "tag": InboundTag, "address": []string{opts.Spec.IPv4.String(), opts.Spec.IPv6.String()},
-		"auto_route": true, "strict_route": true, "stack": opts.Stack, "mtu": 1400,
+		"auto_route": true, "strict_route": true, "stack": opts.Stack, "mtu": opts.MTU,
 		"route_address": []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"},
 	}
 	if opts.Spec.InterfaceName != "" {

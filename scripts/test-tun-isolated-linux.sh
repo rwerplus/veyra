@@ -362,4 +362,10 @@ grep -Eq '^--- PASS: TestIsolatedAuthenticatedLAN ' "$WORK/lan-auth.log"
 [[ "$(stats '.marker_replies')" -eq $((before_lan_markers+2)) ]]
 sudo -n ip -n "$CLIENT" addr del 10.77.0.1/32 dev lo
 assert_clean
+note 'Compare all three TUN stacks against the same closed fixture and verify cleanup.'
+run_case stacks "$WORK/ca.pem" 192.0.2.10 TestIsolatedTUNStackPerformance
+grep -Eq '^--- PASS: TestIsolatedTUNStackPerformance ' "$WORK/stacks.log"
+grep 'TUN_PERF ' "$WORK/stacks.log" > "$REPORT/stack-performance.txt"
+[[ "$(wc -l < "$REPORT/stack-performance.txt")" -eq 3 ]]
+assert_clean
 note 'PASS: isolated Linux IP/hostname actual TCP/DNS TUN path, scoped encrypted bootstrap, untrusted CA and unavailable proxy rejected, no captured unauthorized DNS/marker bypass, sampled routes restored.'

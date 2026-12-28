@@ -171,6 +171,14 @@ func connectionRuntimeFixture(t *testing.T, proxy sysproxy.Manager, assertApplie
 	}
 	if assertApplied != nil { assertApplied(settings.MixedPort, markerURL) }
 
+	// A second click must keep the same listener and established streams,
+	// yet perform a fresh HTTPS path check through the real mixed endpoint.
+	started, beforeRepeat := d.engine.StartedAt(), count.Load()
+	if st, err = start(ids["good"]); err != nil || !st.SystemProxy || st.ConnectivityState != "verified" ||
+		!started.Equal(d.engine.StartedAt()) || count.Load() != beforeRepeat+1 {
+		t.Fatalf("repeat selection restarted the core or missed a check: %v", err)
+	}
+
 	// Detect TLS failure with real traffic; no insecure cert bypass.
 	epProbe := connection.Endpoint{Host: settings.MixedListenAddr, Port: settings.MixedPort}
 	if _, err = connection.ProbePath(ctx, epProbe, target, 3*time.Second, x509.NewCertPool()); err == nil {

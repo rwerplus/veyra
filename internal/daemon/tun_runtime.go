@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"time"
 
@@ -64,8 +65,10 @@ func (d *Daemon) reconcileTUNFailure(s *managedTUNSession, wasActive bool, err e
 }
 func managedTUNOptions(settings storage.GlobalSettings) coretun.Options {
 	opts := coretun.DefaultOptions()
-	if settings.TUNFakeIP {
-		opts.FakeIP = true
+	opts.FakeIP = settings.TUNFakeIP
+	opts.ParallelDNS = settings.TUNParallelDNS
+	opts.SplitDNS = settings.TUNSplitDNS
+	if opts.FakeIP || opts.SplitDNS || opts.ParallelDNS {
 		opts.LocalDomains = localdns.Suffixes(settings.TUNFakeIPExclude)
 	}
 	// macOS assigns utun names itself, even for settings restored from Windows.
@@ -134,10 +137,6 @@ func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.Gl
 		d.mu.RLock()
 		opts.DirectDNS = directRouting(d.activeRouting)
 		d.mu.RUnlock()
-		next, e := coretun.Build(ctx, raw, opts)
-		if e != nil {
-			return e
-		}
 		bootstrap, e := netip.ParseAddr(opts.Bootstrap.IP)
 		if e != nil {
 			return e
@@ -147,6 +146,13 @@ func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.Gl
 			return e
 		}
 		baseline, e := platformtun.Capture(ctx, opts.Spec, bootstrap, dns)
+		if e != nil {
+			return e
+		}
+		if settings.TUNAutoMTU {
+			opts.MTU = baseline.RecommendedMTU()
+		}
+		next, e := coretun.Build(ctx, raw, opts)
 		if e != nil {
 			return e
 		}
@@ -160,7 +166,7 @@ func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.Gl
 		}
 		d.tunSession = session
 		d.setTUNState(true, "active")
-		d.appendLog("info", "tun", "TUN 双栈网卡及探测路由已核实启用；不代表系统断网保护")
+		d.appendLog("info", "tun", fmt.Sprintf("TUN 双栈网卡及探测路由已核实启用（%s，MTU %d），不代表系统断网保护", opts.Stack, opts.MTU))
 		return nil
 	}
 	if d.tunSession == nil {

@@ -1826,8 +1826,9 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "读取当前设置失败")
 			return
 		}
-		if d.tunSession != nil && (old.TUNFakeIP != s.TUNFakeIP || !slices.Equal(old.TUNFakeIPExclude, s.TUNFakeIPExclude)) {
-			writeError(w, http.StatusConflict, "请先关闭 TUN 再修改 DNS 模式或排除列表")
+		if d.tunSession != nil && (old.TUNFakeIP != s.TUNFakeIP || !slices.Equal(old.TUNFakeIPExclude, s.TUNFakeIPExclude) ||
+			old.TUNParallelDNS != s.TUNParallelDNS || old.TUNSplitDNS != s.TUNSplitDNS || old.TUNAutoMTU != s.TUNAutoMTU) {
+			writeError(w, http.StatusConflict, "请先关闭 TUN 再修改 DNS 或 MTU 设置")
 			return
 		}
 		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {

@@ -111,7 +111,7 @@ func TestTUNFakeIPPreference(t *testing.T) {
 	}
 	defer d.Shutdown(ctx)
 	s := storage.DefaultSettings()
-	if managedTUNOptions(s).FakeIP {
+	if managedTUNOptions(s).FakeIP || s.TUNSplitDNS || s.TUNParallelDNS || s.TUNAutoMTU {
 		t.Fatal("must opt in")
 	}
 	save := func(want int) {
@@ -130,13 +130,14 @@ func TestTUNFakeIPPreference(t *testing.T) {
 	s.TUNFakeIPExclude = []string{"*"}
 	save(400)
 	s.TUNFakeIPExclude = []string{"Lab.example.org.", "lab.example.org"}
+	s.TUNParallelDNS, s.TUNSplitDNS, s.TUNAutoMTU = true, true, true
 	save(200)
 	got, err := d.repo.LoadSettings(ctx)
 	if err != nil || !got.TUNFakeIP || !slices.Equal(got.TUNFakeIPExclude, []string{"lab.example.org"}) {
 		t.Fatal("preference was not persisted")
 	}
 	opts := managedTUNOptions(got)
-	if !opts.FakeIP || !slices.Contains(opts.LocalDomains, "lab.example.org") {
+	if !opts.FakeIP || !opts.ParallelDNS || !opts.SplitDNS || !got.TUNAutoMTU || !slices.Contains(opts.LocalDomains, "lab.example.org") {
 		t.Fatal("missing runtime settings")
 	}
 	func() {
@@ -146,6 +147,11 @@ func TestTUNFakeIPPreference(t *testing.T) {
 		s.TUNFakeIPExclude = []string{"other.example.org"}
 		save(409)
 		s.TUNFakeIPExclude = got.TUNFakeIPExclude
+		for _, flag := range []*bool{&s.TUNParallelDNS, &s.TUNSplitDNS, &s.TUNAutoMTU} {
+			*flag = false
+			save(409)
+			*flag = true
+		}
 		s.TUNFakeIP = false
 		save(409)
 	}()

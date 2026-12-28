@@ -73,6 +73,8 @@ type Bridge struct {
 	diagnostics *diagnostics.Exporter
 	version     string
 	mutations   sync.Mutex
+	benchMu     sync.Mutex
+	benchCancel context.CancelFunc
 	pingSlots chan struct{}
 	ready       sync.Once
 	hostMu      sync.RWMutex

@@ -65,6 +65,11 @@ func TestEngineStartReloadStop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build reload: %v", err)
 	}
+	started := eng.StartedAt()
+	if err := eng.StartWithHandoff(ctx, raw2, func() error { return context.Canceled }); err != context.Canceled ||
+		!eng.Running() || !started.Equal(eng.StartedAt()) {
+		t.Fatal("cancelled switch disturbed the previous listener")
+	}
 	if err := eng.Reload(ctx, raw2); err != nil {
 		t.Fatalf("Engine.Reload failed: %v", err)
 	}
