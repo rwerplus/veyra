@@ -122,18 +122,23 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 				}
 			}
 			b.emit = func(name string, value any) {
-				if value == nil {
-					wruntime.EventsEmit(wctx, name)
-				} else {
-					wruntime.EventsEmit(wctx, name, value)
-				}
 				if name == "veyra:state" {
+					// Keep the native tray live without waking a hidden renderer.
+					snapshot := b.store.Snapshot()
 					trayMu.Lock()
 					t := tray
 					trayMu.Unlock()
 					if t != nil {
-						t.Update(b.store.Snapshot())
+						t.Update(snapshot)
 					}
+					if !snapshot.Visible {
+						return
+					}
+				}
+				if value == nil {
+					wruntime.EventsEmit(wctx, name)
+				} else {
+					wruntime.EventsEmit(wctx, name, value)
 				}
 			}
 			b.clipboard = func() (string, error) { return wruntime.ClipboardGetText(wctx) }
@@ -150,11 +155,12 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		},
 		OnDomReady: func(wctx context.Context) {
 			domOnce.Do(func() {
+				installWebViewIdle(wctx)
 				show := func() {
 					hidden.Store(false)
-					b.store.SetVisible(true)
 					wruntime.WindowShow(wctx)
 					wruntime.WindowUnminimise(wctx)
+					b.store.SetVisible(true)
 				}
 				report := func(err error) {
 					if err != nil {
@@ -231,6 +237,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 							if startHiddenPending && availableTray() {
 								startHiddenPending = false
 								hidden.Store(true)
+								b.store.SetVisible(false)
 								wruntime.WindowHide(wctx)
 							}
 							v := !hidden.Load() && !wruntime.WindowIsMinimised(wctx)

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react"
 import { Copy, Minus, Square, X } from "lucide-react"
 import { invoke } from "@/bridge"
 import { cleanIPCError } from "@/lib/format"
+import { usePageVisible } from "@/lib/page-visible"
 
 export function WindowChrome({ currentLabel, onError }: { currentLabel: string; onError: (s: string) => void }) {
   const [maximized, setMaximized] = useState(false)
+  const visible = usePageVisible()
   const sync = useCallback(async () => {
     try {
       if (window.runtime?.WindowIsMaximised) setMaximized(await window.runtime.WindowIsMaximised())
@@ -13,6 +15,7 @@ export function WindowChrome({ currentLabel, onError }: { currentLabel: string; 
     }
   }, [])
   useEffect(() => {
+    if (!visible) return
     void sync()
     const timer = window.setInterval(() => void sync(), 1500)
     window.addEventListener("resize", sync)
@@ -22,7 +25,7 @@ export function WindowChrome({ currentLabel, onError }: { currentLabel: string; 
       window.removeEventListener("resize", sync)
       window.removeEventListener("focus", sync)
     }
-  }, [sync])
+  }, [sync, visible])
   const minimize = () => {
     if (window.runtime?.WindowMinimise) window.runtime.WindowMinimise()
     else onError("桌面窗口控制尚未就绪")

@@ -422,6 +422,42 @@ function routingFixture(){
  return s
 }
 
+test("hidden window pauses UI polling and restores the live page without changing the proxy", async ({ page }) => {
+ const s = routingFixture()
+ s.status.tun_enabled = true
+ s.status.system_proxy = true
+ await page.clock.install()
+ await setup(page, s)
+ await page.getByRole("button", { name:"连接监控", exact:true }).click()
+ await expect(page.getByText("qa.example.invalid:443", {exact:true})).toBeVisible()
+ await page.evaluate(() => {
+   const w = window as any
+   const bridge = w.go.reactshell.Bridge
+   const wrap = (o:any, key:string) => {
+     const original = o[key]
+     o[key] = (...args:any[]) => {
+       w.__veyraQA.calls.push({method:key, args})
+       return original(...args)
+     }
+   }
+   wrap(bridge, "Snapshot")
+   wrap(w.runtime, "WindowIsMaximised")
+   w.__veyraQA.calls.length = 0
+   Object.defineProperty(document,"hidden",{configurable:true,value:true})
+   document.dispatchEvent(new Event("visibilitychange"))
+ })
+ await page.clock.runFor(8000)
+ const calls = () => page.evaluate(() => (window as any).__veyraQA.calls.map((c:any) => c.method))
+ expect(await calls()).toEqual([])
+ await page.evaluate(() => {
+   Reflect.deleteProperty(document,"hidden")
+   document.dispatchEvent(new Event("visibilitychange"))
+ })
+ await expect.poll(calls).toEqual(expect.arrayContaining(["Snapshot", "WindowIsMaximised", "ListLiveConnections"]))
+ await expect(page.getByText("qa.example.invalid:443", {exact:true})).toBeVisible()
+ expect((await calls()).filter((name:string) => !["Snapshot","WindowIsMaximised","ListLiveConnections"].includes(name))).toEqual([])
+})
+
 test("embedded preset keeps manual rules and offers groups on right click",async({page},info)=>{
  const s=routingFixture()
  s.policy.rules=[{kind:"domain_suffix",value:"gstatic.com",target:"direct"}]

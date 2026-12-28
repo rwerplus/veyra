@@ -9,6 +9,7 @@ import { WindowChrome } from "@/components/window-chrome"
 import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
 import { applyAccent } from "@/lib/accent"
 import { cleanIPCError } from "@/lib/format"
+import { usePageVisible } from "@/lib/page-visible"
 import { smoothLogo } from "@/lib/smooth-logo"
 import { cn } from "@/lib/utils"
 import { NodesPage, useNodeTests, type RunAction } from "@/pages/nodes"
@@ -110,6 +111,7 @@ export function App() {
   const [notice, setNotice] = useState("")
   const [pending, setPending] = useState("")
   const [page, setPage] = useState("nodes")
+  const visible = usePageVisible()
   const [networkShortcut, setNetworkShortcut] = useState(false)
   const [nodeGroup, setNodeGroup] = useState(0)
   const [collapsed, setCollapsed] = useState(false)
@@ -141,6 +143,7 @@ export function App() {
   }, [])
 
   useEffect(() => {
+    if (!visible) return
     void refresh()
     let timer = 0
     const onState = () => {
@@ -160,7 +163,7 @@ export function App() {
       window.clearTimeout(timer)
       window.clearInterval(fallback)
     }
-  }, [refresh])
+  }, [refresh, visible])
 
   useAppearance(snapshot)
   const nodeTests = useNodeTests(snapshot, refresh)

@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { invoke } from "@/bridge"
 import { bytes, rate } from "@/lib/format"
+import { usePageVisible } from "@/lib/page-visible"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "../management-confirm"
 import { type JSONRecord, asList, Choice, Field } from "../management-form"
@@ -22,6 +23,7 @@ export default function Connections({ snapshot, refresh }: PageProps) {
   const [query, setQuery] = useState("")
   const [group, setGroup] = useState(true)
   const [paused, setPaused] = useState(false)
+  const pageVisible = usePageVisible()
   const [closed, setClosed] = useState<string[]>([])
   const [menu, setMenu] = useState<JSONRecord | null>(null)
   const [kind, setKind] = useState("")
@@ -42,6 +44,7 @@ export default function Connections({ snapshot, refresh }: PageProps) {
   const coreIdentity = String(status.started_at || 0) + ":" + str(status.core_type) + ":" + str(status.active_profile_id)
 
   useEffect(() => {
+    if (!pageVisible) return
     let disposed = false
     let timer = 0
     if (!canRead) {
@@ -70,7 +73,7 @@ export default function Connections({ snapshot, refresh }: PageProps) {
       disposed = true
       window.clearTimeout(timer)
     }
-  }, [canRead, coreIdentity, readVersion, paused])
+  }, [canRead, coreIdentity, readVersion, paused, pageVisible])
 
   const app = (c: JSONRecord) => str(c.process_name || c.process_path || "其他流量")
   const rows = useMemo(() => {
