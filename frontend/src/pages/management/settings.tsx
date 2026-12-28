@@ -3,6 +3,7 @@ import { RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { invoke } from "@/bridge"
@@ -68,6 +69,8 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
     !!status.system_proxy ||
     (!!status.tun_state && status.tun_state !== "off")
   const lanError = lanValidation(d)
+  const dnsLocked = s.status_verified !== true || !!status.tun_enabled || (!!status.tun_state && status.tun_state !== "off")
+  const fakeIP = d.tun_fake_ip === true
   const defaultTUNName = str(rec(s.capabilities).default_tun_name)
   const tunName = str(d.tun_interface_name)
   const invalidTUNName = !!defaultTUNName && !/^[A-Za-z][A-Za-z0-9_-]{0,14}$/.test(tunName)
@@ -95,6 +98,8 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
           if (JSON.stringify(current[k]) !== JSON.stringify(base.current?.[k]))
             throw Error("设置已在其他页面修改，请取消草稿后重新编辑：" + k)
           if (lanLocked && networkKeys.includes(k)) throw Error("请先停止核心并恢复系统路由")
+          if (dnsLocked && (k === "tun_fake_ip" || k === "tun_fake_ip_exclude"))
+            throw Error("请先关闭 TUN 并确认路由已恢复，再修改 DNS 设置")
           next[k] = d[k]
         }
       if (next.allow_lan === true) {
@@ -255,6 +260,50 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
         </TabsContent>
 
         <TabsContent value="network" className="space-y-3.5">
+          <Box title="TUN 域名解析">
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="tun-fake-ip" className="text-sm font-medium">启用 Fake-IP</label>
+                  <Badge variant="secondary">{fakeIP ? "Fake-IP" : "真实 IP"}</Badge>
+                </div>
+                <p id="tun-dns-hint" className="text-xs text-muted-foreground">
+                  {fakeIP
+                    ? "对普通域名返回虚拟地址。局域网名称、系统和网卡的 DNS 后缀、本机 hosts 域名自动使用真实地址。"
+                    : "默认使用真实 IP。开启后，内置 TUN 会为普通域名分配虚拟地址，方便按域名分流。"}
+                </p>
+              </div>
+              <Switch
+                id="tun-fake-ip"
+                aria-describedby="tun-dns-hint tun-dns-state"
+                checked={fakeIP}
+                disabled={dnsLocked || a.busy}
+                onCheckedChange={(v) => set({ ...d, tun_fake_ip: v })}
+              />
+            </div>
+            {fakeIP && (
+              <div className="space-y-1.5">
+                <label htmlFor="tun-local-domains" className="text-sm font-medium">补充内网域名（可选）</label>
+                <Textarea
+                  id="tun-local-domains"
+                  aria-describedby="tun-domains-hint"
+                  rows={2}
+                  spellCheck={false}
+                  className="min-h-14 font-mono text-xs"
+                  disabled={dnsLocked || a.busy}
+                  value={asList(d.tun_fake_ip_exclude).join("\n")}
+                  placeholder="office.example.com"
+                  onChange={(e) => set({ ...d, tun_fake_ip_exclude: e.target.value.split("\n") })}
+                />
+                <p id="tun-domains-hint" className="text-xs text-muted-foreground">
+                  每行一个域名，包含其子域名。内网域名由本地 DNS 解析，hosts 记录优先。此处不改变代理分流规则。
+                </p>
+              </div>
+            )}
+            <p id="tun-dns-state" className="text-xs text-muted-foreground">
+              {dnsLocked ? "请先关闭 TUN 并确认路由已恢复，再更改 DNS 设置。" : "保存后下次开启 TUN 生效。仅使用系统代理或独立内核时不生效。"}
+            </p>
+          </Box>
           <Box title="本地代理与 TUN">
             <fieldset disabled={lanLocked || a.busy} className="grid items-start gap-3.5 md:grid-cols-2">
               {text("mixed_listen_addr", "本地监听地址")}
@@ -298,7 +347,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
             </fieldset>
             {lanLocked && (
               <p className="text-xs text-muted-foreground">
-                请先停止内核并确认系统路由已恢复，再修改监听地址、端口或 TUN 设置。
+                请先停止内核并确认系统路由已恢复，再修改监听地址、端口、TUN 网络栈或网卡名称。
               </p>
             )}
             {bool("auto_set_system_proxy", "连接节点时自动开启系统代理", "开启后点击连接即可自动接管浏览器与系统网络流量")}

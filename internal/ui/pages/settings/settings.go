@@ -293,6 +293,21 @@ func renderConnection(state *State, s storage.GlobalSettings, snap store.Snapsho
 				})
 			}
 		})
+		vcomp.SettingsRow("TUN 域名解析", "关闭 TUN 后可切换。Fake-IP 自动排除内网和 hosts 域名", t, func() {
+			locked := act.TUNPending || st.TUNEnabled || (st.TUNState != "" && st.TUNState != "off")
+			ui.Row().Gap(6).Children(func() {
+				for _, mode := range []string{"真实 IP", "Fake-IP"} {
+					fake := mode == "Fake-IP"
+					vcomp.ModeChoice(mode, s.TUNFakeIP == fake, locked, t, func() {
+						if act.OnSaveSettings != nil {
+							next := s
+							next.TUNFakeIP = fake
+							act.OnSaveSettings(next)
+						}
+					})
+				}
+			})
+		})
 		vcomp.SettingsRow("TUN 协议栈", "停止核心后切换", t, func() {
 			ui.Row().Gap(6).Children(func() {
 				for _, stack := range []string{"mixed", "system", "gvisor"} {

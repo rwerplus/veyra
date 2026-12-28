@@ -125,6 +125,7 @@ export function NetworkBar({
   }
 
   const tunName = snapshot.capabilities.default_tun_name ? snapshot.settings.tun_interface_name : ""
+  const tunDNS = snapshot.settings.tun_fake_ip ? "Fake-IP" : "真实 IP"
   const takeoverActive = verified && s.running && (s.system_proxy || s.tun_enabled)
 
   return (
@@ -255,14 +256,14 @@ export function NetworkBar({
           />
         </div>
 
-        <div className="access-control" data-active={verified && s.tun_enabled} title={tunReason || "TUN 模式"}>
+        <div className="access-control" data-active={verified && s.tun_enabled} title={tunReason || `TUN 模式 · ${tunDNS} · ${snapshot.settings.tun_stack}`}>
           <div className="access-icon">
             <Shield />
           </div>
           <div className="access-text">
             <label htmlFor="tun-mode">TUN 模式</label>
             <small className={cn(s.tun_state === "restore_failed" && "text-destructive")}>
-              {tunReason || (s.tun_enabled ? `已接管 ${tunName || "虚拟网卡"} · ${snapshot.settings.tun_stack}` : needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管")}
+              {tunReason || (s.tun_enabled ? `${tunDNS} · 已接管 ${tunName || "虚拟网卡"}` : needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管")}
             </small>
           </div>
           {s.tun_state === "restore_failed" && verified ? (
@@ -289,7 +290,7 @@ export function NetworkBar({
               {s.windows_tun_access && "Velora 已内置 Wintun，无需另装后台服务。请先关闭其他软件的 TUN。"}
               {needsAdmin
                 ? "请从托盘完全退出 Velora，右键 velora.exe，选择「以管理员身份运行」，连接节点后再开启 TUN。只用系统代理时不需要管理员权限。"
-                : <>开启后将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由与 DNS。请确认已授予系统网络权限。</>}
+                : <>开启后将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由与 DNS，使用{tunDNS}模式。请确认已授予系统网络权限。</>}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

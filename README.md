@@ -4,6 +4,10 @@ Velora 原名 Veyra。升级前请从托盘退出旧版。新版沿用原有数�
 
 在「系统设置 → 网络与代理」中可更改 TUN 网卡名称，默认值为 `velora-tun`。先停止内核并恢复路由，再修改和保存。名称须以英文字母开头，后续可使用英文字母、数字、下划线或短横线，最多 15 个字符。下次启用 TUN 时生效。macOS 由系统分配设备名称。
 
+**TUN 域名解析**默认使用真实 IP。要切换模式，先关闭 TUN，在「系统设置 → 网络与代理」打开或关闭「启用 Fake-IP」，保存后重新开启 TUN。普通代理可以保持连接。此设置只影响内置 TUN 接管的 DNS 查询，独立内核沿用自己的配置。
+
+开启 Fake-IP 后，普通域名的 A 和 AAAA 查询使用 `198.18.0.0/16` 和 `2001:2::/48` 中的虚拟地址。系统 hosts 记录优先，局域网短名称、常见内网后缀和系统 DNS 搜索后缀交给本地解析。Windows 还会读取计算机域和活动网卡的 DNS 后缀。切换办公网络或 VPN 后，重新开启 TUN 可刷新这些后缀。若公司域名无法自动识别，可在「补充内网域名」中每行填写一个域名，例如 `office.example.com`，同时匹配其子域名。排除列表只控制 DNS 解析，流量仍按分流规则处理。
+
 **Velora** 是跨平台代理与网络管理桌面客户端。当前 develop 的 Windows 测试构建使用 React + shadcn/ui + Wails 桌面界面、Go 守护进程及官方 [sing-box](https://github.com/SagerNet/sing-box) 内嵌核心；独立内核按其能力分别管理。历史 Viva 原生界面仍在仓库中，不是本次 React 构建的入口。
 
 第一阶段连接管理重构见 [连接生命周期与验收](docs/connection-lifecycle.md)。
@@ -129,7 +133,7 @@ go build -trimpath -ldflags "-s -w" -o dist/velora ./cmd/veyra
 - [GitHub Releases](https://github.com/rwerplus/veyra/releases)：Windows、macOS、Linux 的 x64 / ARM64 原生测试包。
 - [自动构建与测试](https://github.com/rwerplus/veyra/actions)：分支推送只构建，安全扫描、功能验证及对应版本的真机验收通过后，由维护者手动确认发布。见 [质量门槛](docs/qa-release.md) 和 [测试版说明](docs/desktop-test-release.md)。
 - 代理组支持可视化增删改、JSON 导入预览及导出；连接页支持按应用查看并配置应用、域名和目标地址的分流目标。可编辑的组类型以当前内嵌 sing-box 支持的 selector / urltest 为准，不兼容的 Mihomo 字段只做可视化查看，不会静默转换。
-- 当前测试版尚未实现 TUN / Kill Switch 的实际启用；系统代理、GUI 和其他平台行为仍需在实体设备验证。
+- 内置 TUN 需要系统网络权限。当前测试版未提供 Kill Switch，具体网络环境中的路由、DNS 和恢复行为仍需在实体设备验证。
 
 Velora 以 [GNU General Public License v3.0](LICENSE)（GPL-3.0-only）开源。第三方组件及其各自的许可证见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

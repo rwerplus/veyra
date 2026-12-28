@@ -331,6 +331,43 @@ test("Velora lets the user save, review and reset a custom TUN adapter", async (
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings.tun_interface_name)).toBe("velora-tun")
 })
 
+test("Fake-IP is opt-in, saves local DNS exclusions and locks only while TUN owns routes",async({page},info)=>{
+ const state=fixture()
+ state.settings.auto_set_system_proxy=true
+ state.status.system_proxy=true
+ await setup(page,state)
+ const openNetwork=async()=>{
+   await page.getByRole("button",{name:"系统设置",exact:true}).click()
+   await page.getByRole("tab",{name:"网络与代理"}).click()
+ }
+ await openNetwork()
+ const toggle=page.getByRole("switch",{name:"启用 Fake-IP"})
+ const excluded=page.getByRole("textbox",{name:"补充内网域名（可选）"})
+ const save=page.getByRole("button",{name:"保存设置",exact:true})
+ await expect(toggle).not.toBeChecked()
+ await expect(page.getByText("真实 IP",{exact:true})).toBeVisible()
+ await toggle.click()
+ await excluded.fill("staff.example.org\nlab.example.org")
+ await page.screenshot({path:info.outputPath("tunnel-dns.png")})
+ await save.click()
+ const saved=()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings)
+ await expect.poll(saved).toMatchObject({tun_fake_ip:true,tun_fake_ip_exclude:["staff.example.org","lab.example.org"]})
+ await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"连接工作台",exact:true}).click()
+ await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:true})})
+ await expect(page.getByText(/Fake-IP · 已接管/)).toBeVisible()
+ await openNetwork()
+ await expect(toggle).toBeChecked()
+ await expect(toggle).toBeDisabled()
+ await expect(excluded).toBeDisabled()
+ await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:false})})
+ await expect(toggle).toBeEnabled()
+ await toggle.click()
+ await save.click()
+ await expect.poll(saved).toMatchObject({tun_fake_ip:false,tun_fake_ip_exclude:["staff.example.org","lab.example.org"]})
+ await expect(excluded).toHaveCount(0)
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.status)).toMatchObject({system_proxy:true,running:true})
+})
+
 test("TUN adapter stays locked while running or where assigned by the OS", async ({page}) => {
  const state=fixture()
  state.settings.tun_interface_name="Office_VPN"

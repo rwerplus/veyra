@@ -136,6 +136,8 @@ type GlobalSettings struct {
 	XrayInterface          string   `json:"xray_interface"`
 	TUNInterfaceName       string   `json:"tun_interface_name"`
 	TUNStack               string   `json:"tun_stack"` // "mixed" | "gvisor" | "system"
+	TUNFakeIP              bool     `json:"tun_fake_ip"`
+	TUNFakeIPExclude       []string `json:"tun_fake_ip_exclude"`
 	DNSLeakProtect         bool     `json:"dns_leak_protect"`
 	StrictRoute            bool     `json:"strict_route"`
 	AdBlockEnabled         bool     `json:"ad_block_enabled"`

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 	"veyra/internal/core/external"
 	"veyra/internal/core/manager"
 	"veyra/internal/core/singbox"
+	"veyra/internal/localdns"
 	"veyra/internal/parser"
 	"veyra/internal/platform/egress"
 	"veyra/internal/platform/sysproxy"
@@ -1787,6 +1789,12 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		excluded, err := localdns.Normalize(s.TUNFakeIPExclude)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.TUNFakeIPExclude = excluded
 		if s.TestURL != "" && !storage.ValidTestURL(s.TestURL) {
 			writeError(w, 400, "URL 测试地址必须为 HTTPS 且不包含凭据")
 			return
@@ -1816,6 +1824,10 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 		old, e := d.repo.LoadSettings(ctx)
 		if e != nil {
 			writeError(w, http.StatusInternalServerError, "读取当前设置失败")
+			return
+		}
+		if d.tunSession != nil && (old.TUNFakeIP != s.TUNFakeIP || !slices.Equal(old.TUNFakeIPExclude, s.TUNFakeIPExclude)) {
+			writeError(w, http.StatusConflict, "请先关闭 TUN 再修改 DNS 模式或排除列表")
 			return
 		}
 		if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {

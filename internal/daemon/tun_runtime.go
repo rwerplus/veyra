@@ -7,6 +7,7 @@ import (
 	"time"
 
 	coretun "veyra/internal/core/tun"
+	"veyra/internal/localdns"
 	"veyra/internal/platform/egress"
 	platformtun "veyra/internal/platform/tun"
 	"veyra/internal/storage"
@@ -63,6 +64,10 @@ func (d *Daemon) reconcileTUNFailure(s *managedTUNSession, wasActive bool, err e
 }
 func managedTUNOptions(settings storage.GlobalSettings) coretun.Options {
 	opts := coretun.DefaultOptions()
+	if settings.TUNFakeIP {
+		opts.FakeIP = true
+		opts.LocalDomains = localdns.Suffixes(settings.TUNFakeIPExclude)
+	}
 	// macOS assigns utun names itself, even for settings restored from Windows.
 	if opts.Spec.Platform != "darwin" && settings.TUNInterfaceName != "" {
 		opts.Spec.InterfaceName = settings.TUNInterfaceName

@@ -47,6 +47,9 @@ type Options struct {
 	// Set only for an explicitly selected direct mode; never infer from a
 	// routing rule or failed proxy.
 	DirectDNS bool
+	// Only client DNS intercepted on the managed TUN can use Fake-IP.
+	FakeIP       bool
+	LocalDomains []string
 }
 
 // DefaultOptions provides explicit encrypted DNS endpoints. The UI may
@@ -195,7 +198,8 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 		}
 		tag, _ := outbound["tag"].(string)
 		typ, _ := outbound["type"].(string)
-		if tag == "" || tags[tag] || tag == DNSTag || tag == BootstrapTag || tag == InboundTag {
+		if tag == "" || tags[tag] || tag == DNSTag || tag == BootstrapTag || tag == InboundTag ||
+			(opts.FakeIP && (tag == fakeTag || tag == hostsTag || tag == localTag)) {
 			return nil, errors.New("TUN 出站标识缺失或冲突")
 		}
 		tags[tag] = true
@@ -275,7 +279,13 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 	if needsBootstrap {
 		servers = append(servers, dnsServer(BootstrapTag, opts.Bootstrap, ""))
 	}
-	doc["dns"] = map[string]any{"servers": servers, "final": DNSTag, "reverse_mapping": true}
+	dns := map[string]any{"servers": servers, "final": DNSTag, "reverse_mapping": true}
+	if opts.FakeIP {
+		if err := enableFakeIP(dns, opts); err != nil {
+			return nil, err
+		}
+	}
+	doc["dns"] = dns
 	tun := map[string]any{
 		"type": "tun", "tag": InboundTag, "address": []string{opts.Spec.IPv4.String(), opts.Spec.IPv6.String()},
 		"auto_route": true, "strict_route": true, "stack": opts.Stack, "mtu": 1400,

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"veyra/internal/api"
@@ -98,6 +99,60 @@ func TestTUNWithoutRunningCoreRejected(t *testing.T) {
 	d.handleProxyMode(rec, httptest.NewRequest(http.MethodPost, "/v1/proxy/mode", strings.NewReader(`{"tun_enabled":true}`)))
 	if rec.Code != http.StatusConflict || d.tunVerified() {
 		t.Fatalf("TUN enabled without running embedded core: %d", rec.Code)
+	}
+}
+
+func TestTUNFakeIPPreference(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.Join(t.TempDir(), "private")
+	d, err := New(ctx, Options{Endpoint: api.DefaultEndpoint(dir), DBPath: filepath.Join(dir, "veyra.db"), SysProxy: sysproxy.NewMemoryManager()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Shutdown(ctx)
+	s := storage.DefaultSettings()
+	if managedTUNOptions(s).FakeIP {
+		t.Fatal("must opt in")
+	}
+	save := func(want int) {
+		t.Helper()
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		d.handleSettings(rec, httptest.NewRequest(http.MethodPost, "/v1/settings", strings.NewReader(string(raw))))
+		if rec.Code != want {
+			t.Fatalf("wanted %d, got %d", want, rec.Code)
+		}
+	}
+	s.TUNFakeIP = true
+	s.TUNFakeIPExclude = []string{"*"}
+	save(400)
+	s.TUNFakeIPExclude = []string{"Lab.example.org.", "lab.example.org"}
+	save(200)
+	got, err := d.repo.LoadSettings(ctx)
+	if err != nil || !got.TUNFakeIP || !slices.Equal(got.TUNFakeIPExclude, []string{"lab.example.org"}) {
+		t.Fatal("preference was not persisted")
+	}
+	opts := managedTUNOptions(got)
+	if !opts.FakeIP || !slices.Contains(opts.LocalDomains, "lab.example.org") {
+		t.Fatal("missing runtime settings")
+	}
+	func() {
+		d.tunSession = &managedTUNSession{}
+		defer func() { d.tunSession = nil }()
+		save(200)
+		s.TUNFakeIPExclude = []string{"other.example.org"}
+		save(409)
+		s.TUNFakeIPExclude = got.TUNFakeIPExclude
+		s.TUNFakeIP = false
+		save(409)
+	}()
+	save(200)
+	got, err = d.repo.LoadSettings(ctx)
+	if err != nil || managedTUNOptions(got).FakeIP || len(got.TUNFakeIPExclude) != 1 {
+		t.Fatal("real IP toggle lost user settings")
 	}
 }
 

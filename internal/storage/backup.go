@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"veyra/internal/localdns"
 	"veyra/internal/tunname"
 )
 
@@ -203,6 +204,9 @@ func ValidateBackup(b BackupSnapshot) error {
 		return errors.New("请在本机单独选择出口网卡，不能从备份指定")
 	}
 	if e := tunname.Validate(s.TUNInterfaceName); e != nil {
+		return e
+	}
+	if _, e := localdns.Normalize(s.TUNFakeIPExclude); e != nil {
 		return e
 	}
 	if s.ActiveProfileID != 0 && !ps[s.ActiveProfileID] || s.ActiveGroupID != 0 && !gs[s.ActiveGroupID] || s.ActiveRoutingID != 0 && !rs[s.ActiveRoutingID] {

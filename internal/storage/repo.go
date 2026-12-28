@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"veyra/internal/localdns"
 	"veyra/internal/tunname"
 
 	_ "modernc.org/sqlite"
@@ -682,6 +683,12 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 	if err := json.Unmarshal([]byte(raw), &s); err != nil {
 		return s, fmt.Errorf("decode settings: %w", err)
 	}
+	if domains, err := localdns.Normalize(s.TUNFakeIPExclude); err == nil {
+		s.TUNFakeIPExclude = domains
+	} else {
+		// Corrupt exceptions must not silently expose internal names to Fake-IP.
+		s.TUNFakeIP, s.TUNFakeIPExclude = false, nil
+	}
 	if s.TUNInterfaceName == "" {
 		s.TUNInterfaceName = tunname.Default
 	}
@@ -711,6 +718,11 @@ func (r *Repository) LoadSettings(ctx context.Context) (GlobalSettings, error) {
 }
 
 func (r *Repository) SaveSettings(ctx context.Context, s GlobalSettings) error {
+	excluded, err := localdns.Normalize(s.TUNFakeIPExclude)
+	if err != nil {
+		return err
+	}
+	s.TUNFakeIPExclude = excluded
 	if s.TUNInterfaceName == "" {
 		s.TUNInterfaceName = tunname.Default
 	}

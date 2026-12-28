@@ -22,6 +22,7 @@ export interface Settings {
   system_proxy_bypass: string[]; auto_set_system_proxy: boolean; start_hidden: boolean;
   disable_tray: boolean; skip_delete_confirm: boolean; minimize_to_tray_on_close: boolean;
   tun_stack: string; xray_interface?: string; tun_interface_name: string; dns_leak_protect: boolean; strict_route: boolean; ad_block_enabled: boolean;
+  tun_fake_ip?: boolean; tun_fake_ip_exclude?: string[] | null;
   ad_block_domains: string[]; tls_fragment_enabled: boolean; tls_fragment_range: string;
 }
 export interface Group {

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
+
 	"veyra/internal/core/singbox"
 	coretun "veyra/internal/core/tun"
 )
@@ -126,5 +128,46 @@ func TestIsolatedTUNRealRouteAndDNS(t *testing.T) {
 	// Fixture returns exactly 192.0.2.123 as its synthetic A record.
 	if packet[n-4] != 192 || packet[n-3] != 0 || packet[n-2] != 2 || packet[n-1] != 123 {
 		t.Fatal("DNS did not return controlled encrypted fixture marker")
+	}
+	// Exercise the actual TUN hijack path after the real-IP control, in
+	// the same disposable namespace and under the same packet capture.
+	t.Run("FakeIP", func(t *testing.T) {
+		if err := engine.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		if err := baseline.WaitRestored(ctx); err != nil {
+			t.Fatal(err)
+		}
+		opts.FakeIP = true
+		fake, err := coretun.Build(ctx, raw, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Start(context.Background(), fake); err != nil {
+			t.Fatal(err)
+		}
+		if err := baseline.WaitActive(ctx); err != nil {
+			t.Fatal(err)
+		}
+		verifyDNS(t, resolver)
+	})
+}
+
+func verifyDNS(t *testing.T, resolver string) {
+	t.Helper()
+	client := &dns.Client{Net: "udp", Timeout: 3 * time.Second}
+	for _, tc := range []struct{ name, prefix string }{
+		{"probe.test.", "198.18.0.0/16"},
+		{"localhost.", "127.0.0.1/32"},
+	} {
+		msg := new(dns.Msg).SetQuestion(tc.name, dns.TypeA)
+		response, _, err := client.Exchange(msg, net.JoinHostPort(resolver, "53"))
+		if err != nil || response == nil || response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 {
+			t.Fatalf("Fake-IP TUN query for %s failed: %v", tc.name, err)
+		}
+		a, ok := response.Answer[0].(*dns.A)
+		if !ok || !netip.MustParsePrefix(tc.prefix).Contains(netip.MustParseAddr(a.A.String())) {
+			t.Fatalf("unexpected Fake-IP TUN answer for %s", tc.name)
+		}
 	}
 }
