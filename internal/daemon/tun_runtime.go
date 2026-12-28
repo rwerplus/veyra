@@ -81,6 +81,16 @@ func managedTUNOptions(settings storage.GlobalSettings) coretun.Options {
 	return opts
 }
 
+func tunAccess(settings storage.GlobalSettings) error {
+	if settings.AllowLAN {
+		return errors.New("请先断开并关闭局域网共享，再开启 TUN")
+	}
+	if platformtun.WindowsAccess() == "standard" {
+		return errors.New("使用 TUN 需要管理员权限。请从托盘退出 Velora，再右键以管理员身份运行，或取消预选 TUN 后连接")
+	}
+	return nil
+}
+
 // Caller holds policyMu. Disabling never depends on credentials or egress availability.
 func (d *Daemon) tunPrerequisites(settings storage.GlobalSettings) error {
 	if d.external.State().Kind != "" {
@@ -89,8 +99,8 @@ func (d *Daemon) tunPrerequisites(settings storage.GlobalSettings) error {
 	if !d.engine.Running() {
 		return errors.New("请先连接一个节点，再开启 TUN")
 	}
-	if settings.AllowLAN {
-		return errors.New("请先断开并关闭局域网共享，再开启 TUN")
+	if err := tunAccess(settings); err != nil {
+		return err
 	}
 	if reason := d.policyXrays.tunBlock(); reason != "" {
 		return errors.New(reason)
@@ -115,10 +125,33 @@ func (d *Daemon) tunPrerequisites(settings storage.GlobalSettings) error {
 			return err
 		}
 	}
-	if platformtun.WindowsAccess() == "standard" {
-		return errors.New("请从托盘退出 Velora，再右键以管理员身份运行。Windows 版已内置 Wintun，无需另装服务")
-	}
 	return nil
+}
+
+// Both a new connection and an explicit live switch must pass the same HTTPS
+// probes and route readbacks. Recovery must survive a cancelled IPC request.
+func (d *Daemon) switchTUN(ctx context.Context, on bool, settings storage.GlobalSettings) (int, error) {
+	enabling := on && !d.tunVerified()
+	if enabling {
+		if err := d.tunPrerequisites(settings); err != nil {
+			return 409, err
+		}
+		if err := d.verifyRunningPath(ctx, settings); err != nil {
+			return 409, fmt.Errorf("未修改 TUN 路由：%w", err)
+		}
+	}
+	if err := d.setManagedTUN(ctx, on, settings); err != nil {
+		return 409, err
+	}
+	if enabling {
+		if err := d.verifyRunningPath(ctx, settings); err != nil {
+			if restoreErr := d.setManagedTUN(context.Background(), false, settings); restoreErr != nil {
+				return 500, errors.New("TUN 启用后连通性失败，路由恢复未确认")
+			}
+			return 409, errors.New("TUN 启用后连通性失败，已恢复原路由")
+		}
+	}
+	return 200, nil
 }
 
 func (d *Daemon) setManagedTUN(ctx context.Context, on bool, settings storage.GlobalSettings) error {

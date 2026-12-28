@@ -125,7 +125,7 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 							Title: connTitle,
 							OnSelect: func() {
 								go func() {
-									c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+									c, cancel := context.WithTimeout(context.Background(), st.ConnectionTimeout(10*time.Second))
 									defer cancel()
 									_, _, _ = st.ToggleConnection(c)
 								}()

@@ -4,7 +4,7 @@ export interface RuntimeStatus {
   running: boolean; connectivity_state?: string; connectivity_checked_at?: number; connectivity_latency_ms?: number; connectivity_detail?: string; active_profile_id: number; active_name: string;
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
-  tun_enabled: boolean; tun_state: string; windows_tun_access?: "admin" | "standard"; xray_tun_block?: string; kill_switch: boolean;
+  tun_enabled: boolean; tun_on_connect?: boolean; tun_state: string; windows_tun_access?: "admin" | "standard"; xray_tun_block?: string; kill_switch: boolean;
   allow_lan: boolean; mixed_port: number; core_type: string; core_version: string; transport_core?: string;
   core_external: boolean; core_mode: string; core_modes_available: boolean;
   core_stats_available: boolean; core_connection_available: boolean;

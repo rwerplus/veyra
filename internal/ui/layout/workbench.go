@@ -79,6 +79,7 @@ type Workbench struct {
 	ApplyInterfaceFont func(mode string)
 	fontModeApplied    string
 	TUNConfirmOpen     bool
+	tunPreselect       bool
 	TUNPending         bool
 	tunResult          chan error
 	DeleteNodeConfirm  int64
@@ -143,6 +144,13 @@ func (wb *Workbench) actionCtx() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 15*time.Second)
 }
 
+func (wb *Workbench) connectionCtx() (context.Context, context.CancelFunc) {
+	if wb.Store.Snapshot().Status.TUNEnabled {
+		return context.WithTimeout(context.Background(), 45*time.Second)
+	}
+	return context.WithTimeout(context.Background(), wb.Store.ConnectionTimeout(15*time.Second))
+}
+
 // View renders the Veyra desktop window on every Viva frame.
 func (wb *Workbench) View() {
 	select {
@@ -150,6 +158,8 @@ func (wb *Workbench) View() {
 		wb.TUNPending = false
 		if err != nil {
 			wb.Toaster.Show("TUN 切换失败", err.Error(), ui.ToastError)
+		} else if wb.tunPreselect {
+			wb.Toaster.Show("已保存 TUN 选择", "下次连接节点时生效", ui.ToastSuccess)
 		} else {
 			wb.Toaster.Show("TUN 状态已核实", "网卡地址与探测路由读回通过", ui.ToastSuccess)
 		}
@@ -222,13 +232,21 @@ func (wb *Workbench) View() {
 
 	if wb.TUNConfirmOpen {
 		open := true
-		ui.Modal(&open, "启用 TUN 网络接管", ui.ModalSpec{Width: 480}, func() {
+		title, confirm := "启用 TUN 网络接管", "确认启用 TUN"
+		if wb.tunPreselect {
+			title, confirm = "预选 TUN 模式", "确认预选"
+		}
+		ui.Modal(&open, title, ui.ModalSpec{Width: 480}, func() {
+			if wb.tunPreselect {
+				ui.Wrap("现在只保存选择，连接节点时才会启用 TUN。").FillWidth().Color(t.TextPrimary)
+			}
+			ui.Wrap("以后连接节点时也会启用 TUN，关闭开关即可取消。").FillWidth().Color(t.TextPrimary)
 			ui.Wrap("实验性 TUN 会修改本机路由及 DNS，需已有系统权限。仅支持内嵌核心，尚不提供系统断网保护。请勿在生产网络使用未经实体端验收的测试构建。").FillWidth().Color(t.TextPrimary)
 		}, func() {
 			if vcomp.Button("取消").Secondary().Clicked() {
 				open = false
 			}
-			if vcomp.Button("确认启用 TUN").Clicked() {
+			if vcomp.Button(confirm).Clicked() {
 				open = false
 				wb.toggleTUN(true)
 			}
@@ -564,7 +582,7 @@ func (wb *Workbench) toggleConnection() {
 		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
 		return
 	}
-	ctx, cancel := wb.actionCtx()
+	ctx, cancel := wb.connectionCtx()
 	defer cancel()
 	connected, name, err := wb.Store.ToggleConnection(ctx)
 	if err != nil {
@@ -583,7 +601,7 @@ func (wb *Workbench) connectProfile(id int64) {
 		wb.Toaster.Show("正在应用配置", "请稍后再操作", ui.ToastInfo)
 		return
 	}
-	ctx, cancel := wb.actionCtx()
+	ctx, cancel := wb.connectionCtx()
 	defer cancel()
 	st, err := wb.Store.StartProfile(ctx, id)
 	if err != nil {
@@ -625,6 +643,7 @@ func (wb *Workbench) requestTUN(on bool) {
 	if wb.TUNPending {
 		return
 	}
+	_, wb.tunPreselect = wb.Store.Snapshot().Status.TUNSelection()
 	if on {
 		wb.TUNConfirmOpen = true
 		return
@@ -639,10 +658,14 @@ func (wb *Workbench) toggleTUN(on bool) {
 		wb.tunResult = make(chan error, 1)
 	}
 	wb.TUNPending = true
+	req := api.ProxyModeReq{TUNEnabled: &on}
+	if wb.tunPreselect {
+		req = api.ProxyModeReq{TUNOnConnect: &on}
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		e := wb.Store.SetProxyMode(ctx, api.ProxyModeReq{TUNEnabled: &on})
+		e := wb.Store.SetProxyMode(ctx, req)
 		wb.tunResult <- e
 		if wb.RequestRedraw != nil {
 			wb.RequestRedraw()

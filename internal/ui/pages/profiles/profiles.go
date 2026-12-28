@@ -129,11 +129,7 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 					act.OnToggleTUN(false)
 				}
 			} else {
-				vcomp.TogglePill("TUN", st.TUNEnabled, false, !act.TUNPending && st.Running && !st.CoreExternal, t, func() {
-					if act.OnToggleTUN != nil {
-						act.OnToggleTUN(!st.TUNEnabled)
-					}
-				})
+				vcomp.TUNSwitch(st, snap.Settings.AllowLAN, act.TUNPending, t, act.OnToggleTUN)
 			}
 		})
 

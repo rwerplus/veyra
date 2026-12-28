@@ -304,6 +304,34 @@ func TestHY2ImportFailureShowsPersistentReasonAndLog(t *testing.T) {
 		t.Fatal("valid HY2 link was not imported and rendered")
 	}
 }
+func TestTUNPreselectWithoutStartingCore(t *testing.T) {
+	h := newHarness(t)
+	waitChoice := func(want bool) {
+		t.Helper()
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if err := h.driver.Paint(); err != nil {
+				t.Fatal(err)
+			}
+			hit, ok := h.findHit(t, "预选 TUN")
+			if ok && !h.wb.TUNPending && hit.Checked == want {
+				st, err := h.client.GetStatus(t.Context())
+				if err != nil || st.TUNOnConnect != want || st.TUNEnabled || st.Running || st.SystemProxy {
+					t.Fatalf("unexpected preselection: %+v, %v", st, err)
+				}
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("TUN selection did not become %v", want)
+	}
+	h.clickLabel(t, "预选 TUN")
+	h.clickLabel(t, "确认预选")
+	waitChoice(true)
+	h.clickLabel(t, "预选 TUN")
+	waitChoice(false)
+}
+
 func TestNavigationAndTopBar(t *testing.T) {
 	h := newHarness(t)
 

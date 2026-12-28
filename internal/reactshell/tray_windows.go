@@ -203,7 +203,16 @@ func (t *windowsTray) onReady(initial store.Snapshot) {
 		} else {
 			system.Uncheck()
 		}
-		if s.Status.TUNEnabled {
+		checked, preselect := s.Status.TUNSelection()
+		switch {
+		case s.Status.TUNState == "restore_failed":
+			tun.SetTitle("重试恢复 TUN 路由")
+		case preselect:
+			tun.SetTitle("连接时启用 TUN")
+		default:
+			tun.SetTitle("TUN 模式")
+		}
+		if checked {
 			tun.Check()
 		} else {
 			tun.Uncheck()
@@ -213,7 +222,7 @@ func (t *windowsTray) onReady(initial store.Snapshot) {
 		} else {
 			system.Disable()
 		}
-		if s.Status.Running && !s.Status.CoreExternal {
+		if s.Status.TUNState == "restore_failed" || (!s.Status.CoreExternal && (s.Status.Running || preselect) && (checked || !s.Settings.AllowLAN)) {
 			tun.Enable()
 		} else {
 			tun.Disable()

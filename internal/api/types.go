@@ -17,6 +17,7 @@ type RuntimeStatus struct {
 	RoutingName             string `json:"routing_name"`
 	SystemProxy             bool   `json:"system_proxy"`
 	TUNEnabled              bool   `json:"tun_enabled"`
+	TUNOnConnect            bool   `json:"tun_on_connect"`
 	WindowsTUNAccess        string `json:"windows_tun_access,omitempty"`
 	XrayTUNBlock            string `json:"xray_tun_block,omitempty"`
 	TUNState                string `json:"tun_state"`
@@ -39,17 +40,28 @@ type RuntimeStatus struct {
 	ActiveConns             int64  `json:"active_conns"`
 }
 
+// TUNSelection returns the switch value and whether it edits a future connection.
+// A pending route recovery must never be presented as a preselection.
+func (s RuntimeStatus) TUNSelection() (checked, preselect bool) {
+	if !s.Running && !s.CoreExternal && !s.TUNEnabled && (s.TUNState == "" || s.TUNState == "off") {
+		return s.TUNOnConnect, true
+	}
+	return s.TUNEnabled, false
+}
+
 type StartProfileReq struct {
 	ProfileID         int64 `json:"profile_id"`
 	RoutingProfileID  int64 `json:"routing_profile_id,omitempty"`
 	PreserveProxyMode bool  `json:"preserve_proxy_mode,omitempty"`
+	UseTUNPreference  bool  `json:"use_tun_preference,omitempty"`
 }
 
 type ProxyModeReq struct {
-	SystemProxy *bool `json:"system_proxy,omitempty"`
-	TUNEnabled  *bool `json:"tun_enabled,omitempty"`
-	KillSwitch  *bool `json:"kill_switch,omitempty"`
-	AllowLAN    *bool `json:"allow_lan,omitempty"`
+	SystemProxy  *bool `json:"system_proxy,omitempty"`
+	TUNEnabled   *bool `json:"tun_enabled,omitempty"`
+	TUNOnConnect *bool `json:"tun_on_connect,omitempty"`
+	KillSwitch   *bool `json:"kill_switch,omitempty"`
+	AllowLAN     *bool `json:"allow_lan,omitempty"`
 }
 
 type ImportReq struct {

@@ -8,6 +8,7 @@ import (
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
 
+	"veyra/internal/api"
 	"veyra/internal/ui/theme"
 )
 
@@ -154,6 +155,20 @@ func TogglePill(label string, active, danger, enabled bool, t theme.Tokens, onTo
 				thumb.Pose(gfx.Pose{Offset: gfx.Point{X: offset}}, t.SpringMotion())
 			}
 		})
+	})
+}
+
+func TUNSwitch(st api.RuntimeStatus, allowLAN, pending bool, t theme.Tokens, change func(bool)) {
+	checked, preselect := st.TUNSelection()
+	label := "TUN"
+	if preselect {
+		label = "预选 TUN"
+	}
+	enabled := !pending && !st.CoreExternal && (preselect || st.Running) && (checked || !allowLAN)
+	TogglePill(label, checked, false, enabled, t, func() {
+		if change != nil {
+			change(!checked)
+		}
 	})
 }
 

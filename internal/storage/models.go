@@ -129,6 +129,7 @@ type GlobalSettings struct {
 	ActiveRoutingID        int64    `json:"active_routing_id"`
 	SystemProxyBypass      []string `json:"system_proxy_bypass"`
 	AutoSetSystemProxy     bool     `json:"auto_set_system_proxy"`
+	TUNOnConnect           bool     `json:"tun_on_connect"`
 	StartHidden            bool     `json:"start_hidden"`
 	DisableTray            bool     `json:"disable_tray"`
 	SkipDeleteConfirm      bool     `json:"skip_delete_confirm"`

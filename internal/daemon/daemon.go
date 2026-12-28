@@ -401,6 +401,7 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 		ConnectivityState: evidence.State, ConnectivityCheckedAt: evidence.CheckedAt, ConnectivityLatencyMs: evidence.LatencyMS, ConnectivityDetail: evidence.Detail,
 		SystemProxy: proxyCfg.Enabled,
 		TUNEnabled:  d.tunEnabled && d.engine.Running(),
+		TUNOnConnect: settings.TUNOnConnect,
 		TUNState:    d.tunState,
 		WindowsTUNAccess: platformtun.WindowsAccess(),
 		KillSwitch:  d.killSwitch,
@@ -538,7 +539,21 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	mode := activationMode{preserveProxy: req.PreserveProxyMode}
 	if !d.engine.Running() {
+		// A saved preference applies only to an explicit desktop connection.
+		// Node changes and routing reloads keep the live session's actual mode.
+		mode.startTUN = req.UseTUNPreference && settings.TUNOnConnect && !mode.preserveProxy
+		if mode.startTUN {
+			if d.tunSession != nil || d.sysproxy.Current().Enabled {
+				writeError(w, 409, "请先恢复上次连接的系统代理和 TUN 路由")
+				return
+			}
+			if err := tunAccess(settings); err != nil {
+				writeError(w, 409, err.Error())
+				return
+			}
+		}
 		if err := checkMixedPort(settings); err != nil {
 			d.appendLog("warn", "connection", err.Error())
 			writeError(w, 409, err.Error())
@@ -547,7 +562,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	var relay *external.Supervisor
 	if xray.UsesRelay(*profile, settings.XrayInterface) {
-		if d.tunSession != nil {
+		if d.tunSession != nil || mode.startTUN {
 			if reason := xrayTUNBlock(profile, settings.XrayInterface); reason != "" {
 				writeError(w, 409, reason)
 				return
@@ -592,7 +607,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if code, err := d.activateEmbedded(ctx, profile, rp, settings, req.PreserveProxyMode, rawJSON, relay, finishMembers); err != nil {
+	if code, err := d.activateEmbedded(ctx, profile, rp, settings, mode, rawJSON, relay, finishMembers); err != nil {
 		d.appendLog("error", "connection", err.Error())
 		d.emitStatus(ctx)
 		writeError(w, code, err.Error())
@@ -640,7 +655,8 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 	// TUN needs its own recoverable transition, not a partially applied
 	// multi-feature request.
-	if req.TUNEnabled != nil && (req.SystemProxy != nil || req.KillSwitch != nil || req.AllowLAN != nil) {
+	if (req.TUNEnabled != nil || req.TUNOnConnect != nil) &&
+		(req.SystemProxy != nil || req.KillSwitch != nil || req.AllowLAN != nil || (req.TUNEnabled != nil && req.TUNOnConnect != nil)) {
 		writeError(w, http.StatusBadRequest, "请独立切换 TUN 模式")
 		return
 	}
@@ -659,38 +675,34 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.TUNEnabled != nil {
-		if *req.TUNEnabled {
-			if err := d.tunPrerequisites(settings); err != nil {
-				writeError(w, http.StatusConflict, err.Error())
+	if req.TUNOnConnect != nil || req.TUNEnabled != nil {
+		choice := req.TUNOnConnect
+		if choice != nil {
+			if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {
+				writeError(w, 409, "当前连接状态已变化，请刷新后重试")
+				return
+			}
+			if *choice && settings.AllowLAN {
+				writeError(w, 409, "请先关闭局域网共享，再预选 TUN")
+				return
+			}
+		} else {
+			// Retrying route recovery is not a new user preference.
+			if *req.TUNEnabled || d.tunVerified() {
+				choice = req.TUNEnabled
+			}
+			if code, err := d.switchTUN(ctx, *req.TUNEnabled, settings); err != nil {
+				d.appendLog("error", "tun", err.Error())
+				d.emitStatus(ctx)
+				writeError(w, code, err.Error())
 				return
 			}
 		}
-		// Preflight before changing routes. A ready core is not evidence of
-		// an operational outbound. Existing active TUN may still be disabled.
-		wasTUN := d.tunVerified()
-		if *req.TUNEnabled && !wasTUN {
-			if err := d.verifyRunningPath(ctx, settings); err != nil {
+		if choice != nil && settings.TUNOnConnect != *choice {
+			settings.TUNOnConnect = *choice
+			if err := d.repo.SaveSettings(ctx, settings); err != nil {
 				d.emitStatus(ctx)
-				writeError(w, http.StatusConflict, "未修改 TUN 路由："+err.Error())
-				return
-			}
-		}
-		if err := d.setManagedTUN(ctx, *req.TUNEnabled, settings); err != nil {
-			d.appendLog("error", "tun", err.Error())
-			d.emitStatus(ctx)
-			writeError(w, http.StatusConflict, err.Error())
-			return
-		}
-		if *req.TUNEnabled && !wasTUN {
-			if err := d.verifyRunningPath(ctx, settings); err != nil {
-				restoreErr := d.setManagedTUN(context.Background(), false, settings)
-				d.emitStatus(ctx)
-				if restoreErr != nil {
-					writeError(w, 500, "TUN 启用后连通性失败，路由恢复未确认")
-				} else {
-					writeError(w, 409, "TUN 启用后连通性失败，已恢复原路由")
-				}
+				writeError(w, 500, "未能保存下次连接的 TUN 偏好，请核对当前状态")
 				return
 			}
 		}
@@ -1220,7 +1232,7 @@ func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID
 		d.appendLog("warn", "routing", "路由规则已保存，但在线编译未通过："+singbox.DiagnosticReason(err.Error()))
 		return
 	}
-	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, true, rawJSON, d.profileXray, finishMembers); err != nil {
+	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, activationMode{preserveProxy: true}, rawJSON, d.profileXray, finishMembers); err != nil {
 		d.appendLog("warn", "routing", "路由规则已保存，将在下次重连时生效："+err.Error())
 		return
 	}
@@ -1826,6 +1838,9 @@ func (d *Daemon) handleSettings(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, "读取当前设置失败")
 			return
 		}
+		// Only an explicit TUN choice can change this preference. A settings
+		// draft or an older client may still contain an outdated value.
+		s.TUNOnConnect = old.TUNOnConnect
 		if d.tunSession != nil && (old.TUNFakeIP != s.TUNFakeIP || !slices.Equal(old.TUNFakeIPExclude, s.TUNFakeIPExclude) ||
 			old.TUNParallelDNS != s.TUNParallelDNS || old.TUNSplitDNS != s.TUNSplitDNS || old.TUNAutoMTU != s.TUNAutoMTU) {
 			writeError(w, http.StatusConflict, "请先关闭 TUN 再修改 DNS 或 MTU 设置")

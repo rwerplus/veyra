@@ -50,10 +50,10 @@ export function NetworkBar({
 }) {
   const s = snapshot.status
   const verified = snapshot.status_verified === true
-  const [tunConfirm, setTunConfirm] = useState(false)
+  const [tunConfirm, setTunConfirm] = useState<"preselect" | "enable" | null>(null)
   const [modePending, setModePending] = useState("")
   const hasNodes = snapshot.profiles.length > 0
-  const canConnect = verified && (s.running || s.core_external || hasNodes)
+  const canConnect = verified && (s.running || s.core_external || (hasNodes && s.tun_state !== "restore_failed"))
   const selected =
     snapshot.profiles.find((p) => p.id === selectedId) ||
     snapshot.profiles.find((p) => p.id === snapshot.settings.active_profile_id) ||
@@ -76,15 +76,22 @@ export function NetworkBar({
           )?.id === route
       )?.key
 
-  const systemReason = !verified ? "状态待核实" : !s.running && !s.system_proxy ? "连接节点后可开启" : null
+  const systemReason = !verified ? "状态待核实" : !s.running && !s.system_proxy
+    ? snapshot.settings.auto_set_system_proxy ? "连接节点时自动开启" : "连接节点后可开启"
+    : null
   const needsAdmin = s.windows_tun_access === "standard"
+  const preselect = verified && !s.running && !s.core_external && !s.tun_enabled && (!s.tun_state || s.tun_state === "off")
+  const tunChecked = verified && (preselect ? !!s.tun_on_connect : s.tun_enabled)
+  const confirmingPreference = tunConfirm === "preselect"
+  const explainAdmin = needsAdmin && !confirmingPreference
   const tunReason = (() => {
     if (!verified) return "状态待核实"
     if (s.tun_state === "restore_failed") return "路由恢复未确认"
     if (s.tun_enabled) return null
     if (s.core_external) return "请改用节点连接"
-    if (!s.running) return "连接节点后可开启"
-    if (snapshot.settings.allow_lan) return "需先关闭局域网共享"
+    if (!s.running && !preselect) return "等待 TUN 恢复"
+    if (snapshot.settings.allow_lan && !tunChecked) return "需先关闭局域网共享"
+    if (preselect) return null
     if (s.transport_core === "xray") {
       if (!s.windows_tun_access) return "此版本暂不支持 Xray 节点开启 TUN"
       if (!snapshot.settings.xray_interface) return "请先选择节点出口网卡"
@@ -119,13 +126,26 @@ export function NetworkBar({
     void run("切换节点", () => invoke("StartProfile", selected.id))
   }
 
-  const changeTun = (next: boolean) => {
-    if (next) setTunConfirm(true)
-    else void run("恢复 TUN", () => invoke("SetProxyMode", { tun_enabled: false }))
+  const applyTun = (next: boolean) => {
+    if (preselect) {
+      void run(next ? "预选 TUN" : "取消预选 TUN", () => invoke("SetProxyMode", { tun_on_connect: next }))
+    } else {
+      void run(next ? "启用 TUN" : "恢复 TUN", () => invoke("SetProxyMode", { tun_enabled: next }))
+    }
   }
 
   const tunName = snapshot.capabilities.default_tun_name ? snapshot.settings.tun_interface_name : ""
   const tunDNS = snapshot.settings.tun_fake_ip ? "Fake-IP" : "真实 IP"
+  const tunHint = (() => {
+    if (tunReason) return tunReason
+    if (s.tun_enabled) return `${tunDNS} · 已接管 ${tunName || "虚拟网卡"}`
+    if (preselect) {
+      if (!tunChecked) return "可在连接前预选"
+      if (snapshot.settings.allow_lan) return "已预选 · 需关闭局域网共享"
+      return needsAdmin ? "已预选 · 需管理员权限" : "已预选 · 连接时启用"
+    }
+    return needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管"
+  })()
   const takeoverActive = verified && s.running && (s.system_proxy || s.tun_enabled)
 
   return (
@@ -256,55 +276,61 @@ export function NetworkBar({
           />
         </div>
 
-        <div className="access-control" data-active={verified && s.tun_enabled} title={tunReason || `TUN 模式 · ${tunDNS} · ${snapshot.settings.tun_stack}`}>
+        <div className="access-control" data-active={verified && s.tun_enabled} title={`${tunHint} · ${snapshot.settings.tun_stack}`}>
           <div className="access-icon">
             <Shield />
           </div>
           <div className="access-text">
             <label htmlFor="tun-mode">TUN 模式</label>
-            <small className={cn(s.tun_state === "restore_failed" && "text-destructive")}>
-              {tunReason || (s.tun_enabled ? `${tunDNS} · 已接管 ${tunName || "虚拟网卡"}` : needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管")}
+            <small id="tun-hint" className={cn(s.tun_state === "restore_failed" && "text-destructive")}>
+              {tunHint}
             </small>
           </div>
           {s.tun_state === "restore_failed" && verified ? (
-            <Button size="sm" variant="outline" disabled={!!pending} onClick={() => changeTun(false)}>
+            <Button size="sm" variant="outline" disabled={!!pending} onClick={() => applyTun(false)}>
               恢复
             </Button>
           ) : (
             <Switch
               id="tun-mode"
               aria-label="TUN 模式"
-              checked={s.tun_enabled}
+              aria-describedby="tun-hint"
+              checked={tunChecked}
               disabled={!!pending || !!tunReason}
-              onCheckedChange={changeTun}
+              onCheckedChange={(next) => next ? setTunConfirm(preselect ? "preselect" : "enable") : applyTun(false)}
             />
           )}
         </div>
       </div>
 
-      <Dialog open={tunConfirm} onOpenChange={setTunConfirm}>
+      <Dialog open={tunConfirm !== null} onOpenChange={(open) => { if (!open) setTunConfirm(null) }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{needsAdmin ? "开启 TUN 需要管理员权限" : "启用 TUN 模式"}</DialogTitle>
+            <DialogTitle>{confirmingPreference ? "预选 TUN 模式" : explainAdmin ? "开启 TUN 需要管理员权限" : "启用 TUN 模式"}</DialogTitle>
             <DialogDescription>
-              {s.windows_tun_access && "Velora 已内置 Wintun，无需另装后台服务。请先关闭其他软件的 TUN。"}
-              {needsAdmin
-                ? "请从托盘完全退出 Velora，右键 velora.exe，选择「以管理员身份运行」，连接节点后再开启 TUN。只用系统代理时不需要管理员权限。"
-                : <>开启后将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由与 DNS，使用{tunDNS}模式。请确认已授予系统网络权限。</>}
+              {!explainAdmin && <>
+                {confirmingPreference
+                  ? "现在只保存选择。以后连接节点时，TUN 将接管系统路由和 DNS。"
+                  : <>将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由和 DNS。以后连接节点时也会启用 TUN。</>}
+                当前使用{tunDNS}模式。关闭开关即可取消。
+              </>}
+              {s.windows_tun_access && "Velora 已内置 Wintun，启用前请关闭其他软件的 TUN。"}
+              {needsAdmin && "请从托盘退出 Velora，右键 velora.exe，选择「以管理员身份运行」。只用系统代理时无需管理员权限。"}
+              {!s.windows_tun_access && "请确认已授予系统网络权限。"}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setTunConfirm(false)}>
-              {needsAdmin ? "知道了" : "取消"}
+            <Button variant="outline" onClick={() => setTunConfirm(null)}>
+              {explainAdmin ? "知道了" : "取消"}
             </Button>
-            {!needsAdmin && <Button
-              disabled={!!pending || !!tunReason || s.tun_enabled}
+            {!explainAdmin && <Button
+              disabled={!!pending || !!tunReason || tunChecked || preselect !== confirmingPreference}
               onClick={() => {
-                setTunConfirm(false)
-                void run("启用 TUN", () => invoke("SetProxyMode", { tun_enabled: true }))
+                setTunConfirm(null)
+                applyTun(true)
               }}
             >
-              确认启用
+              {confirmingPreference ? "确认预选" : "确认启用"}
             </Button>}
           </DialogFooter>
         </DialogContent>

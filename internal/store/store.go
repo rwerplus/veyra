@@ -415,6 +415,17 @@ func (s *Store) setError(err error) {
 	s.notify()
 }
 
+// ConnectionTimeout allows for both HTTPS probes and route readback on a
+// cold TUN start. Keep the caller's normal budget for all other connections.
+func (s *Store) ConnectionTimeout(normal time.Duration) time.Duration {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if checked, preselect := s.status.TUNSelection(); checked && preselect {
+		return max(normal, 90*time.Second)
+	}
+	return normal
+}
+
 // StartProfile connects the selected profile (and active routing preset).
 func (s *Store) StartProfile(ctx context.Context, profileID int64) (*api.RuntimeStatus, error) {
 	s.mu.RLock()
@@ -424,6 +435,7 @@ func (s *Store) StartProfile(ctx context.Context, profileID int64) (*api.Runtime
 	st, err := s.backend.StartProfile(ctx, api.StartProfileReq{
 		ProfileID:        profileID,
 		RoutingProfileID: routingID,
+		UseTUNPreference: true,
 	})
 	if err != nil {
 		s.setError(err)
@@ -491,6 +503,7 @@ func (s *Store) SetProxyMode(ctx context.Context, req api.ProxyModeReq) error {
 	}
 	s.mu.Lock()
 	s.status = *st
+	s.settings.TUNOnConnect = st.TUNOnConnect
 	if req.AllowLAN != nil {
 		s.settings.AllowLAN = *req.AllowLAN
 	}

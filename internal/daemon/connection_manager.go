@@ -151,6 +151,11 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 	return nil
 }
 
+type activationMode struct {
+	preserveProxy bool
+	startTUN      bool
+}
+
 // activateEmbedded is the profile transition coordinator. Configuration is
 // built and checked before disturbing the current session. An owned system
 // proxy is restored before replacing its listener; only a verified new session
@@ -158,7 +163,7 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 // attempting to reapply the original system-proxy mode.
 //
 // Caller owns policyMu; recovery does not inherit the IPC request cancellation.
-func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, preserveProxy bool, raw []byte, relay *external.Supervisor, finishMembers func(bool)) (int, error) {
+func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile, route *storage.RoutingProfile, settings storage.GlobalSettings, mode activationMode, raw []byte, relay *external.Supervisor, finishMembers func(bool)) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 409, errors.New("连接请求已取消")
 	}
@@ -166,11 +171,13 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	previousRaw := d.engine.CurrentConfig()
 	previousProxy := d.sysproxy.Current()
 	hadTUN := d.tunSession != nil
-	needProxy := previousProxy.Enabled || (settings.AutoSetSystemProxy && !preserveProxy)
+	needProxy := previousProxy.Enabled || (settings.AutoSetSystemProxy && !mode.preserveProxy)
 	// The HTTPS check already performs its own SOCKS handshake. Never reuse
 	// cached connectivity evidence, even for a repeated selection.
 	verify := func() error {
-		if needProxy || hadTUN {
+		// A fresh TUN start probes the mixed listener before and after takeover
+		// below, once its profile, routing and Xray relays are available.
+		if hadTUN || (needProxy && !mode.startTUN) {
 			return d.verifyRunningPath(ctx, settings)
 		}
 		return d.verifyLocalProxy(ctx, settings)
@@ -268,7 +275,9 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	if route != nil {
 		settings.ActiveRoutingID = route.ID
 	}
-	if err = d.repo.SaveSettings(ctx, settings); err != nil {
+	// A cold TUN start needs the active relays for its checks. Don't replace
+	// the last working profile in storage until those checks have succeeded.
+	if !mode.startTUN && d.repo.SaveSettings(ctx, settings) != nil {
 		return reject(errors.New("无法保存当前节点设置"))
 	}
 	finishMembers(true)
@@ -288,8 +297,22 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 		d.appendLog("info", "core", "当前节点通过 Xray 连接，内置内核负责本地代理和分流")
 	}
 
+	if mode.startTUN {
+		// Only a cold start can enter here. Never leave a partial connection
+		// or apply the automatic system proxy if the requested TUN failed.
+		code, err := d.switchTUN(ctx, true, settings)
+		if err == nil && d.repo.SaveSettings(ctx, settings) != nil {
+			code, err = 500, errors.New("无法保存当前节点设置")
+		}
+		if err != nil {
+			if cleanupErr := d.stopEmbeddedAndRestoreTUN(); cleanupErr != nil {
+				return 500, fmt.Errorf("TUN 连接失败：%w。停止或恢复未确认：%v", err, cleanupErr)
+			}
+			return code, fmt.Errorf("TUN 连接失败：%w", err)
+		}
+	}
 	if needProxy {
-		// Route has already been verified before commit. If OS application
+		// The final route has already been verified. If OS application
 		// fails, the local core stays available for an explicit retry, and
 		// the caller receives the failure, never a connected success.
 		if err = d.sysproxy.Apply(sysproxy.Config{

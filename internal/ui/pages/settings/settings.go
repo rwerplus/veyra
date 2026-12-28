@@ -280,17 +280,13 @@ func renderConnection(state *State, s storage.GlobalSettings, snap store.Snapsho
 	renderAdBlock(state, s, snap, t, act)
 	vcomp.SectionCard("网络接管", "", t, nil, func() {
 		st := snap.Status
-		vcomp.SettingsRow("TUN 模式", "实验性；启动内嵌核心后有权限才可启用", t, func() {
+		vcomp.SettingsRow("TUN 模式", "断开时可预选，连接节点时生效，并记住上次选择", t, func() {
 			if st.TUNState == "restore_failed" {
 				if vcomp.Button("重试路由恢复").Small().Danger().Disabled(act.TUNPending).Clicked() && act.OnToggleTUN != nil {
 					act.OnToggleTUN(false)
 				}
 			} else {
-				vcomp.TogglePill("TUN", st.TUNEnabled, false, !act.TUNPending && st.Running && !st.CoreExternal, t, func() {
-					if act.OnToggleTUN != nil {
-						act.OnToggleTUN(!st.TUNEnabled)
-					}
-				})
+				vcomp.TUNSwitch(st, s.AllowLAN, act.TUNPending, t, act.OnToggleTUN)
 			}
 		})
 		vcomp.SettingsRow("TUN 域名解析", "关闭 TUN 后可切换。Fake-IP 自动排除内网和 hosts 域名", t, func() {

@@ -192,17 +192,28 @@ func (b *Bridge) startProfile(ctx context.Context, id int64) (*api.RuntimeStatus
 	if id <= 0 {
 		return nil, errors.New("请选择有效节点")
 	}
-	if _, err := b.store.StartProfile(ctx, id); err != nil {
+	started, err := b.store.StartProfile(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	actual, err := b.client.GetStatus(ctx)
 	if err != nil || actual == nil || !actual.Running || actual.ActiveProfileID != id || actual.CoreExternal {
 		return nil, errors.New("未确认目标节点实际运行")
 	}
+	if started.TUNEnabled && (!actual.TUNEnabled || actual.TUNState != "active") {
+		return nil, errors.New("未确认 TUN 实际接管，请检查路由状态")
+	}
 	return actual, nil
 }
+func mutateConnection[T any](b *Bridge, fn func(context.Context) (T, error)) (T, error) {
+	b.mutations.Lock()
+	defer b.mutations.Unlock()
+	ctx, cancel := context.WithTimeout(b.ctx, b.store.ConnectionTimeout(25*time.Second))
+	defer cancel()
+	return fn(ctx)
+}
 func (b *Bridge) StartProfile(id int64) (*api.RuntimeStatus, error) {
-	return mutate(b, func(ctx context.Context) (*api.RuntimeStatus, error) { return b.startProfile(ctx, id) })
+	return mutateConnection(b, func(ctx context.Context) (*api.RuntimeStatus, error) { return b.startProfile(ctx, id) })
 }
 func (b *Bridge) stopCore(ctx context.Context) error {
 	// Avoid Store.StopCore's legacy fallback, which may invent a stopped
@@ -222,7 +233,7 @@ func (b *Bridge) stopCore(ctx context.Context) error {
 func (b *Bridge) StopCore() error { return mutation(b, b.stopCore) }
 func (b *Bridge) CheckConnection() (*api.RuntimeStatus, error) { return mutate(b, b.client.CheckConnection) }
 func (b *Bridge) ToggleConnection() (ToggleResult, error) {
-	return mutate(b, func(ctx context.Context) (ToggleResult, error) {
+	return mutateConnection(b, func(ctx context.Context) (ToggleResult, error) {
 		actual, err := b.client.GetStatus(ctx)
 		if err != nil || actual == nil {
 			return ToggleResult{}, errors.New("当前核心状态无法确认")
@@ -256,6 +267,9 @@ func (b *Bridge) SetProxyMode(req api.ProxyModeReq) error {
 		actual, err := b.client.GetStatus(ctx)
 		if err != nil || actual == nil {
 			return errors.New("代理模式实际状态无法确认")
+		}
+		if req.TUNOnConnect != nil && actual.TUNOnConnect != *req.TUNOnConnect {
+			return errors.New("未确认 TUN 预选已保存，请从托盘退出旧版后台后重试")
 		}
 		if req.SystemProxy != nil && actual.SystemProxy != *req.SystemProxy || req.TUNEnabled != nil && actual.TUNEnabled != *req.TUNEnabled || req.AllowLAN != nil && actual.AllowLAN != *req.AllowLAN || req.KillSwitch != nil && actual.KillSwitch != *req.KillSwitch {
 			return errors.New("代理模式未确认生效")

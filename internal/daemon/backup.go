@@ -353,6 +353,7 @@ func disableBackupListeners(a *backup.Archive) error {
 	}
 	fields["allow_lan"] = json.RawMessage("false")
 	fields["auto_set_system_proxy"] = json.RawMessage("false")
+	fields["tun_on_connect"] = json.RawMessage("false")
 	settings, e := a.DB.Settings()
 	if e != nil {
 		return e

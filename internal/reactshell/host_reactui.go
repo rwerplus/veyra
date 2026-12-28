@@ -187,11 +187,16 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 								report(err)
 								return
 							}
-							next := !s.TUNEnabled
+							checked, preselect := s.TUNSelection()
+							next := !checked && s.TUNState != "restore_failed"
 							if next {
+								message := "TUN 将接管本机路由和 DNS，需要系统网络权限，切换可能暂时中断网络。以后连接节点时也会启用 TUN。"
+								if preselect {
+									message = "现在只保存选择。以后连接节点时，TUN 将接管本机路由和 DNS，需要系统网络权限。"
+								}
 								answer, dialogErr := wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{
 									Type: wruntime.QuestionDialog, Title: "启用 TUN 模式",
-									Message: "TUN 将接管本机路由和 DNS，需要当前进程具备相应系统权限。切换可能暂时中断网络；不提供系统断网保护，不会自动提权。确定启用？",
+									Message: message + "不提供系统断网保护，不会自动提权。确定启用？",
 									Buttons: []string{"启用 TUN", "取消"}, DefaultButton: "取消", CancelButton: "取消",
 								})
 								if dialogErr != nil {
@@ -202,7 +207,11 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 									return
 								}
 							}
-							report(b.SetProxyMode(api.ProxyModeReq{TUNEnabled: &next}))
+							if preselect {
+								report(b.SetProxyMode(api.ProxyModeReq{TUNOnConnect: &next}))
+							} else {
+								report(b.SetProxyMode(api.ProxyModeReq{TUNEnabled: &next}))
+							}
 						},
 						Changed: func(available bool) {
 							b.hostMu.Lock()

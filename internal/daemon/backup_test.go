@@ -48,6 +48,10 @@ func TestBackupThroughAuthenticatedIPC(t *testing.T) {
 		t.Fatal(e)
 	}
 	const pass = "synthetic-backup-secret"
+	on := true
+	if _, e = client.SetProxyMode(ctx, api.ProxyModeReq{TUNOnConnect: &on}); e != nil {
+		t.Fatal(e)
+	}
 	entry, e := client.CreateBackup(ctx, pass)
 	if e != nil {
 		t.Fatal(e)
@@ -96,7 +100,7 @@ func TestBackupThroughAuthenticatedIPC(t *testing.T) {
 		t.Fatal("native config restore failed")
 	}
 	current, e := client.GetStatus(ctx)
-	if e != nil || current.Running || current.SystemProxy || current.TUNEnabled {
+	if e != nil || current.Running || current.SystemProxy || current.TUNEnabled || current.TUNOnConnect {
 		t.Fatal("runtime unexpectedly activated")
 	}
 	if j, e := backup.ReadJournal(d.backupDir()); e != nil || j != nil {

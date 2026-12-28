@@ -39,18 +39,35 @@ async function setup(page:Page,state:Snapshot){
    PingOne:async(id:number)=>{record("PingOne",[id]);await new Promise(r=>setTimeout(r,id===1?100:400));return id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"TLS 握手或证书校验失败"}},SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
    ListLiveConnections:async()=>{record("ListLiveConnections",[]);if(qa.rejectConnections)throw Error("测试：连接接口失效");return JSON.parse(JSON.stringify(qa.snapshot.connections))},
    FontFamilies:async()=>{record("FontFamilies",[]);return ["Arial","Segoe UI","思源黑体 SC"]},
-   SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean})=>{
+   SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean;tun_on_connect?:boolean})=>{
     record("SetProxyMode",[req]);
     if(req.tun_enabled && qa.rejectTUN)throw Error("测试：TUN 权限不足");
     if(req.system_proxy!==undefined)qa.snapshot.status.system_proxy=req.system_proxy
-    if(req.tun_enabled!==undefined){qa.snapshot.status.tun_enabled=req.tun_enabled;qa.snapshot.status.tun_state=req.tun_enabled?"active":"off"}
+    if(req.tun_on_connect!==undefined)qa.snapshot.status.tun_on_connect=req.tun_on_connect
+    if(req.tun_enabled!==undefined){
+     if(qa.snapshot.status.tun_state!=="restore_failed")qa.snapshot.status.tun_on_connect=req.tun_enabled
+     qa.snapshot.status.tun_enabled=req.tun_enabled
+     qa.snapshot.status.tun_state=req.tun_enabled?"active":"off"
+    }
     emit();return qa.snapshot.status
    },
    SelectRouting:async(id:number)=>{record("SelectRouting",[id]);const p=qa.snapshot.routing_profiles.find(v=>v.id===id);if(p){qa.snapshot.settings.active_routing_id=id;qa.snapshot.status.active_routing_id=id;qa.snapshot.status.routing_name=p.name;qa.snapshot.status.core_mode=id===3?"direct":id===2?"global":"rule"}emit();return qa.snapshot.status},
    ToggleConnection:async()=>{record("ToggleConnection",[]);qa.snapshot.status.running=!qa.snapshot.status.running;emit();return {running:qa.snapshot.status.running}},
-   StartProfile:async(id:number)=>{record("StartProfile",[id]);qa.snapshot.status.running=true;qa.snapshot.status.active_profile_id=id;emit();return qa.snapshot.status},
+   StartProfile:async(id:number)=>{
+    record("StartProfile",[id])
+    const s=qa.snapshot.status
+    if(!s.running && s.tun_on_connect){
+     if(qa.rejectTUN)throw Error("测试：TUN 连接失败")
+     s.tun_enabled=true
+     s.tun_state="active"
+    }
+    if(!s.running)s.system_proxy=qa.snapshot.settings.auto_set_system_proxy
+    s.running=true
+    s.active_profile_id=id
+    emit();return s
+   },
    CheckConnection:async()=>{record("CheckConnection",[]);qa.snapshot.status.connectivity_state="verified";qa.snapshot.status.connectivity_latency_ms=42;emit();return qa.snapshot.status},
-   StopCore:async()=>{record("StopCore",[]);qa.snapshot.status.running=false;qa.snapshot.status.tun_enabled=false;qa.snapshot.status.system_proxy=false;emit()},
+   StopCore:async()=>{record("StopCore",[]);qa.snapshot.status.running=false;qa.snapshot.status.tun_enabled=false;qa.snapshot.status.tun_state="off";qa.snapshot.status.system_proxy=false;emit()},
    UpdateSettings:async(next:any)=>{record("UpdateSettings",[next]);qa.snapshot.settings=next;emit()},
    SavePolicy:async(p:any)=>{record("SavePolicy",[p]);qa.snapshot.policy={...p,revision:p.revision+1};emit();return qa.snapshot.policy},
    AssignConnectionRule:async(req:any)=>{record("AssignConnectionRule",[req]);emit()},
@@ -83,8 +100,88 @@ test("workbench mode controls visible at normal size and minimum max-font size",
  const tun=page.getByRole("switch",{name:"TUN 模式"}).first()
  const sys=page.getByRole("switch",{name:"系统代理"}).first()
  await inViewport(tun,page);await inViewport(sys,page)
- await expect(tun).toBeDisabled()
+ await expect(tun).toBeEnabled()
+ await expect(tun).not.toBeChecked()
+ await expect(sys).toBeDisabled()
  await page.screenshot({path:info.outputPath("minimum-window-150pct.png"),fullPage:false})
+})
+test("TUN preselection waits for connect and is remembered across disconnects",async({page},info)=>{
+ const state=fixture("light","modern",100,false)
+ state.status.windows_tun_access="admin"
+ state.settings.auto_set_system_proxy=true
+ await setup(page,state)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ const proxy=page.getByRole("switch",{name:"系统代理"})
+ const connect=page.locator(".connect-button")
+ const calls=()=>page.evaluate(()=>(window as any).__veyraQA.calls)
+ await tun.click()
+ await page.getByRole("button",{name:"取消",exact:true}).click()
+ await expect(tun).not.toBeChecked()
+ expect(await calls()).toEqual([])
+ await tun.click()
+ await page.getByRole("button",{name:"确认预选"}).click()
+ await expect(tun).toBeChecked()
+ await expect(tun).toHaveAccessibleDescription("已预选 · 连接时启用")
+ await expect(page.getByText("代理未连接")).toBeVisible()
+ await expect(proxy).not.toBeChecked()
+ expect(await calls()).toEqual([{method:"SetProxyMode",args:[{tun_on_connect:true}]}])
+ await page.screenshot({path:info.outputPath("tun-preselected.png")})
+ await connect.click()
+ await expect(tun).toHaveAccessibleDescription(/已接管/)
+ await expect(proxy).toBeChecked()
+ await connect.click()
+ await expect(tun).toHaveAccessibleDescription(/已预选/)
+ await expect(proxy).not.toBeChecked()
+ await page.getByRole("row").filter({hasText:"东京 · 测试节点"}).dblclick()
+ await expect(tun).toHaveAccessibleDescription(/已接管/)
+ expect((await calls()).map((c:any)=>[c.method,...c.args])).toEqual([
+   ["SetProxyMode",{tun_on_connect:true}],["StartProfile",1],["StopCore"],["StartProfile",2]
+ ])
+ await tun.click()
+ await expect(tun).not.toBeChecked()
+ await expect(proxy).toBeChecked()
+ await connect.click()
+ await expect(connect).toHaveText("连接")
+ await expect(tun).not.toBeChecked()
+ await connect.click()
+ await expect(proxy).toBeChecked()
+ await expect(tun).not.toBeChecked()
+})
+test("saved TUN preference can be cleared after a failed start without touching routes",async({page})=>{
+ const state=fixture("dark","modern",100,false)
+ state.status.tun_on_connect=true
+ await setup(page,state)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ await expect(tun).toBeChecked()
+ await page.evaluate(()=>{(window as any).__veyraQA.rejectTUN=true})
+ await page.locator(".connect-button").click()
+ await expect(page.getByRole("alert")).toContainText("TUN 连接失败")
+ await expect(tun).toHaveAccessibleDescription(/已预选/)
+ await expect(page.getByText("代理未连接")).toBeVisible()
+ await tun.click()
+ await expect(tun).not.toBeChecked()
+ await page.locator(".connect-button").click()
+ await expect(page.getByText(/仅本地端口/)).toBeVisible()
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls.filter((c:any)=>c.method==="SetProxyMode")))
+   .toEqual([{method:"SetProxyMode",args:[{tun_on_connect:false}]}])
+})
+test("preselection never replaces recovery or an unverified runtime",async({page})=>{
+ const state=fixture("dark","modern",100,false)
+ state.status.tun_on_connect=true
+ state.status.tun_state="restore_failed"
+ await setup(page,state)
+ await expect(page.getByRole("switch",{name:"TUN 模式"})).toHaveCount(0)
+ await page.getByRole("button",{name:"恢复",exact:true}).click()
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ await expect(tun).toHaveAccessibleDescription(/已预选/)
+ await page.evaluate(async()=>{
+   const w=window as any
+   w.__veyraQA.snapshot.status_verified=false
+   await w.go.reactshell.Bridge.StopCore()
+ })
+ await expect(tun).toBeDisabled()
+ await expect(tun).not.toBeChecked()
+ await expect(tun).toHaveAccessibleDescription("状态待核实")
 })
 test("real named bridge actions and failed TUN never fake state",async({page})=>{
  await page.setViewportSize({width:1220,height:780})
