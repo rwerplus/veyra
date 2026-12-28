@@ -533,3 +533,179 @@ test("石墨灰图标与内核版本分开显示，启动只引用已保存配�
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.find((c:any)=>c.method==="StartNativeCore")?.args))
   .toEqual([{kind:"sing-box",version:"v1.14.10",expected_revision:"checked"}])
 })
+
+test("HY2 import errors appear inside dialog and HY2 editor hides uTLS and TLS fragment fields",async({page})=>{
+ await page.setViewportSize({width:1220,height:800})
+ await setup(page,fixture("light","modern",100,false))
+ await page.evaluate(()=>{
+  const host=(window as any).go.reactshell.Bridge
+  host.ImportContent=async()=>{throw Error("ipc POST /v1/profiles/import (422): 导入失败：没有可用节点；第 1 行：HY2 包含当前版本未支持的参数")}
+ })
+ await page.getByRole("button",{name:"添加节点"}).click()
+ await page.getByRole("menuitem",{name:/导入链接/}).click()
+ const dlg=page.getByRole("dialog")
+ await dlg.getByLabel("节点链接或配置").fill("hy2://demo@example.invalid:443?bad=1")
+ await dlg.getByRole("button",{name:"导入节点",exact:true}).click()
+ await expect(dlg.getByRole("alert")).toContainText("HY2 包含当前版本未支持的参数")
+ await expect(dlg.getByRole("alert")).not.toContainText("ipc POST")
+ await dlg.getByLabel("节点链接或配置").fill("hy2://demo@example.invalid:443")
+ await expect(dlg.getByRole("alert")).toHaveCount(0)
+ await dlg.getByRole("button",{name:"取消",exact:true}).click()
+
+ // Open HY2 node editor and verify uTLS / TLS record fragment are hidden
+ const hy2Row=page.getByRole("row").filter({hasText:"东京 · 测试节点"})
+ await hy2Row.getByRole("button",{name:"更多操作"}).or(hy2Row.locator('button[title="更多操作"]')).click()
+ await page.getByRole("menuitem",{name:/编辑参数/}).click()
+ const editDlg=page.getByRole("dialog")
+ await expect(editDlg.getByText("端口跳跃（逗号分隔）")).toBeVisible()
+ await expect(editDlg.getByText("uTLS 指纹")).toHaveCount(0)
+ await expect(editDlg.getByText("TLS 记录分片")).toHaveCount(0)
+})
+
+test("Tools page shows core-stopped hint, localizes errors, and supports WARP copy and one-click check",async({page})=>{
+ await page.setViewportSize({width:1280,height:820})
+ const state=fixture("light","modern",100,false)
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const qa=(window as any).__veyraQA
+  const host=(window as any).go.reactshell.Bridge
+  host.ScanWARP=async()=>{
+   qa.calls.push({method:"ScanWARP",args:[]})
+   qa.snapshot.warp_results=[{endpoint:"162.159.192.1:2408",latency_ms:45,reachable:true},{endpoint:"1.1.1.1:443",latency_ms:0,reachable:false,error:"timeout"}]
+   return qa.snapshot.warp_results
+  }
+  host.CheckServices=async()=>{
+   qa.calls.push({method:"CheckServices",args:[]})
+   qa.snapshot.service_results=[
+    {name:"GitHub",url:"https://github.com",category:"开发网络",status:"ok",latency_ms:80,detail:"HTTP 200 可达"},
+    {name:"ChatGPT",url:"https://chatgpt.com",category:"AI 服务",status:"error",latency_ms:0,detail:"连接失败或超时"}
+   ]
+   return qa.snapshot.service_results
+  }
+  host.CopyText=async(t:string)=>{qa.calls.push({method:"CopyText",args:[t]})}
+ })
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await page.getByRole("button",{name:"诊断工具",exact:true}).click()
+ await expect(page.getByText(/代理核心未运行/)).toBeVisible()
+ await expect(page.getByRole("button",{name:"开始检测",exact:true})).toBeDisabled()
+ await expect(page.getByText(/TCP 端口连通延迟/)).toBeVisible()
+ await page.getByRole("button",{name:"一键综合体检",exact:true}).click()
+ await expect(page.getByText(/最快端点.*162\.159\.192\.1:2408/)).toBeVisible()
+ await expect(page.getByRole("button",{name:"复制端点 162.159.192.1:2408"})).toBeVisible()
+ await page.getByRole("button",{name:"复制端点 162.159.192.1:2408"}).click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.some((c:any)=>c.method==="CopyText"&&c.args[0]==="162.159.192.1:2408"))).toBeTruthy()
+ // Turn core running and verify service check renders Chinese error status, never raw "error"
+ await expect(page.getByRole("button",{name:"导出诊断报告",exact:true})).toBeVisible()
+ await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.StartProfile(1)})
+ await expect(page.getByRole("button",{name:"开始检测",exact:true})).toBeEnabled()
+ await page.getByRole("button",{name:"开始检测",exact:true}).click()
+ await expect(page.getByText("开发网络",{exact:true})).toBeVisible()
+ await expect(page.getByText("连接失败",{exact:true})).toBeVisible()
+ await expect(page.getByText("error",{exact:true})).toHaveCount(0)
+})
+
+test("Connections pause stops polling, Logs defaults newest-first, and Backups keeps separate passwords",async({page})=>{
+ await page.setViewportSize({width:1280,height:820})
+ const state=routingFixture()
+ state.logs=[
+  {timestamp:1700000001,level:"info",source:"daemon",message:"older-log-entry"},
+  {timestamp:1700000010,level:"error",source:"import",message:"newest-log-entry"}
+ ]
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const host=(window as any).go.reactshell.Bridge
+  host.ListBackups=async()=>({directory:"/tmp/backups",items:[{name:"b1.bak",modified:1700000000,size:1024}]})
+ })
+ await page.getByRole("button",{name:"连接监控",exact:true}).click()
+ await expect(page.getByText("qa.example.invalid:443",{exact:true})).toBeVisible()
+ await page.getByRole("button",{name:"暂停刷新",exact:true}).click()
+ const pausedCount=await page.evaluate(()=>(window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)
+ await page.waitForTimeout(1300)
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls.filter((x:any)=>x.method==="ListLiveConnections").length)).toBe(pausedCount)
+ await expect(page.getByText("已暂停",{exact:true})).toBeVisible()
+
+ await page.getByRole("button",{name:"运行日志",exact:true}).click()
+ const firstMsg=await page.locator(".font-mono").locator("div").first().textContent()
+ expect(firstMsg).toContain("newest-log-entry")
+ await page.getByRole("button",{name:"最新在前",exact:true}).click()
+ const orderedFirst=await page.locator(".font-mono").locator("div").first().textContent()
+ expect(orderedFirst).toContain("older-log-entry")
+
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await page.getByRole("button",{name:"本地备份",exact:true}).click()
+ const createInput=page.getByPlaceholder("输入备份加密密码（至少 12 位）")
+ await createInput.fill("short")
+ await expect(page.getByText("密码至少需要 12 个字符")).toBeVisible()
+ await page.getByRole("button",{name:"预览与恢复",exact:true}).click()
+ const restoreInput=page.getByPlaceholder("输入该备份的解密密码")
+ await restoreInput.fill("restore-only-password")
+ await expect(createInput).toHaveValue("short")
+})
+
+test("NodesPage supports protocol filter, batch duplicate/failed delete protecting active node, and expandable import warnings",async({page})=>{
+ await page.setViewportSize({width:1280,height:820})
+ const state=fixture("light","modern",100,true)
+ state.profiles=[
+  {id:1,group_id:1,name:"香港 · 主节点",protocol:"vless",core_type:"sing-box",address:"192.0.2.10",port:443,config_json:"{}",latency_ms:38,speed_dl_bps:0,speed_ul_bps:0,country_code:"HK",sort_order:0,created_at:0,updated_at:0},
+  {id:2,group_id:1,name:"东京 · HY2 正常",protocol:"hy2",core_type:"sing-box",address:"192.0.2.11",port:443,config_json:"{}",latency_ms:72,speed_dl_bps:0,speed_ul_bps:0,country_code:"JP",sort_order:1,created_at:0,updated_at:0},
+  {id:3,group_id:1,name:"香港 · 重复节点",protocol:"vless",core_type:"sing-box",address:"192.0.2.10",port:443,config_json:"{}",latency_ms:90,speed_dl_bps:0,speed_ul_bps:0,country_code:"HK",sort_order:2,created_at:0,updated_at:0},
+  {id:4,group_id:1,name:"新加坡 · 失败节点",protocol:"hy2",core_type:"sing-box",address:"192.0.2.12",port:443,config_json:"{}",latency_ms:0,speed_dl_bps:0,speed_ul_bps:0,country_code:"SG",sort_order:3,created_at:0,updated_at:0}
+ ]
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const qa=(window as any).__veyraQA
+  const host=(window as any).go.reactshell.Bridge
+  host.DeleteProfile=async(id:number)=>{
+   qa.calls.push({method:"DeleteProfile",args:[id]})
+   qa.snapshot.profiles=qa.snapshot.profiles.filter((p:any)=>p.id!==id)
+  }
+  host.ImportContent=async()=>({
+   imported:[{id:99,group_id:1,name:"新节点",protocol:"vless",core_type:"sing-box",address:"192.0.2.99",port:443,config_json:"{}",latency_ms:-1,speed_dl_bps:0,speed_ul_bps:0,country_code:"",sort_order:9,created_at:0,updated_at:0}],
+   errors:["第 2 行：HY2 缺少认证信息","第 3 行：未知协议"]
+  })
+ })
+
+ // Protocol filter
+ const protoSelect=page.getByLabel("按协议筛选")
+ await protoSelect.selectOption("hy2")
+ await expect(page.getByRole("row").filter({hasText:"香港 · 主节点"})).toHaveCount(0)
+ await expect(page.getByRole("row").filter({hasText:"东京 · HY2 正常"})).toBeVisible()
+ await protoSelect.selectOption("all")
+ await expect(page.getByRole("row").filter({hasText:"香港 · 主节点"})).toBeVisible()
+
+ // Batch duplicate detection & active node protection
+ await page.getByRole("button",{name:"批量管理",exact:true}).click()
+ await page.getByRole("button",{name:"选中重复 (1)",exact:true}).click()
+ await expect(page.getByRole("checkbox",{name:"勾选 香港 · 重复节点"})).toBeChecked()
+ await expect(page.getByRole("checkbox",{name:"勾选 香港 · 主节点"})).not.toBeChecked()
+ await page.getByRole("button",{name:"批量删除",exact:true}).click()
+ await page.getByRole("button",{name:"确认批量删除",exact:true}).click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.filter((c:any)=>c.method==="DeleteProfile").map((c:any)=>c.args[0]))).toEqual([3])
+ await expect(page.getByRole("row").filter({hasText:"香港 · 重复节点"})).toHaveCount(0)
+ await expect(page.getByRole("row").filter({hasText:"香港 · 主节点"})).toBeVisible()
+
+ // Batch failed node deletion
+ await page.getByRole("button",{name:"选中失败 (1)",exact:true}).click()
+ await expect(page.getByRole("checkbox",{name:"勾选 新加坡 · 失败节点"})).toBeChecked()
+ await page.getByRole("button",{name:"批量删除",exact:true}).click()
+ await page.getByRole("button",{name:"确认批量删除",exact:true}).click()
+ await expect(page.getByRole("row").filter({hasText:"新加坡 · 失败节点"})).toHaveCount(0)
+
+ // Exit batch mode restores radio selector
+ await page.getByRole("button",{name:"完成",exact:true}).click()
+ await expect(page.getByRole("button",{name:"选择 香港 · 主节点"})).toBeVisible()
+
+ // Expandable partial-import failure list
+ await page.getByRole("button",{name:"添加节点"}).click()
+ await page.getByRole("menuitem",{name:/导入链接/}).click()
+ const dlg=page.getByRole("dialog")
+ await dlg.getByLabel("节点链接或配置").fill("vless://demo@192.0.2.99:443")
+ await dlg.getByRole("button",{name:"导入节点",exact:true}).click()
+ await expect(page.getByRole("button",{name:"查看全部 2 条失败详情",exact:true})).toBeVisible()
+ await page.getByRole("button",{name:"查看全部 2 条失败详情",exact:true}).click()
+ await expect(page.getByText("第 2 行：HY2 缺少认证信息",{exact:true})).toBeVisible()
+ await expect(page.getByText("第 3 行：未知协议",{exact:true})).toBeVisible()
+ await page.getByRole("button",{name:"关闭提示",exact:true}).click()
+ await expect(page.getByText("第 2 行：HY2 缺少认证信息",{exact:true})).toHaveCount(0)
+})
+
