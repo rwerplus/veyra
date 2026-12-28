@@ -1,7 +1,6 @@
 import type { PolicyDocument, PolicyGroup, PolicyRule, Profile } from "@/bridge"
 
-// An explicit local subset of the Mihomo template. No remote downloads, JS
-// evaluation, fake-IP or unsupported balancing policies in the embedded engine.
+// The daemon resolves the matching service groups for the local rule sets.
 export function builtinPolicy(p: PolicyDocument, profiles: Profile[]): PolicyDocument {
   const groups = [...p.groups]
   const rules = [...p.rules]

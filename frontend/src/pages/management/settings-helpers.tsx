@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react"
+import { useErrorToast, useToast } from "@/components/ui/toast"
+import { useEffect, useRef, useState } from "react"
 import { RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -10,8 +11,9 @@ import { str, num, errorText } from "./shared"
 export function FontPicker({ settings, onChange }: { settings: JSONRecord; onChange: (v: JSONRecord) => void }) {
   const [families, setFamilies] = useState<string[]>([])
   const [query, setQuery] = useState("")
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  useErrorToast(error && "字体读取失败：" + error)
   const load = () => {
     setLoading(true)
     setError("")
@@ -34,6 +36,7 @@ export function FontPicker({ settings, onChange }: { settings: JSONRecord; onCha
     (f) => !query.trim() || f.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())
   )
   const installed = families.includes(current)
+  useErrorToast(current && !loading && !error && !installed ? "已保存字体当前不可用，请选择系统默认或其他已安装字体。" : "")
   const options = [
     { value: "", label: "跟随系统默认界面字体" },
     ...(current && installed && !visible.includes(current) ? [{ value: current, label: current }] : []),
@@ -60,19 +63,11 @@ export function FontPicker({ settings, onChange }: { settings: JSONRecord; onCha
           }}
         />
         {loading && <div className="text-xs text-muted-foreground">正在读取本机字体…</div>}
-        {error && (
-          <div role="alert" className="text-xs text-destructive">
-            字体读取失败：{error}
-          </div>
-        )}
         {!loading && !error && (
           <div className="text-xs text-muted-foreground">
             本机 {families.length} 种字体 · 匹配 {visible.length}
             {visible.length > 150 ? "（仅展示前 150 项，请输入关键词筛选）" : ""}
           </div>
-        )}
-        {current && !loading && !installed && (
-          <div className="text-xs text-destructive">已保存字体当前不可用，请选择系统默认或其他已安装字体。</div>
         )}
       </Field>
       <div
@@ -139,7 +134,8 @@ export function WindowsNetwork({ draft, change, locked, access }: {
 }) {
   const [options, setOptions] = useState<LocalOptions | null>(null)
   const [retry, setRetry] = useState(0)
-  const [error, setError] = useState("")
+  const { setError } = useToast()
+  const { show } = useToast()
   const name = str(draft.xray_interface)
   const host = str(draft.mixed_listen_addr)
   const port = num(draft.mixed_port)
@@ -155,34 +151,34 @@ export function WindowsNetwork({ draft, change, locked, access }: {
         .catch((e) => { if (active) setError(errorText(e)) })
     }, 250)
     return () => { active = false; window.clearTimeout(timer) }
-  }, [locked, host, port, lan, retry])
+  }, [locked, host, port, lan, retry, setError])
+  const suggestion = options?.suggested_port
+  const apply = useRef(() => {})
+  apply.current = () => change({ ...draft, mixed_port: suggestion ?? port })
+  useEffect(() => {
+    if (locked || suggestion === undefined || suggestion === port) return
+    show({kind: "warning", body: "端口 " + port + " 暂不可用" + (suggestion ? "" : "，请手动输入其他端口。"),
+      action: suggestion ? {label: "使用空闲端口 " + suggestion, run: () => apply.current()} : undefined})
+    return () => show()
+  }, [locked, suggestion, port, show])
   const available = options?.interfaces ?? []
   return (
     <div className="md:col-span-2 grid gap-2.5 rounded-lg border p-3 text-xs">
-      {!locked && options && options.suggested_port !== port && (
-        <div role="status" className="flex items-center gap-3 flex-wrap">
-          <strong className="text-destructive">端口 {port} 暂不可用</strong>
-          {options.suggested_port ? (
-            <Button type="button" size="sm" variant="outline"
-              onClick={() => change({ ...draft, mixed_port: options.suggested_port })}>
-              使用空闲端口 {options.suggested_port}
-            </Button>
-          ) : <span>请手动输入其他端口。</span>}
-        </div>
-      )}
       <div className="flex flex-wrap gap-2 items-center">
         <label htmlFor="node-egress" className="font-medium">节点出口网卡</label>
-        <select id="node-egress" className="h-8 flex-1 min-w-32 rounded-md border bg-background px-2 text-sm"
-          disabled={locked} value={name} onChange={(e) => change({ ...draft, xray_interface: e.target.value })}>
-          <option value="">跟随系统</option>
-          {name && !available.includes(name) && <option value={name} disabled>{name}{options && !locked ? "（不可用）" : ""}</option>}
-          {available.map((nic) => <option key={nic} value={nic}>{nic}</option>)}
-        </select>
+        <div className="flex-1 min-w-32">
+          <Choice id="node-egress" size="sm" label="节点出口网卡" disabled={locked} value={name}
+            onChange={(value) => change({ ...draft, xray_interface: value })}
+            options={[
+              {value: "", label: "跟随系统"},
+              ...(name && !available.includes(name) ? [{value: name, label: name + (options && !locked ? "（不可用）" : ""), disabled: true}] : []),
+              ...available.map((nic) => ({value: nic, label: nic})),
+            ]} />
+        </div>
         <Button type="button" size="sm" variant="outline" disabled={locked} onClick={() => setRetry((n) => n + 1)}>
           <RefreshCw />重新检测
         </Button>
       </div>
-      {error && <div role="alert" className="text-destructive">{error}</div>}
       <p className="leading-relaxed text-muted-foreground">
         {locked && "断开连接后可修改。"}其他 VPN 开启时，如果节点验证失败，可选择正在上网的以太网或 Wi-Fi。
         选择后，VLESS XHTTP 和 TCP REALITY 节点的连接和 URL 测速使用 Xray，可能绕过其他 VPN。其他节点仍跟随系统。

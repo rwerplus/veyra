@@ -2,7 +2,30 @@ package api
 
 import "veyra/internal/storage"
 
+type RuleSetInfo struct {
+	Tag    string `json:"tag"`
+	Label  string `json:"label"`
+	Action string `json:"action"`
+	Group  string `json:"group"`
+	Count  int    `json:"count"`
+}
+
+type RuleSetStatus struct {
+	Directory string        `json:"directory"`
+	Updated   int64         `json:"updated"`
+	Updating  bool          `json:"updating"`
+	Applied   bool          `json:"applied"`
+	Error     string        `json:"error,omitempty"`
+	Lists     []RuleSetInfo `json:"lists"`
+}
+
+type RuleSetPage struct {
+	Total   int      `json:"total"`
+	Entries []string `json:"entries"`
+}
+
 type RuntimeStatus struct {
+	RuleSets *RuleSetStatus `json:"rule_sets,omitempty"`
 	Running                 bool   `json:"running"`
  ConnectivityState string `json:"connectivity_state"`
  ConnectivityCheckedAt int64 `json:"connectivity_checked_at"`

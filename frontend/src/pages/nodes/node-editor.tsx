@@ -1,3 +1,4 @@
+import { useToast, useErrorToast } from "@/components/ui/toast"
 import { useState } from "react"
 import { ChevronDown } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -8,7 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Choice } from "@/pages/management-form"
 import { invoke, type Profile, type Snapshot } from "@/bridge"
-import type { RunAction } from "./node-traffic"
+import type { RunAction } from "./node-tests"
 
 type Field = {
   key: string
@@ -94,7 +95,7 @@ export function NodeEditor({
 }) {
   const [draft, setDraft] = useState(profile)
   const [advanced, setAdvanced] = useState(false)
-  const [error, setError] = useState("")
+  const { setError } = useToast()
   const [headerError, setHeaderError] = useState(false)
   const [raw, setRaw] = useState(profile.config_json || "{}")
   let config: Record<string, unknown> = {}
@@ -115,6 +116,7 @@ export function NodeEditor({
       setError("请先修复高级参数 JSON")
     }
   }
+  useErrorToast(config.insecure === true ? "旧配置跳过了 TLS 证书验证，启动前须恢复验证。" : "")
   const save = async () => {
     try {
       if (headerError && !advanced) throw new Error("Headers 参数尚未通过 JSON 校验")
@@ -297,19 +299,13 @@ export function NodeEditor({
                 )
               })}
             {config.insecure === true && (
-              <div className="sm:col-span-2 flex gap-3 items-center justify-between rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-                <span>旧配置跳过了 TLS 证书验证，启动前须恢复验证。</span>
+              <div className="sm:col-span-2">
                 <Button size="sm" variant="outline" onClick={() => setField("insecure", false)}>
                   恢复证书验证
                 </Button>
               </div>
             )}
           </div>
-        )}
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
         )}
         <DialogFooter>
           <Button variant="outline" disabled={pending} onClick={onClose}>

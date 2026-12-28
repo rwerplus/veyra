@@ -7,10 +7,10 @@ import { invoke, subscribe } from "@/bridge"
 import { bytes } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "../management-confirm"
-import { type JSONRecord, asList, Choice, Field } from "../management-form"
+import { type JSONRecord, asList, Choice, Field, Toggle } from "../management-form"
 import {
   type PageProps, list, str, num, rec, clone, time, errorText, safeHost,
-  useAction, Notice, Header, TextField, BoolField, subscriptionInfo, formatSubSyncMsg,
+  useAction, Header, TextField, subscriptionInfo, formatSubSyncMsg,
 } from "./shared"
 
 export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PageProps) {
@@ -71,7 +71,6 @@ export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PagePr
           </>
         }
       />
-      <Notice a={a} />
       {subscriptions.length ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
           {subscriptions.map((g) => {
@@ -249,13 +248,14 @@ export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PagePr
                   label="自动更新间隔（分钟，0 为手动）"
                   type="number"
                 />
-                <BoolField r={draft} onChange={setDraft} k="sub_use_proxy" label="通过当前代理更新" />
+                <Field name="通过当前代理更新">
+                  <div className="flex h-9 items-center justify-between gap-2 rounded-md border border-input px-3 text-sm shadow-xs dark:bg-input/30">
+                    <span>{draft.sub_use_proxy ? "已开启" : "已关闭"}</span>
+                    <Toggle label="通过当前代理更新" value={draft.sub_use_proxy === true}
+                      onChange={(v) => setDraft({ ...draft, sub_use_proxy: v })} />
+                  </div>
+                </Field>
               </div>
-            </div>
-          )}
-          {a.error && (
-            <div role="alert" className="text-sm text-destructive">
-              {a.error}
             </div>
           )}
           <DialogFooter>
@@ -318,11 +318,6 @@ export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PagePr
               onChange={(e) => setContent(e.target.value)}
             />
           </Field>
-          {a.error && (
-            <div role="alert" className="text-sm text-destructive">
-              {a.error}
-            </div>
-          )}
           <DialogFooter className="gap-2 sm:justify-between">
             <Button
               type="button"
@@ -373,4 +368,3 @@ export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PagePr
     </>
   )
 }
-

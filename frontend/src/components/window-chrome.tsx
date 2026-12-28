@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import { Copy, Minus, Square, X } from "lucide-react"
-import { invoke } from "@/bridge"
+import { invoke, type RuntimeStatus } from "@/bridge"
 import { cleanIPCError } from "@/lib/format"
 import { usePageVisible } from "@/lib/page-visible"
 
-export function WindowChrome({ currentLabel, onError }: { currentLabel: string; onError: (s: string) => void }) {
+export function WindowChrome({ currentLabel, status, onError }: { currentLabel: string; status?: RuntimeStatus; onError: (s: string) => void }) {
   const [maximized, setMaximized] = useState(false)
   const visible = usePageVisible()
   const sync = useCallback(async () => {
@@ -46,6 +46,10 @@ export function WindowChrome({ currentLabel, onError }: { currentLabel: string; 
             <span className="chrome-page">{currentLabel}</span>
           </>
         )}
+        {status && <span className="chrome-status" data-state={status.running ? status.connectivity_state || "running" : "idle"}>
+          {!status.running ? "未连接 · Disconnected" : status.connectivity_state === "verified" ? "已连接 · Connected" :
+            status.connectivity_state === "failed" ? "检测失败" : "内核运行中"}
+        </span>}
       </div>
       <div className="window-controls" aria-label="窗口控制">
         <button type="button" title="最小化" aria-label="最小化" onClick={minimize}>

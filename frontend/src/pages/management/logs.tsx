@@ -7,7 +7,7 @@ import { invoke } from "@/bridge"
 import { cn } from "@/lib/utils"
 import { Choice } from "../management-form"
 import {
-  type PageProps, list, str, rec, time, useAction, Notice, Header, Box,
+  type PageProps, list, str, rec, time, useAction, Header, Box,
 } from "./shared"
 
 export default function Logs({ snapshot, refresh }: PageProps) {
@@ -141,7 +141,6 @@ export default function Logs({ snapshot, refresh }: PageProps) {
           导出诊断报告
         </Button>
       </div>
-      <Notice a={a} />
       <Box className="p-0 overflow-hidden">
         <div className="max-h-[62vh] overflow-auto divide-y font-mono text-xs">
           {logs.map((l, i) => (
@@ -165,4 +164,3 @@ export default function Logs({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleHelp, Code2, Copy, Globe, Layers, Moon, MoreHorizontal, Plus, Power, Search, Server, Settings, Shield, Split, Sun, Terminal, Trash2, Wrench, X, Zap } from 'lucide-react';
+import { Activity, Check, ChevronDown, ChevronRight, CircleHelp, Code2, Copy, Globe, Layers, Moon, MoreHorizontal, Plus, Power, Search, Server, Settings, Shield, Split, Sun, Terminal, Trash2, Wrench, X, Zap } from 'lucide-react';
 
 type Page = 'profiles' | 'connections' | 'routing' | 'overrides' | 'subscriptions' | 'logs' | 'tools' | 'settings';
 type Mode = 'rule' | 'global' | 'direct';
@@ -148,7 +148,7 @@ export default function App(){
           <div className="side-label">工作台</div>
           {NAV.map(({id,label,icon:Icon},i)=><button key={id} className={`nav-item ${page===id?'selected':''} ${i===4?'nav-divider':''}`} onClick={()=>navigate(id)}><Icon size={18}/><span>{label}</span>{id==='connections'&&connected&&<small>{connectionRows.length}</small>}{id==='overrides'&&overrideDirty&&<i className="dirty-dot"/>}</button>)}
         </div>
-        <div className="side-footer"><div className="footer-state"><i className={`dot ${connected?'green':''}`}/>{connected?'核心运行中':'核心已停止'}</div><div className="footer-flow"><span><ArrowDown size={13}/> {connected?'14.2 MB/s':'0 B/s'}</span><span><ArrowUp size={13}/> {connected?'1.8 MB/s':'0 B/s'}</span></div><span className="muted">127.0.0.1:2080</span></div>
+        <div className="side-footer"><div className="footer-state"><i className={`dot ${connected?'green':''}`}/>{connected?'核心运行中':'核心已停止'}</div><span className="muted">127.0.0.1:2080</span></div>
       </aside>
       <div className="content-area">
         <section className="global-bar" aria-label="全局代理控制">
@@ -174,8 +174,7 @@ export default function App(){
           </>}
           {page==='connections'&&<>
             <div className="page-head"><div className="heading"><h1>连接</h1><span className="subtle-count">{rows.length} 条活跃连接</span></div>{search}</div>
-            <div className="metrics"><div><ArrowDown size={17}/><small>下载</small><strong>{connected?'14.2 MB/s':'0 B/s'}</strong></div><div><ArrowUp size={17}/><small>上传</small><strong>{connected?'1.8 MB/s':'0 B/s'}</strong></div><div><Activity size={17}/><small>活跃</small><strong>{connected?connectionRows.length:0}</strong></div></div>
-            <section className="panel table-panel"><div className="panel-toolbar"><strong>连接列表</strong><span className="muted">右键可快捷分流</span></div><div className="table-scroll"><table><thead><tr><th>目标</th><th>协议</th><th>匹配分组（预览）</th><th>下载 / 上传</th><th>时长</th><th>操作</th></tr></thead><tbody>{rows.map(c=><tr key={c.id} onContextMenu={e=>{e.preventDefault();openMenu(c,e.clientX,e.clientY);}}><td><b>{c.host}</b><small>{c.network}</small></td><td><span className="chip neutral">{c.protocol}</span></td><td><span className={`chip ${chipClass(effectiveRoute(c.host,saved))}`}>{effectiveRoute(c.host,saved)}</span></td><td>{c.down} / {c.up}</td><td>{c.duration}</td><td><button className="icon" aria-label={`${c.host} 的更多操作`} onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();openMenu(c,rect.right-220,rect.bottom+4);}}><MoreHorizontal size={19}/></button></td></tr>)}{!rows.length&&<tr><td colSpan={6} className="empty">暂无活跃连接</td></tr>}</tbody></table></div></section>
+            <section className="panel table-panel"><div className="panel-toolbar"><strong>连接列表</strong><span className="muted">右键可快捷分流</span></div><div className="table-scroll"><table><thead><tr><th>目标</th><th>协议</th><th>匹配分组（预览）</th><th>累计接收 / 发送</th><th>时长</th><th>操作</th></tr></thead><tbody>{rows.map(c=><tr key={c.id} onContextMenu={e=>{e.preventDefault();openMenu(c,e.clientX,e.clientY);}}><td><b>{c.host}</b><small>{c.network}</small></td><td><span className="chip neutral">{c.protocol}</span></td><td><span className={`chip ${chipClass(effectiveRoute(c.host,saved))}`}>{effectiveRoute(c.host,saved)}</span></td><td>{c.down} / {c.up}</td><td>{c.duration}</td><td><button className="icon" aria-label={`${c.host} 的更多操作`} onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();openMenu(c,rect.right-220,rect.bottom+4);}}><MoreHorizontal size={19}/></button></td></tr>)}{!rows.length&&<tr><td colSpan={6} className="empty">暂无活跃连接</td></tr>}</tbody></table></div></section>
           </>}
           {page==='routing'&&<>
             <div className="page-head"><div className="heading"><h1>规则</h1><span className="subtle-count">{saved.rules.length} 条覆写</span></div><Button kind="primary" onClick={()=>navigate('overrides')}><Code2 size={15}/> 编辑覆写</Button></div>

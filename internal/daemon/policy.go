@@ -26,7 +26,7 @@ func (d *Daemon) buildPolicyConfig(ctx context.Context, profile *storage.Profile
 			return nil, err
 		}
 	}
-	raw, err := buildWithTransport(builder.BuildInput{Profile: profile, RoutingProfile: rp, RoutingRules: rules, Settings: settings, Policy: policy, PolicyProfiles: profiles}, d.profileXray)
+	raw, err := buildWithTransport(builder.BuildInput{Profile: profile, RoutingProfile: rp, RoutingRules: rules, RuleSets: d.lists.active.Load(), Settings: settings, Policy: policy, PolicyProfiles: profiles}, d.profileXray)
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,9 @@
 // Wails host bridge: local, typed methods only. No HTTP fallback, raw request
 // forwarding, token exposure, browser persistence or simulated demo data.
+export interface RuleList { tag: string; label: string; action: string; group: string; count: number }
+export interface RuleLibrary { directory: string; updated: number; updating: boolean; applied: boolean; error?: string; lists: RuleList[] }
 export interface RuntimeStatus {
+  rule_sets?: RuleLibrary
   running: boolean; connectivity_state?: string; connectivity_checked_at?: number; connectivity_latency_ms?: number; connectivity_detail?: string; active_profile_id: number; active_name: string;
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
@@ -12,6 +15,7 @@ export interface RuntimeStatus {
   upload_rate_bps: number; download_rate_bps: number; active_conns: number;
 }
 export interface Settings {
+  favorite_ids?: number[]
   mixed_listen_addr: string; mixed_port: number; allow_lan: boolean;
   lan_listen_addr: string; lan_port: number; lan_username: string; lan_password: string;
   theme_mode: string; visual_style: string; reduce_motion: boolean; accent_color: string;
@@ -64,17 +68,17 @@ export interface LogEntry { timestamp:number; level:string; source:string; messa
 export interface WARPResult {endpoint:string;latency_ms:number;reachable:boolean;error?:string}
 export interface ServiceResult {name:string;url:string;category:string;status:string;latency_ms:number;detail:string}
 export interface Snapshot {
-  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean; default_tun_name:string};
+  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean;auto_start?:boolean; default_tun_name:string};
   status:RuntimeStatus; settings:Settings; policy:PolicyDocument;
   groups:Group[]; profiles:Profile[]; routing_profiles:RoutingProfile[]; routing_rules:RoutingRule[];
   connections:ActiveConnection[]; warp_results:WARPResult[]; service_results:ServiceResult[];
-  logs:LogEntry[]; download_series:number[]; upload_series:number[]; visible:boolean; last_error:string;
+  logs:LogEntry[]; visible:boolean; last_error:string;
 }
 const METHODS = new Set([
   "Snapshot","LocalNetworkOptions","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
   "StartProfile","StopCore","CheckConnection","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
   "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
-  "SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
+  "SetAutoStart","SetFavorite","UpdateRuleSets","SearchRuleSet","SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",
   "CompareClients","CancelComparison",
   "ManagedCoreCatalog","CheckCoreRelease","InstallCore","NativeCoreConfig","SaveNativeCoreConfig","StartNativeCore",
@@ -114,6 +118,6 @@ export function normalizeSnapshot(data:Snapshot):Snapshot {
   return {...data,groups:data.groups??[],profiles:data.profiles??[],
     routing_profiles:data.routing_profiles??[],routing_rules:data.routing_rules??[],
     connections:data.connections??[],warp_results:data.warp_results??[],service_results:data.service_results??[],
-    logs:data.logs??[],download_series:data.download_series??[],upload_series:data.upload_series??[],
+    logs:data.logs??[],
     policy:{...data.policy,groups:data.policy?.groups??[],rules:data.policy?.rules??[]}}
 }

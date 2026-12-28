@@ -16,36 +16,17 @@
     background: color-mix(in srgb, var(--sidebar) var(--glass-opacity), transparent);
     backdrop-filter: blur(22px) saturate(145%);
   }
-  :is([data-style="glass"], [data-style="aurora"]) .network-header {
-    margin: var(--glass-gap) var(--glass-gap) 0 calc(var(--glass-gap) / 2);
-    border: 1px solid var(--glass-edge);
-    border-radius: var(--panel-radius);
-    background: color-mix(in srgb, var(--header) var(--glass-opacity), transparent);
-    backdrop-filter: blur(22px) saturate(145%);
-    box-shadow: var(--panel-shadow);
-  }
   :is([data-style="glass"], [data-style="aurora"]) .workspace-scroll {
     padding: 0.95rem 0.95rem 1.35rem calc(var(--glass-gap) / 2 + 0.45rem);
   }
-  :is([data-style="glass"], [data-style="aurora"]) .access-control,
-  :is([data-style="glass"], [data-style="aurora"]) .mode-control {
-    background: color-mix(in srgb, var(--card) 72%, transparent);
-    border-color: var(--glass-edge);
-  }
-  [data-style="aurora"] .network-header,
   [data-style="aurora"] .sidebar {
     backdrop-filter: blur(26px) saturate(155%);
-  }
-  [data-style="classic"] .mode-control,
-  [data-style="classic"] .access-control {
-    background: var(--card);
   }
 
   @supports not (backdrop-filter: blur(20px)) {
     :is([data-style="glass"], [data-style="aurora"]) .sidebar {
       background: var(--sidebar);
     }
-    :is([data-style="glass"], [data-style="aurora"]) .network-header,
     :is([data-style="glass"], [data-style="aurora"]) .window-chrome {
       background: var(--header);
     }
@@ -168,28 +149,12 @@
 
   /* Responsive & high-zoom reflow (supports 960x640 at 150% text scale cleanly) */
   @media (max-width: 1100px) {
-    .control-caption {
-      display: none;
-    }
-    .network-controls {
-      gap: 0.45rem;
-    }
-    .access-icon {
-      display: none;
-    }
-    .mode-control,
-    .access-control {
-      padding: 0.35rem 0.55rem;
-      min-height: 2.5rem;
-    }
     .workspace-scroll {
       padding: 0.9rem 1rem 1.2rem;
     }
-    .network-header {
-      padding: 0.6rem 1rem;
-    }
   }
-  @media (max-width: 850px) {
+  #root { container: desktop / inline-size; }
+  @container desktop (max-width: 58rem) {
     .app-shell {
       grid-template-columns: 4.1rem minmax(0, 1fr);
     }
@@ -197,17 +162,13 @@
     .nav-item span,
     .nav-item small,
     .nav-group-label,
-    .core-copy,
-    .core-label {
+    .core-copy {
       display: none;
     }
     .brand {
       justify-content: center;
       flex-wrap: wrap;
       gap: 0.25rem;
-    }
-    .collapse-control {
-      margin: 0;
     }
     .nav-item {
       justify-content: center;
@@ -219,32 +180,8 @@
     .sidebar-footer {
       justify-content: center;
     }
-    .traffic-strip {
-      grid-template-columns: repeat(3, 1fr);
-    }
-    .traffic-strip .spark {
-      display: none;
-    }
-    .traffic-metric:nth-child(3) {
-      border-right: 0;
-    }
   }
   @media (max-width: 680px) {
-    .network-controls {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .mode-control {
-      grid-column: span 2;
-    }
-    .control-caption {
-      display: block;
-    }
-    .network-header {
-      padding: 0.5rem 0.65rem;
-    }
-    .connection-line {
-      margin-bottom: 0.45rem;
-    }
     .workspace-scroll {
       padding: 0.65rem;
     }
@@ -255,16 +192,15 @@
     .connection-signal {
       display: none;
     }
-    .access-text small {
-      display: none;
-    }
-    .access-text small.text-destructive {
-      display: block;
-    }
     .window-controls button {
       width: 40px;
     }
   }
+}
+
+/* Override the shared button display utility when the navigation is icon-only. */
+@container desktop (max-width: 58rem) {
+  .collapse-control { display: none; }
 }
 
 /* Graphite keeps surfaces and navigation neutral. Warnings and errors keep
@@ -287,7 +223,6 @@
   --sidebar: #efeff0;
   --header: #fff;
   --success: #383a3e;
-  --upload: #6b6d73;
   --active-tint: #e1e2e4;
   --glass-scene: linear-gradient(145deg,#eeeeef,#dadbdd);
 }
@@ -310,7 +245,6 @@
   --sidebar: #19191b;
   --header: #19191b;
   --success: #e4e4e7;
-  --upload: #a1a1aa;
   --active-tint: #343438;
   --glass-scene: linear-gradient(145deg,#242428,#131315);
 }

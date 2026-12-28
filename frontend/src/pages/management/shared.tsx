@@ -1,6 +1,6 @@
 import { useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { Check } from "lucide-react"
+import { usePendingToast, useToast } from "@/components/ui/toast"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { invoke, type Snapshot } from "@/bridge"
@@ -43,15 +43,14 @@ export function safeHost(rawURL: unknown): string {
 
 export function useAction(refresh: () => Promise<void>) {
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState("")
-  const [error, setError] = useState("")
+  const { setError, setMessage } = useToast()
+  usePendingToast(busy ? "正在处理…" : "")
   const running = useRef(false)
   async function run<T>(fn: () => Promise<T>, success = "", reload = true): Promise<T | undefined> {
     if (running.current) return
     running.current = true
     setBusy(true)
     setError("")
-    setMessage("")
     try {
       const value = await fn()
       if (success) setMessage(success)
@@ -71,38 +70,9 @@ export function useAction(refresh: () => Promise<void>) {
       setBusy(false)
     }
   }
-  return { busy, error, message, run, setError, setMessage }
+  return { busy, run, setError, setMessage }
 }
 export type Act = ReturnType<typeof useAction>
-
-export function Notice({ a }: { a: Act }) {
-  return (
-    <>
-      {a.error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-destructive/35 bg-destructive/8 px-3.5 py-2.5 text-sm text-destructive break-all"
-        >
-          {a.error}
-        </div>
-      )}
-      {a.message && (
-        <div
-          role="status"
-          className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/8 px-3.5 py-2.5 text-sm text-foreground break-all"
-        >
-          <Check className="size-4 shrink-0 text-success" />
-          <span>{a.message}</span>
-        </div>
-      )}
-      {a.busy && (
-        <div role="status" className="text-xs text-muted-foreground">
-          正在处理…
-        </div>
-      )}
-    </>
-  )
-}
 
 export function Header({ title, subtitle, extra }: { title: string; subtitle?: string; extra?: ReactNode }) {
   return (
@@ -218,7 +188,7 @@ export function PickField({
 }
 
 export function Download({ raw, name }: { raw: string; name: string }) {
-  const [error, setError] = useState("")
+  const { setError } = useToast()
   const [pending, setPending] = useState(false)
   return (
     <div className="flex flex-col gap-1">
@@ -240,17 +210,12 @@ export function Download({ raw, name }: { raw: string; name: string }) {
       >
         导出 JSON
       </Button>
-      {error && (
-        <span role="alert" className="text-xs text-destructive">
-          {error}
-        </span>
-      )}
     </div>
   )
 }
 
 export function FileJSON({ onChange }: { onChange: (v: string) => void }) {
-  const [error, setError] = useState("")
+  const { setError } = useToast()
   const [pending, setPending] = useState(false)
   return (
     <div>
@@ -273,11 +238,6 @@ export function FileJSON({ onChange }: { onChange: (v: string) => void }) {
       >
         打开 JSON 文件
       </Button>
-      {error && (
-        <span role="alert" className="text-xs text-destructive">
-          {error}
-        </span>
-      )}
     </div>
   )
 }
@@ -313,4 +273,3 @@ export function formatSubSyncMsg(prefix: string, r: JSONRecord): string {
   }
   return `${prefix}，共同步 ${count} 个节点`
 }
-

@@ -230,6 +230,23 @@ func (c *Client) DeleteRoutingRule(ctx context.Context, id int64) error {
 	return c.doJSON(ctx, http.MethodDelete, "/v1/routing/rules?id="+strconv.FormatInt(id, 10), nil, nil)
 }
 
+func (c *Client) SetFavorite(ctx context.Context, id int64, favorite bool) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/profiles/favorite", map[string]any{"id": id, "favorite": favorite}, nil)
+}
+
+func (c *Client) UpdateRuleSets(ctx context.Context) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/routing/sets", nil, nil)
+}
+
+func (c *Client) SearchRuleSet(ctx context.Context, tag, query string, offset int) (*RuleSetPage, error) {
+	var out RuleSetPage
+	values := url.Values{"tag": {tag}, "query": {query}, "offset": {strconv.Itoa(offset)}}
+	if err := c.doJSON(ctx, http.MethodGet, "/v1/routing/sets?"+values.Encode(), nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
 func (c *Client) TestRule(ctx context.Context, req TestRuleReq) (*TestRuleResp, error) {
 	var out TestRuleResp
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/routing/test", req, &out); err != nil {

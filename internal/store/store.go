@@ -11,10 +11,7 @@ import (
 	"veyra/internal/storage"
 )
 
-const (
-	TrafficHistoryLen = 48
-	MaxUILogLines     = 5000
-)
+const MaxUILogLines = 5000
 
 // Backend abstracts the IPC client so the GUI Store remains strictly decoupled
 // from Core Daemon internals and trivially testable in headless E2E tests.
@@ -63,8 +60,6 @@ type Snapshot struct {
 	WARPResults     []api.WARPEndpointResult
 	ServiceResults  []api.ServiceCheckResult
 	Logs            []api.LogEntry
-	DownloadSeries  []float32
-	UploadSeries    []float32
 	LastSubReq      api.EventSubReq
 	Visible         bool
 	LastError       string
@@ -87,8 +82,6 @@ type Store struct {
 	warpResults     []api.WARPEndpointResult
 	serviceResults  []api.ServiceCheckResult
 	logs            []api.LogEntry
-	dlHistory       []float32
-	ulHistory       []float32
 	lastErr         string
 
 	subMu      sync.Mutex
@@ -102,13 +95,11 @@ type Store struct {
 // New creates a new reactive Store backed by the Daemon IPC client.
 func New(backend Backend, onChange func()) *Store {
 	return &Store{
-		backend:   backend,
-		onChange:  onChange,
-		settings:  storage.DefaultSettings(),
-		dlHistory: make([]float32, TrafficHistoryLen),
-		ulHistory: make([]float32, TrafficHistoryLen),
-		logs:      make([]api.LogEntry, 0, 128),
-		visible:   true,
+		backend:  backend,
+		onChange: onChange,
+		settings: storage.DefaultSettings(),
+		logs:     make([]api.LogEntry, 0, 128),
+		visible:  true,
 	}
 }
 
@@ -144,10 +135,6 @@ func (s *Store) Snapshot() Snapshot {
 	copy(svcRes, s.serviceResults)
 	logs := make([]api.LogEntry, len(s.logs))
 	copy(logs, s.logs)
-	dl := make([]float32, len(s.dlHistory))
-	copy(dl, s.dlHistory)
-	ul := make([]float32, len(s.ulHistory))
-	copy(ul, s.ulHistory)
 
 	return Snapshot{
 		Status:          s.status,
@@ -161,8 +148,6 @@ func (s *Store) Snapshot() Snapshot {
 		WARPResults:     warpRes,
 		ServiceResults:  svcRes,
 		Logs:            logs,
-		DownloadSeries:  dl,
-		UploadSeries:    ul,
 		LastSubReq:      lastReq,
 		Visible:         vis,
 		LastError:       s.lastErr,
@@ -383,13 +368,6 @@ func (s *Store) applyEvent(ev api.DaemonEvent) {
 			s.status.UploadBytes = ev.Traffic.UploadBytes
 			s.status.DownloadBytes = ev.Traffic.DownloadBytes
 			s.status.ActiveConns = ev.Traffic.ActiveConns
-
-			dlKB := float32(ev.Traffic.DownloadRateBps) / 1024.0
-			ulKB := float32(ev.Traffic.UploadRateBps) / 1024.0
-			copy(s.dlHistory, s.dlHistory[1:])
-			s.dlHistory[len(s.dlHistory)-1] = dlKB
-			copy(s.ulHistory, s.ulHistory[1:])
-			s.ulHistory[len(s.ulHistory)-1] = ulKB
 		}
 	case "log":
 		if ev.Log != nil {

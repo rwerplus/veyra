@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react"
+import { useErrorToast } from "@/components/ui/toast"
+import { useLayoutEffect, useRef, useState } from "react"
 import { RotateCcw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -7,11 +8,10 @@ import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { invoke } from "@/bridge"
-import { cn } from "@/lib/utils"
 import { useConfirm } from "../management-confirm"
 import { type JSONRecord, asList, Field, Toggle } from "../management-form"
 import {
-  type PageProps, str, num, rec, clone, opts, useAction, Notice, Header, Box, TextField, BoolField, PickField,
+  type PageProps, str, num, rec, clone, opts, useAction, Header, Box, TextField, BoolField, PickField,
 } from "./shared"
 import {
   FontPicker, accentChoices, lanValidation, randomLANPassword, WindowsNetwork, applyAppearanceSettings,
@@ -34,7 +34,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
   // Live-preview appearance edits directly on documentElement so theme/style/scale/font
   // changes give instant visual feedback, and restore committed settings only on unmount
   // or explicit draft cancel (avoiding flicker when background snapshot polls refresh `current`).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draft) {
       applyAppearanceSettings(currentRef.current)
       return
@@ -42,7 +42,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
     applyAppearanceSettings(d)
   }, [draft, d])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       applyAppearanceSettings(currentRef.current)
     }
@@ -69,6 +69,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
     !!status.system_proxy ||
     (!!status.tun_state && status.tun_state !== "off")
   const lanError = lanValidation(d)
+  useErrorToast(!lanLocked && d.allow_lan ? lanError : "")
   const dnsLocked = s.status_verified !== true || !!status.tun_enabled || (!!status.tun_state && status.tun_state !== "off")
   const fakeIP = d.tun_fake_ip === true
   const tuning = [
@@ -79,6 +80,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
   const defaultTUNName = str(rec(s.capabilities).default_tun_name)
   const tunName = str(d.tun_interface_name)
   const invalidTUNName = !!defaultTUNName && !/^[A-Za-z][A-Za-z0-9_-]{0,14}$/.test(tunName)
+  useErrorToast(invalidTUNName ? "网卡名称须以英文字母开头，只能包含英文字母、数字、下划线和短横线，最多 15 个字符。" : "")
   const tray = rec(s.capabilities).tray === true
   const networkKeys = [
     "mixed_listen_addr",
@@ -143,7 +145,6 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
           </>
         }
       />
-      <Notice a={a} />
       <Tabs defaultValue={networkShortcut ? "network" : "appearance"}>
         <TabsList className="w-fit">
           <TabsTrigger value="appearance">界面外观</TabsTrigger>
@@ -360,11 +361,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                         恢复默认
                       </Button>
                     </div>
-                    <p id="tun-name-hint" className={cn("text-xs", invalidTUNName ? "text-destructive" : "text-muted-foreground")}>
-                      {invalidTUNName
-                        ? "以英文字母开头，仅限英文字母、数字、下划线和短横线，最多 15 个字符。"
-                        : "保存后，下次启用 TUN 时使用此名称。"}
-                    </p>
+                    <p id="tun-name-hint" className="text-xs text-muted-foreground">保存后，下次启用 TUN 时使用此名称。</p>
                   </>
                 ) : (
                   <Input aria-label="TUN 网卡名称" disabled value="由操作系统分配" />
@@ -404,7 +401,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
               </div>
               <Toggle
                 value={d.allow_lan === true}
-                disabled={lanLocked || a.busy || (!d.allow_lan && !!lanError)}
+                disabled={lanLocked || a.busy}
                 onChange={async (v) => {
                   if (v) {
                     const err = lanValidation(d)
@@ -466,18 +463,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
               >
                 复制认证密码
               </Button>
-              {lanLocked ? (
-                <p className="text-xs text-muted-foreground">停止核心并恢复系统路由后可修改局域网共享配置。</p>
-              ) : (
-                lanError && (
-                  <p
-                    role={d.allow_lan ? "alert" : undefined}
-                    className={d.allow_lan ? "text-xs text-destructive" : "text-xs text-muted-foreground"}
-                  >
-                    {lanError}
-                  </p>
-                )
-              )}
+              {lanLocked && <p className="text-xs text-muted-foreground">停止核心并恢复系统路由后可修改局域网共享配置。</p>}
             </div>
           </Box>
 
@@ -551,4 +537,3 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
     </>
   )
 }
-

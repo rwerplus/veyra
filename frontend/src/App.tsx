@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useErrorToast, usePendingToast, useToast } from "@/components/ui/toast"
+import { startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import {
-  Activity, ChevronRight, CircleAlert, GitBranch, Layers3,
-  LoaderCircle, PanelLeft, RefreshCw, Server, Settings2,
+  Activity, ChevronRight, GitBranch, Home, Layers3,
+  PanelLeft, RefreshCw, Server, Settings2,
 } from "lucide-react"
+import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
 import { CoreStatus, NetworkBar, UnavailableNetworkBar } from "@/components/network-bar"
 import { WindowChrome } from "@/components/window-chrome"
@@ -21,7 +23,8 @@ import idleSVG from "../../internal/brand/assets/app-disconnected.svg?raw"
 import connectingSVG from "../../internal/brand/assets/app-connecting.svg?raw"
 
 const nav = [
-  { label: "连接工作台", id: "nodes", icon: Server, items: [{ id: "nodes", label: "代理节点" }] },
+  { label: "首页仪表盘", id: "home", icon: Home, items: [{ id: "home", label: "首页仪表盘" }] },
+  { label: "节点管理器", id: "nodes", icon: Server, items: [{ id: "nodes", label: "代理节点" }] },
   { label: "订阅管理", id: "subscriptions", icon: Layers3, items: [{ id: "subscriptions", label: "订阅管理" }] },
   { label: "路由策略", id: "groups", icon: GitBranch, items: [{ id: "groups", label: "代理组与覆写" }, { id: "rules", label: "路由规则" }] },
   { label: "连接监控", id: "connections", icon: Activity, items: [{ id: "connections", label: "实时连接" }, { id: "logs", label: "运行日志" }, { id: "tools", label: "诊断工具" }] },
@@ -36,7 +39,7 @@ function useAppearance(s: Snapshot | null) {
     q.addEventListener("change", fn)
     return () => q.removeEventListener("change", fn)
   }, [])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const settings = s?.settings
     const dark = settings?.theme_mode === "dark" || ((!settings || settings.theme_mode === "system") && systemDark)
     const el = document.documentElement
@@ -108,9 +111,13 @@ function BrandImage({ snapshot, pending }: { snapshot: Snapshot | null; pending:
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [loadError, setLoadError] = useState("")
-  const [notice, setNotice] = useState("")
+  const { show, setError } = useToast()
+  const { show: showStatus } = useToast()
   const [pending, setPending] = useState("")
-  const [page, setPage] = useState("nodes")
+  const [page, selectPage] = useState("home")
+  const workspace = useRef<HTMLDivElement>(null)
+  const setPage = (next: string) => startTransition(() => selectPage(next))
+  useLayoutEffect(() => { workspace.current?.scrollTo(0, 0) }, [page])
   const visible = usePageVisible()
   const [networkShortcut, setNetworkShortcut] = useState(false)
   const [nodeGroup, setNodeGroup] = useState(0)
@@ -168,17 +175,69 @@ export function App() {
   useAppearance(snapshot)
   const nodeTests = useNodeTests(snapshot, refresh)
 
+  const { show: progress } = useToast()
+  const batch = nodeTests.testProgress
+  useEffect(() => {
+    if (!batch) return
+    const percent = Math.floor(100 * batch.done / batch.total)
+    const running = batch.done < batch.total
+    progress({kind: running ? "pending" : "success", persistent: running, body: (
+      <div className="test-progress">
+        <div className="test-progress-info">
+          <span className="test-progress-title">
+            {batch.mode === "tcp" ? "TCP 握手" : "URL 测速"}{!running && "完成"}
+            <strong>{batch.done}/{batch.total}</strong>
+          </span>
+          <span className="text-success">{batch.passed} 通过</span>
+          <span className={batch.done > batch.passed ? "text-destructive" : undefined}>
+            {batch.done - batch.passed} 失败
+          </span>
+          <strong className="test-percent">{percent}%</strong>
+        </div>
+        <Progress aria-label="节点测速进度" value={percent} />
+      </div>
+    )})
+  }, [batch, progress])
+
+  const lists = snapshot?.status.rule_sets
+  const updating = useRef(false)
+  const { setMessage: ruleFeedback } = useToast()
+  useErrorToast(lists?.error ?? "")
+  usePendingToast(lists?.updating ? "正在更新本地规则集…" : "")
+  useEffect(() => {
+    if (updating.current && lists && !lists.updating && !lists.error) {
+      ruleFeedback("本地规则集已更新，共 " + lists.lists.reduce((sum, item) => sum + item.count, 0).toLocaleString() + " 条")
+    }
+    updating.current = !!lists?.updating
+  }, [lists, ruleFeedback])
+  usePendingToast(pending && pending + "…")
+  const statusError = loadError || snapshot?.status_error
+  useEffect(() => {
+    if (!statusError) return
+    showStatus({kind: "error", body: statusError, persistent: true, action: {label: "刷新", run: () => void refresh()}})
+    return () => showStatus()
+  }, [statusError, showStatus, refresh])
+
   const run: RunAction = async (name, task) => {
     if (busy.current) return false
     busy.current = true
     setPending(name)
-    setNotice("")
+    show()
     try {
       await task()
       await refresh()
       return true
     } catch (e) {
-      setNotice(cleanIPCError(e))
+      const body = cleanIPCError(e)
+      const network = (page === "nodes" || page === "home") && snapshot?.status_verified && !snapshot.status.running &&
+        /本地端口|出口网卡|新节点验证失败|HTTPS 检测/.test(body)
+      show({
+        kind: "error", body,
+        action: network ? { label: "调整网络", run: () => startTransition(() => {
+          setNetworkShortcut(true)
+          selectPage("settings")
+        }) } : { label: "刷新", run: () => void refresh() },
+      })
       await refresh()
       return false
     } finally {
@@ -192,7 +251,7 @@ export function App() {
 
   return (
     <div className={cn("app-shell", collapsed && "collapsed")}>
-      <WindowChrome currentLabel={activeItem.label} onError={setNotice} />
+      <WindowChrome currentLabel={activeItem.label} status={snapshot?.status_verified ? snapshot.status : undefined} onError={setError} />
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
@@ -234,7 +293,7 @@ export function App() {
                   aria-current={activeSection.id === section.id ? "page" : undefined}
                   aria-label={section.label}
                   className={cn("nav-item", activeSection.id === section.id && "active")}
-                  onClick={() => { setNetworkShortcut(false); setPage(section.id) }}
+                  onClick={() => startTransition(() => { setNetworkShortcut(false); selectPage(section.id) })}
                 >
                   <section.icon aria-hidden />
                   <span>{section.label}</span>
@@ -248,46 +307,15 @@ export function App() {
         <CoreStatus snapshot={snapshot} />
       </aside>
 
+      <Suspense fallback={null}>
       <main className="main-shell">
-        {page === "nodes" && (snapshot ? (
+        {page === "home" && (snapshot ? (
           <NetworkBar snapshot={snapshot} pending={pending} run={run} selectedId={selectedId} />
         ) : (
           <UnavailableNetworkBar />
         ))}
 
-        {(notice || snapshot?.status_error || loadError) && (
-          <div role="alert" className="alert-banner">
-            <CircleAlert className="size-4 shrink-0" />
-            <span>{notice || snapshot?.status_error || loadError}</span>
-            {page === "nodes" && snapshot?.status_verified && !snapshot.status.running &&
-              /本地端口|出口网卡|新节点验证失败|HTTPS 检测/.test(notice) && (
-              <Button size="sm" variant="outline" onClick={() => {
-                setNotice("")
-                setNetworkShortcut(true)
-                setPage("settings")
-              }}>调整网络</Button>
-            )}
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setNotice("")
-                void refresh()
-              }}
-            >
-              刷新
-            </Button>
-          </div>
-        )}
-
-        {pending && (
-          <div role="status" className="pending-bar">
-            <LoaderCircle className="size-4 animate-spin" aria-hidden />
-            <small>{pending}…</small>
-          </div>
-        )}
-
-        <div className="workspace-scroll">
+        <div className="workspace-scroll" ref={workspace}>
           {activeSection.items.length > 1 && (
             <nav className="section-tabs" aria-label="当前工作区">
               {activeSection.items.map((item) => (
@@ -310,21 +338,23 @@ export function App() {
                 <Server />
               </div>
               <h2>正在连接本地服务</h2>
-              <p>{loadError || "等待守护进程返回实际状态。"}</p>
+              <p>等待守护进程返回实际状态。</p>
               <Button variant="outline" onClick={() => void refresh()}>
                 <RefreshCw />
                 重试
               </Button>
             </div>
-          ) : page === "nodes" ? (
+          ) : page === "nodes" || page === "home" ? (
             <NodesPage
-              initialGroup={nodeGroup}
+              key={page}
+              home={page === "home"}
+              initialGroup={page === "nodes" ? nodeGroup : 0}
               snapshot={snapshot}
               run={run}
               tests={nodeTests}
               pending={!!pending}
               onNavigate={setPage}
-              selectedId={selectedId || snapshot.status.active_profile_id || snapshot.settings.active_profile_id}
+              selectedId={snapshot.profiles.some((p) => p.id === selectedId) ? selectedId : snapshot.status.active_profile_id || snapshot.settings.active_profile_id || snapshot.profiles[0]?.id || 0}
               setSelectedId={setSelectedId}
             />
           ) : (
@@ -343,6 +373,7 @@ export function App() {
           )}
         </div>
       </main>
+      </Suspense>
     </div>
   )
 }

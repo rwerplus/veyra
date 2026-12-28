@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import { invoke, subscribe } from "@/bridge"
 import { type JSONRecord, Choice } from "../management-form"
 import {
-  type PageProps, str, num, rec, useAction, Notice, Header, Box,
+  type PageProps, str, num, rec, useAction, Header, Box,
 } from "./shared"
 
 export default function Updates({ snapshot, refresh }: PageProps) {
@@ -27,7 +27,6 @@ export default function Updates({ snapshot, refresh }: PageProps) {
           ) : undefined
         }
       />
-      <Notice a={a} />
       <Box title="更新通道检查">
         <div className="flex flex-wrap items-center gap-2.5 max-w-md">
           <div className="flex-1 min-w-40">
@@ -111,4 +110,3 @@ export default function Updates({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

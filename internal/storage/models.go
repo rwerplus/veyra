@@ -101,6 +101,7 @@ type IPList struct {
 
 // GlobalSettings holds user-configurable application & inbound preferences.
 type GlobalSettings struct {
+	FavoriteIDs            []int64  `json:"favorite_ids,omitempty"`
 	MixedListenAddr        string   `json:"mixed_listen_addr"`
 	MixedPort              int      `json:"mixed_port"`
 	AllowLAN               bool     `json:"allow_lan"`
@@ -158,9 +159,9 @@ func DefaultSettings() GlobalSettings {
 		AllowLAN:               false,
 		LANPort:                2081,
 		LANUsername:            "velora",
-		ThemeMode:              "dark",
-		VisualStyle:            "modern",
-		AccentColor:            "graphite",
+		ThemeMode:              "light",
+		VisualStyle:            "aurora",
+		AccentColor:            "violet",
 		TextScalePercent:       100,
 		UIFontMode:             "system",
 		ColorfulLogo:           true,

@@ -110,7 +110,7 @@ func (m *MetricTween) Value(target int64, now time.Time, reduce bool) (int64, bo
 
 // AnimatedMetric declares one metric with persistent Viva state, and requests
 // a frame only during a finite interpolation. Call with a stable unique
-// key (per view), e.g. AnimatedMetric("download", bps, t, theme.FormatRate).
+// key (per view), e.g. AnimatedMetric("count", count, t, nil).
 func AnimatedMetric(key string, target int64, t theme.Tokens, format func(int64) string) ui.Box {
 	if format == nil {
 		format = func(v int64) string { return strconv.FormatInt(v, 10) }

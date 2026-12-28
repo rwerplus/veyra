@@ -52,7 +52,6 @@
   --primary-foreground: #ffffff;
   --success: #059669;
   --warning: #d97706;
-  --upload: #0ea5e9;
   --sidebar: #edf1f5;
   --header: #ffffff;
   --panel-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.025);
@@ -80,7 +79,6 @@
   --primary-foreground: #071923;
   --success: #34d399;
   --warning: #fbbf24;
-  --upload: #60a5fa;
   --sidebar: #13181f;
   --header: #161b22;
   --panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 16px rgba(0, 0, 0, 0.16);
@@ -222,4 +220,3 @@
     scroll-behavior: auto !important;
   }
 }
-

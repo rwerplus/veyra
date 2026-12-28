@@ -7,7 +7,6 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/chart"
 
 	"veyra/internal/storage"
 	"veyra/internal/store"
@@ -50,16 +49,13 @@ type State struct {
 	PreviewJSON     string
 	PreviewErr      string
 	PreviewLoadedID int64
-
-	HeroChart    chart.AreaChartView
-	ChartVersion uint32
 }
 
 // View renders the prototype-aligned 节点列表 page with Hero status card, group tabs,
 // concurrent TCP ping, node table/cards, and right Inspector Drawer.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
-	// 1. Hero Connected Status Banner + Live Throughput Sparkline
-	renderHeroCard(state, snap, t, act)
+	// 1. Connection status
+	renderHeroCard(snap, t, act)
 
 	// 2. Group Tabs + Search + Actions Toolbar
 	renderToolbar(state, snap, t, act)
@@ -85,7 +81,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	renderInspectorDrawer(state, snap, t, act)
 }
 
-func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
+func renderHeroCard(snap store.Snapshot, t theme.Tokens, act Actions) {
 	st := snap.Status
 	heroBg := t.BgHeroStart
 	heroBorder := t.Border
@@ -96,7 +92,6 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 
 	ui.Row().FillWidth().Gap(18).PadY(16).PadX(18).Radius(12).
 		Background(heroBg).Border(1, heroBorder).Items(ui.Center).Children(func() {
-		// Left: Connection Identity & Quick Connect Button
 		ui.Column().Grow(1).Gap(8).Children(func() {
 			ui.Row().Gap(10).Items(ui.Center).Children(func() {
 				if st.Running {
@@ -115,15 +110,11 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 			nodeSub := fmt.Sprintf("%d 个节点", len(snap.Profiles))
 			if st.Running {
 				nodeTitle = st.ActiveName
-				nodeSub = fmt.Sprintf("%s · 本地端口 :%d · 运行时长 %s · 活跃连接 %d", st.ActiveAddress, st.MixedPort, theme.FormatUptime(st.StartedAt), st.ActiveConns)
+				nodeSub = fmt.Sprintf("%s · 本地端口 :%d · 运行时长 %s", st.ActiveAddress, st.MixedPort, theme.FormatUptime(st.StartedAt))
 			}
 			ui.Text(nodeTitle).FontSize(ui.PageTheme().Metrics.ScaledText(18)).Weight(gfx.WeightBold).Color(t.TextPrimary)
 			ui.Wrap(nodeSub).FillWidth().FontSize(ui.PageTheme().Metrics.ScaledText(12)).Color(t.TextSecondary)
 
-			ui.Row().Gap(10).PadY(2).Items(ui.Center).Children(func() {
-				vcomp.AnimatedMetric("hero-download", st.DownloadRateBps, t, func(v int64) string { return "↓ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartDownload)
-				vcomp.AnimatedMetric("hero-upload", st.UploadRateBps, t, func(v int64) string { return "↑ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(12)).Mono().Weight(gfx.WeightSemibold).Color(t.ChartUpload)
-			})
 			if st.TUNState == "restore_failed" {
 				if vcomp.Button("TUN 恢复未确认 · 重试").Danger().Small().Disabled(act.TUNPending).Clicked() && act.OnToggleTUN != nil {
 					act.OnToggleTUN(false)
@@ -131,27 +122,6 @@ func renderHeroCard(state *State, snap store.Snapshot, t theme.Tokens, act Actio
 			} else {
 				vcomp.TUNSwitch(st, snap.Settings.AllowLAN, act.TUNPending, t, act.OnToggleTUN)
 			}
-		})
-
-		// Right: Live Throughput Mini AreaChart
-		state.ChartVersion++
-		state.HeroChart.Chart = chart.AreaChart{
-			Series: []chart.Series{
-				{Key: "dl", Label: "下载", Color: t.ChartDownload},
-				{Key: "ul", Label: "上传", Color: t.ChartUpload},
-			},
-			Values:  [][]float32{snap.DownloadSeries, snap.UploadSeries},
-			Curve:   chart.CurveMonotone,
-			Fill:    chart.FillGradient,
-			Version: state.ChartVersion,
-		}
-		ui.Column().Width(310).Shrink(0).Gap(6).PadY(10).PadX(12).Radius(10).
-			Background(t.BgCard).Border(1, t.BorderSubtle).Children(func() {
-			ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-				ui.Text("实时吞吐速率 (KB/s)").FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextSecondary)
-				ui.Text("总计 " + theme.FormatBytes(st.DownloadBytes+st.UploadBytes)).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.TextMuted)
-			})
-			chart.View("节点实时吞吐", &state.HeroChart).FillWidth().Height(78)
 		})
 	})
 }

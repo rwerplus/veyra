@@ -188,23 +188,23 @@ func TestNativeStartupThemeAndAccentSwitch(t *testing.T) {
 	if !h.hasText("Velora") || !h.hasText("节点列表") {
 		t.Fatalf("expected Velora Chinese header and 节点列表 page")
 	}
-	if !h.wb.Tokens.IsDark || h.wb.Tokens.AccentID != "cyan" {
-		t.Fatalf("expected default dark theme with cyan accent, got dark=%v accent=%q", h.wb.Tokens.IsDark, h.wb.Tokens.AccentID)
+	if h.wb.Tokens.IsDark || h.wb.Tokens.AccentID != "violet" || h.store.Snapshot().Settings.VisualStyle != "aurora" {
+		t.Fatalf("expected default light theme with violet accent, got dark=%v accent=%q", h.wb.Tokens.IsDark, h.wb.Tokens.AccentID)
 	}
 
-	// Cycle accent via top bar palette button (cyan -> emerald)
+	// Cycle accent via top bar palette button (violet -> amber)
 	h.clickLabel(t, "切换主题色")
-	if got := h.store.Snapshot().Settings.AccentColor; got != "emerald" {
-		t.Fatalf("expected persisted AccentColor=emerald, got %q", got)
+	if got := h.store.Snapshot().Settings.AccentColor; got != "amber" {
+		t.Fatalf("expected persisted AccentColor=amber, got %q", got)
 	}
 
-	// Switch Dark -> Light via top action bar theme button
-	h.clickLabel(t, "切换浅色模式")
-	if h.wb.Tokens.IsDark {
-		t.Fatalf("expected theme tokens to switch to light")
+	// Switch Light -> Dark via top action bar theme button
+	h.clickLabel(t, "切换深色模式")
+	if !h.wb.Tokens.IsDark {
+		t.Fatalf("expected theme tokens to switch to dark")
 	}
-	if got := h.store.Snapshot().Settings.ThemeMode; got != "light" {
-		t.Fatalf("expected persisted ThemeMode=light, got %q", got)
+	if got := h.store.Snapshot().Settings.ThemeMode; got != "dark" {
+		t.Fatalf("expected persisted ThemeMode=dark, got %q", got)
 	}
 }
 
@@ -213,7 +213,7 @@ func TestViewStyleAndReduceMotionPersistence(t *testing.T) {
 	h.clickLabel(t, "系统设置")
 	for _, choice := range []struct{ label, id string }{{"经典清晰", "classic"}, {"柔和现代", "modern"}, {"通透玻璃", "glass"}} {
 		h.clickLabel(t, choice.label)
-		if h.store.Snapshot().Settings.VisualStyle != choice.id || h.wb.Tokens.Style != theme.Style(choice.id) || h.wb.Tokens.AccentID != "cyan" {
+		if h.store.Snapshot().Settings.VisualStyle != choice.id || h.wb.Tokens.Style != theme.Style(choice.id) || h.wb.Tokens.AccentID != "violet" {
 			t.Fatalf("visual style did not persist independently of accent: %s", choice.id)
 		}
 		if h.wb.Tokens.MaterialActive {
@@ -347,13 +347,16 @@ func TestNavigationAndTopBar(t *testing.T) {
 		{"运行日志", layout.PageLogs, "核心与守护进程实时日志"},
 		{"实用工具", layout.PageTools, "WARP 端点优选"},
 		{"系统设置", layout.PageSettings, "外观与主题强调色"},
-		{"节点列表", layout.PageProfiles, "实时吞吐速率"},
+		{"节点列表", layout.PageProfiles, "全部节点"},
 	}
 
 	for _, tc := range pages {
 		h.clickLabel(t, tc.nav)
 		if h.wb.ActivePage != tc.expected {
 			t.Fatalf("after clicking %q: expected ActivePage=%s, got %s", tc.nav, tc.expected, h.wb.ActivePage)
+		}
+		if h.hasText("实时吞吐") || h.hasText("B/s") || h.hasText("实时下载速率") || h.hasText("实时上传速率") {
+			t.Fatalf("unexpected transfer speed on %s", tc.nav)
 		}
 		if !h.hasText(tc.marker) {
 			t.Fatalf("after clicking %q: expected page marker %q", tc.nav, tc.marker)
@@ -493,7 +496,7 @@ func TestLargeTextTopControlsFitMinimumWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, label := range []string{"规则", "全局", "直连", "系统代理", "切换浅色模式", "切换主题色", "节点列表", "代理组 / 覆写", "连接监控", "系统设置", "收起侧栏", "导入节点", "剪贴板导入"} {
+	for _, label := range []string{"规则", "全局", "直连", "系统代理", "切换深色模式", "切换主题色", "节点列表", "代理组 / 覆写", "连接监控", "系统设置", "收起侧栏", "导入节点", "剪贴板导入"} {
 		hit, ok := h.findHit(t, label)
 		if !ok {
 			t.Fatalf("control %q not rendered at maximum UI text scale", label)

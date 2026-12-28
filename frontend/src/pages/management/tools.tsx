@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { invoke } from "@/bridge"
 import { ClientBenchmark } from "./client-benchmark"
 import {
-  type PageProps, list, str, num, rec, errorText, useAction, Notice, Header, Box,
+  type PageProps, list, str, num, rec, errorText, useAction, Header, Box,
 } from "./shared"
 
 export default function Tools({ snapshot, refresh }: PageProps) {
@@ -80,7 +80,6 @@ export default function Tools({ snapshot, refresh }: PageProps) {
           </>
         }
       />
-      <Notice a={a} />
       <ClientBenchmark snapshot={snapshot} busy={a.busy} onRunning={setComparing} />
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
         <Box
@@ -98,7 +97,7 @@ export default function Tools({ snapshot, refresh }: PageProps) {
         >
           {!running && (
             <p className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-              代理核心未运行，请先在「连接工作台」连接节点后再执行代理链路检测。
+              代理核心未运行，请先在「首页仪表盘」连接节点后再执行代理链路检测。
             </p>
           )}
           {serviceRows.length > 0 && (
@@ -222,4 +221,3 @@ export default function Tools({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

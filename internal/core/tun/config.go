@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"veyra/internal/core/rulesets"
 
 	"veyra/internal/tunname"
 
@@ -257,6 +259,10 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 	for k := range route {
 		switch k {
 		case "rules", "final", "find_process":
+		case "rule_set":
+			if !validLocalLists(route[k]) {
+				return nil, errors.New("TUN 仅支持内置本地规则集")
+			}
 		default:
 			return nil, errors.New("已有独立系统路由配置，不能静默覆盖")
 		}
@@ -320,4 +326,20 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 		return nil, fmt.Errorf("TUN 配置未通过内置核心选项校验")
 	}
 	return outJSON, nil
+}
+
+func validLocalLists(v any) bool {
+	sets, ok := v.([]any)
+	if !ok || len(sets) == 0 {
+		return false
+	}
+	for _, item := range sets {
+		r, ok := item.(map[string]any)
+		tag, _ := r["tag"].(string)
+		path, _ := r["path"].(string)
+		if !ok || len(r) != 4 || r["type"] != "local" || r["format"] != "binary" || !rulesets.Known(tag) || !filepath.IsAbs(path) || filepath.Base(path) != tag+".srs" {
+			return false
+		}
+	}
+	return true
 }

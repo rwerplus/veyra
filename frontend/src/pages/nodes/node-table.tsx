@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { PingResult, Profile, Snapshot } from "@/bridge"
 import { latency } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { needsXray, rawURIOf, serverPortsOf } from "./node-traffic"
+import { needsXray, rawURIOf, serverPortsOf } from "./node-tests"
 
 export function NodeTable({
   shown,
@@ -70,7 +70,7 @@ export function NodeTable({
           </TableHead>
           <TableHead>节点名称</TableHead>
           <TableHead>协议</TableHead>
-          <TableHead>服务器</TableHead>
+          <TableHead className="server-address">服务器</TableHead>
           <TableHead>延迟</TableHead>
           <TableHead className="text-right">操作</TableHead>
         </TableRow>
@@ -107,7 +107,7 @@ export function NodeTable({
               onDoubleClick={() => {
                 if (!batchMode && !active) onConnectOrSwitch(p)
               }}
-              className={cn("cursor-pointer select-none", active && "active-node")}
+              className={cn("cursor-pointer select-none", active && statusVerified && "active-node")}
             >
               <TableCell>
                 {batchMode ? (
@@ -138,12 +138,15 @@ export function NodeTable({
                     <Server className="size-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="font-medium truncate max-w-60" title={p.name}>
+                    <div className="node-name font-medium truncate" title={`${p.name}\n${p.address}:${p.port}`}>
                       {p.name}
                     </div>
-                    <small className="text-muted-foreground text-xs">
+                    <small className="compact-address truncate font-mono text-xs text-muted-foreground">
+                      {p.address}:{p.port}
+                    </small>
+                    <small className="node-meta text-muted-foreground text-xs">
                       {p.country_code ? `${p.country_code} · ${groupName}` : groupName}
-                      {active && <span className="active-note"> · 当前已连接</span>}
+                      {active && statusVerified && <span className="active-note"> · 使用中</span>}
                     </small>
                   </div>
                 </div>
@@ -155,7 +158,7 @@ export function NodeTable({
                 </Badge>
               </TableCell>
               <TableCell
-                className="max-w-44 truncate font-mono text-xs text-muted-foreground"
+                className="server-address max-w-44 truncate font-mono text-xs text-muted-foreground"
                 title={
                   hopPorts.length > 0
                     ? `${p.address}:${p.port}（跳跃端口：${hopPorts.join(", ")}）`

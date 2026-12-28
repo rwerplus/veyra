@@ -1,3 +1,4 @@
+import { useToast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { ClipboardPaste } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -7,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Choice } from "@/pages/management-form"
 import { invoke, type Profile, type Snapshot } from "@/bridge"
 import { cleanIPCError } from "@/lib/format"
-import type { RunAction } from "./node-traffic"
+import type { RunAction } from "./node-tests"
 
 export function NodeImportDialog({
   open,
@@ -28,7 +29,7 @@ export function NodeImportDialog({
 }) {
   const [importGroup, setImportGroup] = useState(defaultGroupId)
   const [content, setContent] = useState("")
-  const [importError, setImportError] = useState("")
+  const { setError: setImportError } = useToast()
   const [clipboardBusy, setClipboardBusy] = useState(false)
 
   useEffect(() => {
@@ -37,7 +38,8 @@ export function NodeImportDialog({
       setContent("")
       setImportError("")
     }
-  }, [open, defaultGroupId])
+    return () => setImportError("")
+  }, [open, defaultGroupId, setImportError])
 
   const paste = async () => {
     setClipboardBusy(true)
@@ -113,11 +115,6 @@ export function NodeImportDialog({
           className="font-mono text-xs min-h-40"
           spellCheck={false}
         />
-        {importError && (
-          <p role="alert" className="text-sm text-destructive">
-            {importError}
-          </p>
-        )}
         <DialogFooter className="gap-2 sm:justify-between">
           <Button type="button" variant="outline" disabled={clipboardBusy || pending} onClick={() => void paste()}>
             <ClipboardPaste /> 从剪贴板粘贴

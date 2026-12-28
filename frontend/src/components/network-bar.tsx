@@ -1,10 +1,11 @@
 import { useState } from "react"
-import { ArrowRightLeft, Cpu, Monitor, Power, Shield } from "lucide-react"
+import { ArrowRightLeft, Cpu, Monitor, Power, Radio, Shield, PowerCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
 import { invoke, type Snapshot } from "@/bridge"
 import type { RunAction } from "@/pages/nodes"
+import { protocolLabel } from "@/pages/nodes/node-tests"
 import { cn } from "@/lib/utils"
 
 export function coreName(kind: string) {
@@ -144,89 +145,68 @@ export function NetworkBar({
       if (snapshot.settings.allow_lan) return "已预选 · 需关闭局域网共享"
       return needsAdmin ? "已预选 · 需管理员权限" : "已预选 · 连接时启用"
     }
-    return needsAdmin ? "需要管理员权限 · 查看说明" : "未启用虚拟网卡接管"
+    return needsAdmin ? "需要管理员权限 · 查看说明" : "未开启"
   })()
-  const takeoverActive = verified && s.running && (s.system_proxy || s.tun_enabled)
+  const running = verified && s.running
+  const nodeName = !verified ? "状态待核实" : running
+    ? s.active_name || coreLabel(s)
+    : selected?.name || "代理未连接"
+  const current = running ? snapshot.profiles.find((p) => p.id === s.active_profile_id) : selected
+  const protocol = verified && (current ? protocolLabel(current) : s.active_protocol?.toUpperCase())
+  const address = running ? s.active_address : selected ? selected.address + ":" + selected.port : ""
+  const status = !verified ? "状态待核实" : !running ? "未连接" : s.connectivity_state === "failed"
+    ? "检测失败 · 本地核心仍在运行" : s.connectivity_state === "verified" ? "已连接" : "内核运行中"
+  const access = !running ? "" : s.tun_enabled && s.system_proxy ? "TUN 与系统代理已接管"
+    : s.tun_enabled ? "TUN 已接管"
+    : s.system_proxy ? "系统代理已开启"
+    : `仅本地端口 :${s.mixed_port || snapshot.settings.mixed_port}`
+  const localOnly = running && !s.system_proxy && !s.tun_enabled
+  const failed = running && s.connectivity_state === "failed"
+  const state = !running ? "idle" : failed ? "failed"
+    : s.connectivity_state === "verified" ? "verified" : "running"
 
   return (
     <header className="network-header" aria-label="网络控制台">
-      <div className="connection-line">
-        <div className="connection-signal" data-running={verified && s.running}>
-          <span className="signal-ring">
-            <Power />
-          </span>
+      <section className="connection-line dashboard-panel" data-state={state}>
+        <div className="dashboard-title">
+          <h2>连接控制中心</h2>
+          {running && <Button size="xs" variant="ghost" disabled={!!pending}
+            onClick={() => void run("检测连接", () => invoke("CheckConnection"))}>
+            <Radio /> 检测连接
+          </Button>}
+        </div>
+        <div className="power-area">
+          <button type="button" className="connect-button" disabled={!!pending || !canConnect}
+            aria-label={s.running || s.core_external ? "断开" : "连接"} onClick={connect}>
+            <Power aria-hidden />
+          </button>
+          <div className="connection-state">{status}</div>
+          <div className="connection-detail-row" title={s.connectivity_detail}>
+            {running ? <>
+              <span className={cn(localOnly && "local-only")}>{access}</span>
+              {!failed && <span>{s.connectivity_state === "verified"
+                ? "检测目标可达 · " + (s.connectivity_latency_ms || 0) + " ms" : "远端连通性未检测"}</span>}
+            </> : !verified ? "正在核对内核状态" : selected ? "点击一键开启连接" : "导入节点或添加订阅后即可连接"}
+          </div>
         </div>
         <div className="connection-copy">
-          <div className="flex items-center gap-2 flex-wrap">
-            <strong>{!verified ? "状态待核实" : s.running ? "代理核心运行中" : "代理未连接"}</strong>
-            <span className={cn("connection-badge", verified && s.running ? "online" : "")}>
-              {!verified ? "未知" : s.running ? "运行中" : "待机"}
-            </span>
-            {verified && s.running && !takeoverActive && (
-              <span className="connection-badge warn" title="当前仅监听本地混合端口，开启系统代理或 TUN 后浏览器与系统流量才会自动经过代理">
-                仅本地端口 :{s.mixed_port || snapshot.settings.mixed_port}
-              </span>
-            )}
+          <div className="dashboard-caption">
+            <span>{running ? "当前连接节点" : "当前预选节点"}</span>
+            {canSwitchSelected && <button className="switch-node" disabled={!!pending} onClick={switchNode}
+              title={"切换到 " + selected.name}><ArrowRightLeft /><span className="truncate">切换到 {selected.name}</span></button>}
           </div>
-          <div className="connection-detail-row">
-            <span className="connection-detail">
-              {s.running
-                ? `${s.active_name || s.core_type}${canSwitchSelected ? ` · 已选「${selected.name}」可一键切换` : ""}`
-                : selected
-                  ? `就绪节点：${selected.name}`
-                  : "请先导入分享链接或添加订阅"}
-            </span>
-            {verified && s.running && (
-              <>
-                <span aria-hidden="true" className="text-muted-foreground/50 text-xs">·</span>
-                <span className="connection-detail" title={s.connectivity_detail}>
-                  {s.connectivity_state === "verified"
-                    ? `检测目标可达 · ${s.connectivity_latency_ms || 0} ms`
-                    : s.connectivity_state === "failed"
-                      ? "检测失败 · 本地核心仍在运行"
-                      : "远端连通性未检测"}
-                </span>
-              </>
-            )}
+          <div className="connection-title">
+            <strong className="truncate" title={nodeName}>{nodeName}</strong>
+            {protocol && <span className="protocol-label">{protocol}</span>}
           </div>
+          <div className="connection-address truncate">{verified && address || "—"}</div>
         </div>
-        <div className="connection-actions">
-          {verified && s.running && (
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!!pending}
-              onClick={() => void run("检测连接", () => invoke("CheckConnection"))}
-            >
-              检测连接
-            </Button>
-          )}
-          {s.running && (
-            <span className="core-label">
-              {coreLabel(s)} :{s.mixed_port}
-            </span>
-          )}
-          {canSwitchSelected && (
-            <Button size="default" disabled={!!pending} onClick={switchNode} title={`切换到 ${selected.name}`}>
-              <ArrowRightLeft />
-              切换节点
-            </Button>
-          )}
-          <Button
-            className="connect-button"
-            variant={s.running && verified ? "outline" : "default"}
-            disabled={!!pending || !canConnect}
-            onClick={connect}
-          >
-            <Power />
-            {s.running || s.core_external ? "断开" : "连接"}
-          </Button>
-        </div>
-      </div>
+      </section>
 
-      <div className="network-controls">
+      <section className="network-controls dashboard-panel">
+        <div className="dashboard-title"><h2>代理模式与系统控制</h2></div>
         <div className="mode-control">
-          <span className="control-caption">代理模式</span>
+          <span className="control-caption">代理模式 <span lang="en">(Proxy Mode)</span></span>
           <div className="mode-segment" role="group" aria-label="代理模式">
             {modes.map((m) => {
               const available =
@@ -254,7 +234,7 @@ export function NetworkBar({
               )
             })}
           </div>
-          {!currentMode && verified && <span className="control-note">自定义 / 未提供模式</span>}
+          {!currentMode && verified && <span className="control-note">{s.routing_name || "自定义"}</span>}
         </div>
 
         <div className="access-control" data-active={verified && s.system_proxy} title={systemReason || "系统代理"}>
@@ -263,12 +243,12 @@ export function NetworkBar({
           </div>
           <div className="access-text">
             <label htmlFor="system-proxy">系统代理</label>
-            <small>{systemReason || (s.system_proxy ? `已接管 · 端口 ${s.mixed_port}` : "未接管系统浏览器流量")}</small>
+            <small>{systemReason || (s.system_proxy ? `已开启 · 端口 ${s.mixed_port}` : "未开启")}</small>
           </div>
           <Switch
             id="system-proxy"
             aria-label="系统代理"
-            checked={s.system_proxy}
+            checked={verified && s.system_proxy}
             disabled={!!pending || !!systemReason}
             onCheckedChange={(next) =>
               void run("切换系统代理", () => invoke("SetProxyMode", { system_proxy: next }))
@@ -301,7 +281,17 @@ export function NetworkBar({
             />
           )}
         </div>
-      </div>
+        <div className="access-control" data-active={!!snapshot.capabilities.auto_start}>
+          <div className="access-icon"><PowerCircle /></div>
+          <div className="access-text">
+            <label htmlFor="auto-start">开机自启</label>
+            {snapshot.capabilities.auto_start === undefined && <small>当前环境不可用</small>}
+          </div>
+          <Switch id="auto-start" aria-label="开机自启" checked={!!snapshot.capabilities.auto_start}
+            disabled={!!pending || snapshot.capabilities.auto_start === undefined}
+            onCheckedChange={(next) => void run("保存开机自启设置", () => invoke("SetAutoStart", next))} />
+        </div>
+      </section>
 
       <Dialog open={tunConfirm !== null} onOpenChange={(open) => { if (!open) setTunConfirm(null) }}>
         <DialogContent>
@@ -341,57 +331,9 @@ export function NetworkBar({
 
 export function UnavailableNetworkBar() {
   return (
-    <header className="network-header" aria-label="网络控制台">
-      <div className="connection-line">
-        <div className="connection-signal">
-          <span className="signal-ring">
-            <Power />
-          </span>
-        </div>
-        <div className="connection-copy">
-          <div className="flex items-center gap-2">
-            <strong>状态待核实</strong>
-            <span className="connection-badge">未知</span>
-          </div>
-          <span className="connection-detail">正在连接本地守护进程…</span>
-        </div>
-        <Button className="connect-button" disabled>
-          <Power />
-          连接
-        </Button>
-      </div>
-      <div className="network-controls">
-        <div className="mode-control">
-          <span className="control-caption">代理模式</span>
-          <div className="mode-segment" role="group" aria-label="代理模式">
-            {["规则", "全局", "直连"].map((label) => (
-              <button key={label} aria-label={label} type="button" disabled>
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="access-control">
-          <div className="access-icon">
-            <Monitor />
-          </div>
-          <div className="access-text">
-            <label htmlFor="system-proxy">系统代理</label>
-            <small>状态待核实</small>
-          </div>
-          <Switch id="system-proxy" aria-label="系统代理" disabled />
-        </div>
-        <div className="access-control">
-          <div className="access-icon">
-            <Shield />
-          </div>
-          <div className="access-text">
-            <label htmlFor="tun-mode">TUN 模式</label>
-            <small>状态待核实</small>
-          </div>
-          <Switch id="tun-mode" aria-label="TUN 模式" disabled />
-        </div>
-      </div>
+    <header className="network-header" aria-label="网络控制台" aria-busy="true">
+      <div className="dashboard-panel" />
+      <div className="dashboard-panel" />
     </header>
   )
 }

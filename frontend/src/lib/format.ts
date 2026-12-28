@@ -10,8 +10,6 @@ export const bytes = (value: number) => {
   return n.toLocaleString("zh-CN", { maximumFractionDigits: i ? 1 : 0 }) + " " + units[i]
 }
 
-export const rate = (n: number) => bytes(n) + "/s"
-
 export const latency = (n: number) => (n < 0 ? "未测试" : n === 0 ? "失败" : n + " ms")
 
 export const cleanIPCError = (error: unknown, fallback = "本地操作未完成") =>

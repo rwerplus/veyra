@@ -9,3 +9,8 @@ Velora uses the following components as pinned in `go.mod` / `go.sum`:
 Corresponding Velora source, dependency versions, build procedure and test workflow for a binary release are available in the source archive for its exact GitHub tag at https://github.com/rwerplus/veyra/releases. The source archive includes `go.mod`, `go.sum`, `scripts/package-desktop.sh` and `.github/workflows/desktop-release.yml`. Pinned third-party sources can be retrieved using their public module paths and versions, and remain governed by their respective licenses.
 
 React desktop builds embed the production React interface in Wails/WebView. The exact installed frontend dependency list, the original shadcn/ui license and individual third-party license texts are shipped in the bundled consolidated notice file. Legacy non-React builds use Viva. For each package, the exact corresponding repository commit is identified in LICENSES.txt.
+
+## Desktop rule data and icons
+
+- [Loyalsoldier/clash-rules](https://github.com/Loyalsoldier/clash-rules) is distributed under [GPL-3.0](https://github.com/Loyalsoldier/clash-rules/blob/master/LICENSE). The portable build includes the release payloads as YAML and corresponding sing-box binaries compiled by Velora. The local manifest records both SHA-256 digests. Compilation code is in `internal/core/rulesets`. The bundled GPL text is included in the consolidated licenses.
+- [flag-icons](https://github.com/lipis/flag-icons) supplies local region flags under the MIT license.

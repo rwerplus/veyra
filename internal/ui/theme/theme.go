@@ -462,11 +462,6 @@ func FormatBytes(n int64) string {
 	}
 }
 
-// FormatRate formats bytes/sec into a compact speed label.
-func FormatRate(bps int64) string {
-	return FormatBytes(bps) + "/s"
-}
-
 // FormatUptime formats a unix start timestamp into a compact uptime string.
 func FormatUptime(startedAt int64) string {
 	if startedAt <= 0 {

@@ -346,14 +346,6 @@ func (wb *Workbench) renderSidebar(snap store.Snapshot, t theme.Tokens) {
 						ui.Row().Size(7, 7).Radius(999).Background(dotColor).Shrink(0)
 						ui.Text(coreLabel).FontSize(ui.PageTheme().Metrics.ScaledText(11)).Weight(gfx.WeightSemibold).Color(t.TextPrimary)
 					})
-					if st.CoreExternal && !st.CoreStatsAvailable {
-						ui.Text("统计：此内核未提供").Color(t.TextMuted)
-					} else {
-						ui.Row().FillWidth().Justify(ui.Between).Items(ui.Center).Children(func() {
-							vcomp.AnimatedMetric("sidebar-download", st.DownloadRateBps, t, func(v int64) string { return "↓ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartDownload)
-							vcomp.AnimatedMetric("sidebar-upload", st.UploadRateBps, t, func(v int64) string { return "↑ " + theme.FormatRate(v) }).FontSize(ui.PageTheme().Metrics.ScaledText(10)).Mono().Color(t.ChartUpload)
-						})
-					}
 					portLabel := fmt.Sprintf("混合端口 :%d", st.MixedPort)
 					if !st.CoreExternal || st.CoreStatsAvailable {
 						portLabel += fmt.Sprintf(" · 活跃 %d", st.ActiveConns)

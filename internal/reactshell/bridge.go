@@ -27,6 +27,7 @@ import (
 )
 
 type Capabilities struct {
+	AutoStart *bool `json:"auto_start,omitempty"`
 	Tray           bool   `json:"tray"`
 	DefaultTUNName string `json:"default_tun_name"`
 }
@@ -42,8 +43,6 @@ type Snapshot struct {
 	WARPResults     []api.WARPEndpointResult `json:"warp_results"`
 	ServiceResults  []api.ServiceCheckResult `json:"service_results"`
 	Logs            []api.LogEntry           `json:"logs"`
-	DownloadSeries  []float32                `json:"download_series"`
-	UploadSeries    []float32                `json:"upload_series"`
 	Visible         bool                     `json:"visible"`
 	LastError       string                   `json:"last_error"`
 	StatusVerified  bool                     `json:"status_verified"`
@@ -152,13 +151,14 @@ func (b *Bridge) Snapshot() Snapshot {
 	b.hostMu.RLock()
 	caps := b.caps
 	b.hostMu.RUnlock()
+	caps.AutoStart = startupStatus()
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		caps.DefaultTUNName = tunname.Default
 	}
 	return Snapshot{
 		Status: s.Status, Settings: s.Settings, Policy: s.Policy, Groups: s.Groups, Profiles: s.Profiles,
 		RoutingProfiles: s.RoutingProfiles, RoutingRules: s.RoutingRules, Connections: s.Connections,
-		WARPResults: s.WARPResults, ServiceResults: s.ServiceResults, Logs: s.Logs, DownloadSeries: s.DownloadSeries, UploadSeries: s.UploadSeries,
+		WARPResults: s.WARPResults, ServiceResults: s.ServiceResults, Logs: s.Logs,
 		Visible: s.Visible, LastError: s.LastError, StatusVerified: fresh, StatusError: statusError, AppVersion: b.version, Capabilities: caps,
 	}
 }
@@ -384,6 +384,23 @@ func (b *Bridge) SaveRoutingRule(r storage.RoutingRule) (*storage.RoutingRule, e
 }
 func (b *Bridge) DeleteRoutingRule(id int64) error {
 	return mutation(b, func(ctx context.Context) error { return b.store.DeleteRoutingRule(ctx, id) })
+}
+func (b *Bridge) SetFavorite(id int64, favorite bool) error {
+	return mutation(b, func(ctx context.Context) error {
+		if err := b.client.SetFavorite(ctx, id, favorite); err != nil {
+			return err
+		}
+		return b.store.RefreshAll(ctx)
+	})
+}
+
+func (b *Bridge) UpdateRuleSets() error {
+	return mutation(b, b.client.UpdateRuleSets)
+}
+func (b *Bridge) SearchRuleSet(tag, filter string, offset int) (*api.RuleSetPage, error) {
+	return query(b, func(ctx context.Context) (*api.RuleSetPage, error) {
+		return b.client.SearchRuleSet(ctx, tag, filter, offset)
+	})
 }
 func (b *Bridge) TestRule(req api.TestRuleReq) (*api.TestRuleResp, error) {
 	return query(b, func(ctx context.Context) (*api.TestRuleResp, error) {

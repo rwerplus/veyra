@@ -1,7 +1,5 @@
 import { useRef, useState } from "react"
-import { ArrowDown, ArrowUp, Globe2 } from "lucide-react"
 import { invoke, type PingResult, type Profile, type Snapshot } from "@/bridge"
-import { bytes, rate } from "@/lib/format"
 
 export type RunAction = (name: string, task: () => Promise<unknown>) => Promise<boolean>
 
@@ -32,66 +30,9 @@ export const needsXray = (p: Profile) => {
   }
 }
 
-export function TrafficChart({ snapshot }: { snapshot: Snapshot }) {
-  const s = snapshot.status
-  const dl = snapshot.download_series
-  const ul = snapshot.upload_series
-  const max = Math.max(1, ...dl, ...ul)
-  const line = (values: number[]) =>
-    values.map((v, i) => `${i * (420 / Math.max(1, values.length - 1))},${66 - (Math.max(0, v) / max) * 56}`).join(" ")
-  return (
-    <section className="traffic-strip surface">
-      <div className="traffic-metric">
-        <span className="metric-label">
-          <ArrowDown /> 下行速率
-        </span>
-        <strong>{s.core_stats_available ? rate(s.download_rate_bps) : "—"}</strong>
-        <small>{s.core_stats_available ? `累计 ${bytes(s.download_bytes)}` : "统计不可用"}</small>
-      </div>
-      <div className="traffic-metric">
-        <span className="metric-label upload">
-          <ArrowUp /> 上行速率
-        </span>
-        <strong>{s.core_stats_available ? rate(s.upload_rate_bps) : "—"}</strong>
-        <small>{s.core_stats_available ? `累计 ${bytes(s.upload_bytes)}` : "统计不可用"}</small>
-      </div>
-      <div className="traffic-metric">
-        <span className="metric-label">
-          <Globe2 /> 活跃连接
-        </span>
-        <strong>{s.running && s.core_connection_available ? s.active_conns : 0}</strong>
-        <small>本地混合端口 {s.mixed_port || snapshot.settings.mixed_port}</small>
-      </div>
-      <div className="spark">
-        <div className="flex justify-between gap-2 items-center text-xs text-muted-foreground">
-          <span>实时吞吐趋势</span>
-          <span>{s.running ? "实时采样" : "待机"}</span>
-        </div>
-        <svg role="img" aria-label="实际实时上传与下载流量" viewBox="0 0 420 72" preserveAspectRatio="none">
-          <path d="M0 18H420 M0 42H420 M0 66H420" stroke="var(--border)" strokeDasharray="2 5" fill="none" />
-          {s.core_stats_available && dl.length > 0 && (
-            <>
-              <polygon points={`0,66 ${line(dl)} 420,66`} fill="var(--brand)" opacity=".1" />
-              <polyline
-                points={line(dl)}
-                stroke="var(--brand)"
-                strokeWidth="1.75"
-                vectorEffect="non-scaling-stroke"
-                fill="none"
-              />
-              <polyline
-                points={line(ul)}
-                stroke="var(--upload)"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
-                fill="none"
-              />
-            </>
-          )}
-        </svg>
-      </div>
-    </section>
-  )
+export function protocolLabel(p: Profile) {
+  const protocol = p.protocol.toUpperCase()
+  return needsXray(p) ? protocol + " · XHTTP" : protocol === "HY2" ? "Hysteria 2" : protocol
 }
 
 // Keep one live batch and its results while the user navigates between pages.

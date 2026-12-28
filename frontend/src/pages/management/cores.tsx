@@ -10,7 +10,7 @@ import {
   type JSONValue, type JSONRecord, Choice, Field, Toggle, JsonForm, parseEditorJSON,
 } from "../management-form"
 import {
-  type PageProps, list, str, rec, useAction, Notice, Header, Box,
+  type PageProps, list, str, rec, useAction, Header, Box,
 } from "./shared"
 
 export default function Cores({ snapshot, refresh }: PageProps) {
@@ -66,7 +66,7 @@ export default function Cores({ snapshot, refresh }: PageProps) {
     <>
       <Header
         title="内核管理"
-        subtitle="连接工作台会自动选择内核。需要使用自己的配置文件时，再启动独立内核。"
+        subtitle="首页仪表盘会自动选择内核。需要使用自己的配置文件时，再启动独立内核。"
         extra={
           <>
             {config !== saved && <Badge variant="secondary">有未保存的更改</Badge>}
@@ -84,7 +84,6 @@ export default function Cores({ snapshot, refresh }: PageProps) {
           </>
         }
       />
-      <Notice a={a} />
       <Box title="节点模式" extra={<Badge variant={nodeRunning ? "default" : "secondary"}>
         {!snapshot.status_verified ? "状态待核实" : nodeRunning ? "运行中" : "未运行"}
       </Badge>}>
@@ -103,7 +102,7 @@ export default function Cores({ snapshot, refresh }: PageProps) {
         <Badge>{label(str(status.core_type))} {str(status.core_version)} · 运行中</Badge> : undefined}>
         <p className="text-sm text-muted-foreground">
           {kind === "mihomo" ? "适用于 Clash 配置和完整的内置覆写脚本。"
-            : kind === "xray" ? "普通 XHTTP 节点只需安装 Xray，再回到连接工作台点击连接。"
+            : kind === "xray" ? "普通 XHTTP 节点只需安装 Xray，再回到首页仪表盘点击连接。"
             : "使用 sing-box 原生 JSON 配置。独立版本与内置版本分别管理。"}
           安装后不会自动切换正在使用的内核。
         </p>
@@ -342,7 +341,7 @@ export default function Cores({ snapshot, refresh }: PageProps) {
             )}
           </div>
         )}
-        {nodeRunning && <p className="text-xs text-muted-foreground">如需启动独立内核，请先在连接工作台断开当前节点。</p>}
+        {nodeRunning && <p className="text-xs text-muted-foreground">如需启动独立内核，请先在首页仪表盘断开当前节点。</p>}
         <div className="flex flex-wrap gap-2">
           <Button
             disabled={a.busy || !version || !config.trim() || visual !== undefined || config === saved}
@@ -377,4 +376,3 @@ export default function Cores({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -66,8 +67,13 @@ func runDaemon() error {
 	defer stop()
 
 	ep := api.DefaultEndpoint("")
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
 	d, err := daemon.New(ctx, daemon.Options{
-		Endpoint: ep,
+		Endpoint:      ep,
+		RuleDirectory: filepath.Join(filepath.Dir(exe), "rulesets", "loyalsoldier"),
 	})
 	if err != nil {
 		return err

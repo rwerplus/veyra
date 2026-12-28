@@ -1,3 +1,4 @@
+import { useErrorToast } from "@/components/ui/toast"
 import { useEffect, useState } from "react"
 import { RefreshCw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -6,7 +7,7 @@ import { invoke } from "@/bridge"
 import { bytes } from "@/lib/format"
 import { type JSONRecord, Toggle, JsonForm } from "../management-form"
 import {
-  type PageProps, list, str, num, rec, time, useAction, Notice, Header, Box,
+  type PageProps, list, str, num, rec, time, useAction, Header, Box,
 } from "./shared"
 
 export default function Backups({ snapshot, refresh }: PageProps) {
@@ -19,6 +20,8 @@ export default function Backups({ snapshot, refresh }: PageProps) {
   const [selected, setSelected] = useState("")
   const [preview, setPreview] = useState<JSONRecord | null>(null)
   const [ack, setAck] = useState(false)
+  useErrorToast(createPass && createPass.length < 12 ? "密码至少需要 12 个字符"
+    : confirm && confirm !== createPass ? "两次输入的密码不一致" : "")
   const load = () => void a.run(async () => setData(rec(await invoke("ListBackups"))), "", false)
   useEffect(() => {
     load()
@@ -35,7 +38,6 @@ export default function Backups({ snapshot, refresh }: PageProps) {
           </Button>
         }
       />
-      <Notice a={a} />
       <Box title="创建加密备份" description="请设置至少 12 个字符的独立加密口令并妥善保管">
         <div className="grid gap-3 md:grid-cols-2">
           <Input
@@ -53,12 +55,6 @@ export default function Backups({ snapshot, refresh }: PageProps) {
             placeholder="再次确认备份密码"
           />
         </div>
-        {createPass.length > 0 && createPass.length < 12 && (
-          <p className="text-xs text-destructive">密码至少需要 12 个字符</p>
-        )}
-        {confirm.length > 0 && createPass !== confirm && (
-          <p className="text-xs text-destructive">两次输入的密码不一致</p>
-        )}
         <div>
           <Button
             disabled={a.busy || createPass.length < 12 || createPass !== confirm}
@@ -216,4 +212,3 @@ export default function Backups({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

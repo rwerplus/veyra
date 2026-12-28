@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Plus, Pencil, Trash2, ChevronDown, Search, ArrowDown, ArrowUp, X } from "lucide-react"
+import { Plus, Pencil, Trash2, Search, ArrowDown, ArrowUp, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -7,13 +7,14 @@ import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { invoke } from "@/bridge"
 import { cn } from "@/lib/utils"
+import { RuleLibrary } from "./rule-library"
 import { useConfirm } from "../management-confirm"
 import {
   type JSONValue, type JSONRecord, asList, Choice, Toggle, parseEditorJSON,
 } from "../management-form"
 import {
   type PageProps, list, str, num, rec, clone, errorText,
-  useAction, Notice, Header, Box, TextField, BoolField, PickField, targets,
+  useAction, Header, Box, TextField, BoolField, PickField, targets,
 } from "./shared"
 
 const routingFields = [
@@ -22,7 +23,7 @@ const routingFields = [
   { key: "domain_keywords", label: "域名关键词", group: "域名", placeholder: "openai" },
   { key: "domain_regexes", label: "域名正则", group: "域名", placeholder: "^.+\\.example\\.com$" },
   { key: "ip_cidrs", label: "IP 地址段（CIDR）", group: "地址", placeholder: "192.168.0.0/16" },
-  { key: "rule_sets", label: "规则集", group: "地址", placeholder: "geoip-cn / geosite-cn" },
+  { key: "rule_sets", label: "规则集", group: "地址", placeholder: "direct / cncidr" },
   { key: "ports", label: "目标端口", group: "应用与端口", placeholder: "443" },
   { key: "process_names", label: "应用进程名", group: "应用与端口", placeholder: "chrome.exe" },
   { key: "process_paths", label: "应用路径", group: "应用与端口", placeholder: "C:\\Program Files\\App\\app.exe" },
@@ -112,6 +113,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
         const rows = asList(next[f.key])
           .map((v) => String(v).trim())
           .filter(Boolean)
+        if (!rows.length) throw Error("请填写或移除「" + f.label + "」条件")
         if (f.key === "ports") {
           if (rows.some((v) => !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 65535))
             throw Error("端口必须是 1–65535 的整数")
@@ -122,13 +124,13 @@ export default function Routing({ snapshot, refresh }: PageProps) {
       }
       await invoke("SaveRoutingRule", { ...draft, conditions_json: JSON.stringify(next) })
       setDraft(null)
-    }, "路由规则已保存并应用")
+    }, "路由规则已保存")
 
   return (
     <>
       <Header
         title="路由规则"
-        subtitle="按优先级顺序匹配域名、IP 网段与本地进程，修改后自动热重载运行核心"
+        subtitle="规则模式依次匹配覆写、自定义规则和本地规则集。点击规则集可查看完整条目。"
         extra={
           <>
             {allRules.length > 0 && (
@@ -160,7 +162,6 @@ export default function Routing({ snapshot, refresh }: PageProps) {
           </>
         }
       />
-      <Notice a={a} />
 
       <div className="grid gap-3.5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         <Box title="当前路由方案" description="切换路由预设方案与查看对应的分流规则列表">
@@ -219,7 +220,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
                       : "default"
                 }
               >
-                {targetName(result.action)}
+                {targets(s).find((t) => t.value === result.action)?.label || targetName(result.action)}
               </Badge>
               {str(result.matched_rule) && (
                 <span className="text-muted-foreground">命中规则：{str(result.matched_rule)}</span>
@@ -230,9 +231,10 @@ export default function Routing({ snapshot, refresh }: PageProps) {
         </Box>
       </div>
 
+      <RuleLibrary snapshot={snapshot} refresh={refresh} />
       <div className="surface overflow-hidden">
         <div className="grid grid-cols-[minmax(0,1fr)_5.5rem_5rem_8.5rem] gap-3 border-b bg-muted/40 px-4 py-2.5 text-xs font-semibold text-muted-foreground">
-          <span>规则名称与匹配条件</span>
+          <span>自定义规则与匹配条件</span>
           <span>启用状态</span>
           <span>流量去向</span>
           <span className="text-right">操作</span>
@@ -400,14 +402,26 @@ export default function Routing({ snapshot, refresh }: PageProps) {
                               <Trash2 />
                             </Button>
                           </div>
-                          <Textarea
+                          {f.key === "rule_sets" ? (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(snapshot.status.rule_sets?.lists ?? []).map((item) => {
+                                const tags = asList(conditions.rule_sets)
+                                const selected = tags.includes(item.tag)
+                                return <Button key={item.tag} size="sm" disabled={!item.count} aria-pressed={selected}
+                                  variant={selected ? "default" : "outline"}
+                                  onClick={() => setConditions({...conditions, rule_sets: selected ? tags.filter((t) => t !== item.tag) : [...tags, item.tag]})}>
+                                  {item.label} · {item.tag}
+                                </Button>
+                              })}
+                            </div>
+                          ) : <Textarea
                             aria-label={f.label}
                             className="font-mono text-xs"
                             rows={Math.min(4, Math.max(2, asList(conditions[f.key]).length))}
                             value={asList(conditions[f.key]).join("\n")}
                             onChange={(e) => setConditions({ ...conditions, [f.key]: e.target.value.split("\n") })}
                             placeholder={f.placeholder + "（每行一项）"}
-                          />
+                          />}
                         </div>
                       ))}
                     </div>
@@ -416,20 +430,13 @@ export default function Routing({ snapshot, refresh }: PageProps) {
 
                 {available.length > 0 && (
                   <div className="flex gap-2 items-center">
-                    <div className="relative flex-1 min-w-0">
-                      <select
-                        className="native-select appearance-none pr-8"
-                        aria-label="新增条件类型"
+                    <div className="flex-1 min-w-0">
+                      <Choice
+                        label="新增条件类型"
                         value={available.some((f) => f.key === nextField) ? nextField : available[0].key}
-                        onChange={(e) => setNextField(e.target.value)}
-                      >
-                        {available.map((f) => (
-                          <option key={f.key} value={f.key}>
-                            {f.group} · {f.label}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
+                        onChange={setNextField}
+                        options={available.map((f) => ({ value: f.key, label: f.group + " · " + f.label }))}
+                      />
                     </div>
                     <Button
                       variant="outline"
@@ -444,11 +451,6 @@ export default function Routing({ snapshot, refresh }: PageProps) {
                   </div>
                 )}
               </div>
-            </div>
-          )}
-          {a.error && (
-            <div role="alert" className="text-sm text-destructive">
-              {a.error}
             </div>
           )}
           <DialogFooter>
@@ -467,4 +469,3 @@ export default function Routing({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

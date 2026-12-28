@@ -1,3 +1,4 @@
+import { useToast } from "@/components/ui/toast"
 import { useEffect, useRef, useState } from "react"
 import { BarChart3, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -5,13 +6,13 @@ import { Input } from "@/components/ui/input"
 import { invoke, subscribe, type Snapshot } from "@/bridge"
 import { Box, errorText } from "./shared"
 
-type Row = { name: string; success: number; first_ms: number; p95_ms: number; mbps: number }
+type Row = { name: string; success: number; first_ms: number; p95_ms: number }
 
 export function ClientBenchmark({ snapshot, busy, onRunning }: { snapshot: Snapshot; busy: boolean; onRunning: (v: boolean) => void }) {
   const s = snapshot.status
   const [ports, setPorts] = useState(["", ""])
   const [rows, setRows] = useState<Row[]>([])
-  const [error, setError] = useState("")
+  const { setError } = useToast()
   const [percent, setPercent] = useState<number | null>(null)
   const ownsTest = useRef(false)
   const running = percent !== null
@@ -82,22 +83,20 @@ export function ClientBenchmark({ snapshot, busy, onRunning }: { snapshot: Snaps
         <progress className="h-2 flex-1 accent-foreground" value={percent} max={100} />
         <span>{percent}%</span>
       </div>}
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!!rows.length && <>
         <div className="overflow-x-auto">
           <table className="w-full text-xs tabular-nums text-right">
             <thead className="text-muted-foreground">
-              <tr><th className="text-left">客户端</th><th>成功次数</th><th>首字节中位数</th><th>首字节 P95</th><th>下载中位数</th></tr>
+              <tr><th className="text-left">客户端</th><th>成功次数</th><th>首字节中位数</th><th>首字节 P95</th></tr>
             </thead>
             <tbody>{rows.map((r) => <tr className="border-t" key={r.name}>
               <td className="py-2 text-left font-medium">{r.name}</td><td>{r.success}/5</td>
               <td>{r.success ? r.first_ms + " ms" : "—"}</td>
               <td>{r.success ? r.p95_ms + " ms" : "—"}</td>
-              <td>{r.success ? r.mbps + " Mbps" : "—"}</td>
             </tr>)}</tbody>
           </table>
         </div>
-        <p className="text-xs text-muted-foreground">仅统计成功样本。首字节越短越好，下载速度包含连接耗时。短文件结果不代表带宽上限。</p>
+        <p className="text-xs text-muted-foreground">首字节耗时只统计成功的请求，数值越小表示响应越快。</p>
       </>}
     </Box>
   )

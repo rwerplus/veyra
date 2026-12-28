@@ -48,15 +48,33 @@ export function parseEditorJSON(raw:string): JSONValue {
   }
   check(0);return parsed
 }
-export function Choice({value,onChange,options,disabled=false,label}:{label?:string,value:string,onChange:(value:string)=>void,options: {value:string;label:string}[],disabled?:boolean}) {
-  // Radix prohibits empty item values; map all options through stable indices.
-  const i=options.findIndex(o=>o.value===value)
-  return <Select value={i<0?"unlisted":String(i)} disabled={disabled} onValueChange={v=>{if(v!=="unlisted")onChange(options[Number(v)].value)}}>
-  <SelectTrigger aria-label={label} className="w-full min-w-0"><SelectValue placeholder={value||"请选择"}/></SelectTrigger>
-  <SelectContent position="popper" className="max-h-72">{i<0&&<SelectItem value="unlisted">{value||"请选择"}</SelectItem>}{options.map((o,j)=><SelectItem key={j} value={String(j)}>{o.label}</SelectItem>)}</SelectContent></Select>
+export function Choice({value, onChange, options, disabled = false, label, id, size}: {
+  label?: string
+  id?: string
+  size?: "sm" | "default"
+  value: string
+  onChange: (value: string) => void
+  options: {value: string; label: string; disabled?: boolean}[]
+  disabled?: boolean
+}) {
+  // Prefix actual keys so empty values work in Radix and filtered lists keep their identity.
+  const current = options.some((item) => item.value === value)
+  return (
+    <Select value={"v:" + value} disabled={disabled} onValueChange={(key) => onChange(key.slice(2))}>
+      <SelectTrigger id={id} size={size} aria-label={label} className="w-full min-w-0">
+        <SelectValue placeholder={value || "请选择"} />
+      </SelectTrigger>
+      <SelectContent position="popper" align="start" collisionPadding={10} className="max-h-[min(18rem,var(--radix-select-content-available-height))]">
+        {!current && <SelectItem disabled value={"v:" + value}>{value || "请选择"}</SelectItem>}
+        {options.map((item) => (
+          <SelectItem key={item.value} disabled={item.disabled} value={"v:" + item.value}>{item.label}</SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  )
 }
-export function Toggle({value,onChange,disabled=false}:{value:boolean,onChange:(v:boolean)=>void,disabled?:boolean}) {
- return <Switch checked={value} disabled={disabled} onCheckedChange={onChange}/>
+export function Toggle({value,onChange,disabled=false,label}:{label?:string,value:boolean,onChange:(v:boolean)=>void,disabled?:boolean}) {
+ return <Switch aria-label={label} checked={value} disabled={disabled} onCheckedChange={onChange}/>
 }
 export function Field({name,children}:{name:string,children:React.ReactNode}) {return <div className="grid min-w-0 gap-1.5"><span className="text-xs font-medium text-muted-foreground">{name}</span>{children}</div>}
 export function move<T>(items:T[],index:number,delta:number):T[]{ const other=index+delta; if(other<0||other>=items.length)return items;const next=[...items];[next[index],next[other]]=[next[other],next[index]];return next }

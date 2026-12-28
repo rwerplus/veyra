@@ -1,0 +1,38 @@
+@layer components {
+  .toast-stack {
+    position: fixed;
+    right: 1.15rem;
+    bottom: 1.15rem;
+    z-index: 100;
+    width: min(26rem, calc(100vw - 2.3rem));
+    display: flex;
+    flex-direction: column;
+    gap: .55rem;
+    pointer-events: none;
+  }
+  .toast-card {
+    pointer-events: auto;
+    display: grid;
+    grid-template-columns: 1.15rem minmax(0, 1fr) 1.8rem;
+    gap: .7rem;
+    align-items: start;
+    color: var(--popover-foreground);
+    background: var(--popover);
+    padding: .9rem .7rem .9rem 1rem;
+    box-shadow: 0 8px 30px #0002, 0 2px 6px #0001;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) + 4px);
+    font-size: .86rem;
+    overflow-wrap: anywhere;
+    line-height: 1.55;
+    animation: toast-in .14s ease-out;
+    --tone: var(--brand);
+  }
+  .toast-card[data-kind=success] { --tone: var(--success); }
+  .toast-card[data-kind=error] { --tone: var(--destructive); }
+  .toast-card[data-kind=warning] { --tone: #d89222; }
+  .toast-card > svg { width: 1.15rem; height: 1.15rem; margin-top: .08rem; color: var(--tone); }
+  .toast-card > button { color: var(--muted-foreground); margin-top: -.25rem; }
+  .toast-card > div { max-height: 32vh; overflow: auto; scrollbar-width: thin; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(.35rem); } }
+}

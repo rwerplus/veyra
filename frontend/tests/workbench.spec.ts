@@ -5,7 +5,7 @@ import type {Snapshot} from "../src/bridge"
 // Wails host bridge and never contain demo state or fallback mock traffic.
 function fixture(theme="dark",style="modern",scale=100,running=true):Snapshot {
  return {
-  app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true,default_tun_name:"velora-tun"},
+  app_version:"test-visual-fixture",status_verified:true,status_error:"",capabilities:{tray:true,auto_start:false,default_tun_name:"velora-tun"},
   status:{running,active_profile_id:1,active_name:running?"香港 · 测试节点":"",active_protocol:running?"vless":"",active_address:"192.0.2.10:443",active_latency_ms:38,
    active_routing_id:1,routing_name:"规则模式",system_proxy:false,tun_enabled:false,tun_state:"off",kill_switch:false,allow_lan:false,mixed_port:2080,core_type:"sing-box",core_version:"v1.14.11",core_external:false,
    core_mode:"rule",core_modes_available:true,core_stats_available:true,core_connection_available:true,started_at:running?Math.floor(Date.now()/1000)-1750:0,upload_bytes:234567,download_bytes:34567890,upload_rate_bps:16530,download_rate_bps:920431,active_conns:4},
@@ -24,7 +24,7 @@ function fixture(theme="dark",style="modern",scale=100,running=true):Snapshot {
     {id:2,name:"全局代理",is_preset:true,preset_source_url:"",final_outbound:"proxy",dns_config_json:"{}",created_at:0,updated_at:0},
     {id:3,name:"直连模式",is_preset:true,preset_source_url:"",final_outbound:"direct",dns_config_json:"{}",created_at:0,updated_at:0}
   ],
-  routing_rules:[],connections:[],warp_results:[],service_results:[],logs:[],download_series:[0,30,40,34,72,116,93,108,50,85,125,93,140,190,160],upload_series:[0,8,9,7,10,13,11,15,17,14,21,23,25,20,30],visible:true,last_error:""
+  routing_rules:[],connections:[],warp_results:[],service_results:[],logs:[],visible:true,last_error:""
  }
 }
 async function setup(page:Page,state:Snapshot){
@@ -35,6 +35,8 @@ async function setup(page:Page,state:Snapshot){
   const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
   const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
   const bridge:Record<string,(...args:any[])=>Promise<any>>={
+   SetFavorite:async(id:number,on:boolean)=>{record("SetFavorite",[id,on]);const ids=new Set(qa.snapshot.settings.favorite_ids);if(on)ids.add(id);else ids.delete(id);qa.snapshot.settings.favorite_ids=[...ids];emit()},
+   SetAutoStart:async(on:boolean)=>{record("SetAutoStart",[on]);qa.snapshot.capabilities.auto_start=on;emit()},
    Snapshot:async()=>clone(),RefreshAll:async()=>clone(),
    PingOne:async(id:number)=>{record("PingOne",[id]);await new Promise(r=>setTimeout(r,id===1?100:400));return id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"TLS 握手或证书校验失败"}},SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
    ListLiveConnections:async()=>{record("ListLiveConnections",[]);if(qa.rejectConnections)throw Error("测试：连接接口失效");return JSON.parse(JSON.stringify(qa.snapshot.connections))},
@@ -64,6 +66,9 @@ async function setup(page:Page,state:Snapshot){
     if(!s.running)s.system_proxy=qa.snapshot.settings.auto_set_system_proxy
     s.running=true
     s.active_profile_id=id
+    const p=qa.snapshot.profiles.find(p=>p.id===id)
+    s.active_name=p?.name||""
+    s.active_protocol=p?.protocol||""
     emit();return s
    },
    CheckConnection:async()=>{record("CheckConnection",[]);qa.snapshot.status.connectivity_state="verified";qa.snapshot.status.connectivity_latency_ms=42;emit();return qa.snapshot.status},
@@ -103,8 +108,40 @@ test("workbench mode controls visible at normal size and minimum max-font size",
  await expect(tun).toBeEnabled()
  await expect(tun).not.toBeChecked()
  await expect(sys).toBeDisabled()
- await page.screenshot({path:info.outputPath("minimum-window-150pct.png"),fullPage:false})
+ await inViewport(page.getByRole("article").filter({hasText:"香港 · 测试节点"}).getByRole("button",{name:"立即连接",exact:true}),page)
+ await page.screenshot({path:info.outputPath("minimum-window-150pct.png"),animations:"disabled",fullPage:false})
 })
+test("current node stays separate from a selection and can be located without reconnecting",async({page},info)=>{
+ const state=fixture("dark","aurora")
+ state.status.tun_enabled=true
+ state.status.tun_state="active"
+ state.settings.tun_fake_ip=true
+ state.status.connectivity_state="verified"
+ state.status.connectivity_latency_ms=42
+ await setup(page,state)
+ const header=page.getByLabel("网络控制台")
+ await expect(header).toContainText("TUN 已接管")
+ await expect(header).toContainText("Fake-IP")
+ await expect(header).toContainText("检测目标可达 · 42 ms")
+ await expect(page.locator(".traffic-strip, .spark")).toHaveCount(0)
+ await expect(page.getByText(/下行速率|上行速率|实时吞吐|[KMG]?B\/s/)).toHaveCount(0)
+ await page.screenshot({path:info.outputPath("workbench-connected.png"),animations:"disabled"})
+ await page.getByRole("button",{name:"选择 东京 · 测试节点"}).click()
+ await expect(header.locator("strong")).toHaveText("香港 · 测试节点")
+ await expect(header.getByRole("button",{name:"切换到 东京 · 测试节点"})).toBeVisible()
+ await page.getByRole("textbox",{name:"搜索节点"}).fill("东京")
+ await expect(page.locator(".active-node")).toHaveCount(0)
+ await page.getByRole("button",{name:"定位当前节点"}).click()
+ await expect(page.locator(".active-node .row-radio")).toBeFocused()
+ await expect(page.locator(".active-node .row-radio")).toHaveAttribute("aria-pressed","true")
+ await expect(page.getByRole("textbox",{name:"搜索节点"})).toHaveValue("")
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([])
+ await page.getByRole("button",{name:"选择 东京 · 测试节点"}).click()
+ await header.getByRole("button",{name:"切换到 东京 · 测试节点"}).click()
+ await expect(header.locator("strong")).toHaveText("东京 · 测试节点")
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([{method:"StartProfile",args:[2]}])
+})
+
 test("TUN preselection waits for connect and is remembered across disconnects",async({page},info)=>{
  const state=fixture("light","modern",100,false)
  state.status.windows_tun_access="admin"
@@ -122,7 +159,7 @@ test("TUN preselection waits for connect and is remembered across disconnects",a
  await page.getByRole("button",{name:"确认预选"}).click()
  await expect(tun).toBeChecked()
  await expect(tun).toHaveAccessibleDescription("已预选 · 连接时启用")
- await expect(page.getByText("代理未连接")).toBeVisible()
+ await expect(page.getByText("未连接",{exact:true})).toBeVisible()
  await expect(proxy).not.toBeChecked()
  expect(await calls()).toEqual([{method:"SetProxyMode",args:[{tun_on_connect:true}]}])
  await page.screenshot({path:info.outputPath("tun-preselected.png")})
@@ -132,7 +169,7 @@ test("TUN preselection waits for connect and is remembered across disconnects",a
  await connect.click()
  await expect(tun).toHaveAccessibleDescription(/已预选/)
  await expect(proxy).not.toBeChecked()
- await page.getByRole("row").filter({hasText:"东京 · 测试节点"}).dblclick()
+ await page.getByRole("button",{name:"选择 东京 · 测试节点"}).dblclick()
  await expect(tun).toHaveAccessibleDescription(/已接管/)
  expect((await calls()).map((c:any)=>[c.method,...c.args])).toEqual([
    ["SetProxyMode",{tun_on_connect:true}],["StartProfile",1],["StopCore"],["StartProfile",2]
@@ -141,7 +178,7 @@ test("TUN preselection waits for connect and is remembered across disconnects",a
  await expect(tun).not.toBeChecked()
  await expect(proxy).toBeChecked()
  await connect.click()
- await expect(connect).toHaveText("连接")
+ await expect(connect).toHaveAccessibleName("连接")
  await expect(tun).not.toBeChecked()
  await connect.click()
  await expect(proxy).toBeChecked()
@@ -157,7 +194,7 @@ test("saved TUN preference can be cleared after a failed start without touching 
  await page.locator(".connect-button").click()
  await expect(page.getByRole("alert")).toContainText("TUN 连接失败")
  await expect(tun).toHaveAccessibleDescription(/已预选/)
- await expect(page.getByText("代理未连接")).toBeVisible()
+ await expect(page.getByText("未连接",{exact:true})).toBeVisible()
  await tun.click()
  await expect(tun).not.toBeChecked()
  await page.locator(".connect-button").click()
@@ -216,6 +253,121 @@ for(const [theme,style] of [["dark","modern"],["light","modern"],["dark","glass"
  })
 }
 
+test("management toast stays at the bottom, leaves the dialog open, and does not move the form",async({page},info)=>{
+ const state=fixture("light","aurora",110,false)
+ state.settings.accent_color="violet"
+ await page.setViewportSize({width:1170,height:755})
+ await setup(page,state)
+ await page.getByRole("button",{name:"订阅管理",exact:true}).click()
+ await page.locator(".page-heading").getByRole("button",{name:"新增订阅",exact:true}).click()
+ const dlg=page.getByRole("dialog")
+ const proxy=dlg.getByRole("switch",{name:"通过当前代理更新"})
+ await expect(proxy).toBeVisible()
+ const size=await proxy.evaluate((el)=>{
+  const parent=el.closest('[role="dialog"]')!
+  const label=Array.from(parent.querySelectorAll("span")).find(e=>e.textContent==="通过当前代理更新")!
+  const other=Array.from(parent.querySelectorAll("span")).find(e=>e.textContent?.startsWith("自动更新间隔"))!
+  const input=parent.querySelector('input[type="number"]')!
+  return {label:getComputedStyle(label).fontSize,other:getComputedStyle(other).fontSize,field:el.parentElement!.getBoundingClientRect().height,input:input.getBoundingClientRect().height}
+ })
+ expect(size.label).toBe(size.other)
+ expect(size.field).toBe(size.input)
+ await page.screenshot({path:info.outputPath("subscription-form.png"),animations:"disabled"})
+ await proxy.click()
+ await expect(proxy).toBeChecked()
+ await dlg.getByPlaceholder("例如：主力机场").fill("示例订阅")
+ await dlg.getByPlaceholder("https://example.com/api/").fill("https://example.invalid/sample")
+ await page.evaluate(()=>{(window as any).go.reactshell.Bridge.SaveGroup=async()=>{throw Error("订阅地址不可用，请检查地址后重试。")}})
+ const rect=await dlg.boundingBox()
+ await dlg.getByRole("button",{name:"添加并同步"}).click()
+ const toast=dlg.getByRole("alert")
+ await expect(toast).toContainText("订阅地址不可用")
+ await expect(page.locator(".alert-banner,.pending-bar,.notice")).toHaveCount(0)
+ await page.screenshot({path:info.outputPath("toast.png"),animations:"disabled"})
+ expect((await toast.boundingBox())!.y).toBeGreaterThan(600)
+ expect(await dlg.boundingBox()).toEqual(rect)
+ await toast.getByRole("button",{name:"关闭提示"}).click()
+ await expect(toast).toHaveCount(0)
+ await expect(dlg).toBeVisible()
+})
+
+test("navigation waits for a delayed page module without empty frames or scrollbar shifts",async({page})=>{
+ await page.setViewportSize({width:1100,height:680})
+ await page.route(/\/assets\/settings-[^/]+\.js/,async(route)=>{
+  await new Promise((done)=>setTimeout(done,330))
+  await route.continue()
+ })
+ await setup(page,fixture("light","aurora",105,false))
+ await page.getByRole("button",{name:"订阅管理",exact:true}).click()
+ await expect(page.locator(".page-title")).toBeVisible()
+ await page.evaluate(()=>{
+  const w=window as any
+  w.framesQA=[]
+  const sample=()=>{
+    const heading=document.querySelector(".page-title")
+    const workspace=document.querySelector(".workspace-scroll")!
+    w.framesQA.push([heading?.textContent,workspace.clientWidth,workspace.scrollTop])
+    if(!w.stopQA) requestAnimationFrame(sample)
+  }
+  requestAnimationFrame(sample)
+ })
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await expect(page.getByRole("tab",{name:"界面外观"})).toBeVisible()
+ await page.evaluate(()=>{(window as any).stopQA=true})
+ const frames=await page.evaluate(()=>(window as any).framesQA as [string, number, number][])
+ expect(frames.length).toBeGreaterThan(2)
+ expect(frames.every(([title])=>!!title)).toBe(true)
+ expect(new Set(frames.map(([,width])=>width)).size).toBe(1)
+ await page.locator(".workspace-scroll").evaluate(el=>{el.scrollTop=200})
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ await expect(page.getByRole("heading",{name:"代理组与覆写",exact:true})).toBeVisible()
+ await expect.poll(()=>page.locator(".workspace-scroll").evaluate(el=>el.scrollTop)).toBe(0)
+})
+
+test("local lists show all categories, support paging, and use the themed condition picker",async({page},info)=>{
+ const state=fixture("light","aurora",105,false)
+ state.settings.accent_color="violet"
+ const samples=[
+  ["reject","广告与追踪",218685],["icloud","iCloud",53],["apple","Apple 服务",165],["google","Google 服务",112],
+  ["proxy","境外代理域名",26944],["gfw","GFW 域名",4537],["tld-not-cn","境外顶级域名",817],["applications","直连应用",98],
+  ["private","私有网络域名",132],["direct","国内直连域名",108094],["lancidr","局域网地址",28],["cncidr","中国大陆 IP",5404],["telegramcidr","Telegram IP",12],
+ ] as const
+ state.status.rule_sets={directory:"Velora / rulesets / loyalsoldier",updated:Math.floor(Date.now()/1000),updating:false,applied:false,
+  lists:samples.map(([tag,label,count])=>({tag,label,count,group:"",action:tag==="reject"?"block":["proxy","google","gfw","tld-not-cn","telegramcidr"].includes(tag)?"proxy":"direct"}))}
+ await page.setViewportSize({width:1220,height:820})
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const host=(window as any).go.reactshell.Bridge
+  host.SearchRuleSet=async(tag:string,q:string,offset:number)=>q?{total:1,entries:["+."+q]}:{total:108094,entries:["entry-"+offset]}
+  host.UpdateRuleSets=async()=>{ (window as any).__veyraQA.snapshot.status.rule_sets.updating=true }
+ })
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ await page.getByRole("button",{name:"路由规则",exact:true}).click()
+ await expect(page.getByText(/13 \/ 13.*365,081/)).toBeVisible()
+ await page.screenshot({path:info.outputPath("rule-library.png"),animations:"disabled"})
+ await page.getByRole("button",{name:/国内直连域名/}).click()
+ const dlg=page.getByRole("dialog")
+ await expect(dlg.getByText("entry-0")).toBeVisible()
+ await dlg.getByRole("button",{name:"下一页"}).click()
+ await expect(dlg.getByText("entry-50")).toBeVisible()
+ await dlg.getByLabel("搜索规则集内容").fill("taobao.com")
+ await expect(dlg.getByText("+.taobao.com")).toBeVisible()
+ await page.keyboard.press("Escape")
+ await page.getByRole("button",{name:"新增规则"}).click()
+ const field=dlg.getByRole("combobox",{name:"新增条件类型"})
+ await field.click()
+ await expect(page.getByRole("option",{name:"域名 · 域名后缀"})).toBeVisible()
+ await page.screenshot({path:info.outputPath("rule-dropdown.png"),animations:"disabled"})
+ await page.getByRole("option",{name:"地址 · 规则集"}).click()
+ await dlg.getByRole("button",{name:"添加条件"}).click()
+ const tag=dlg.getByRole("button",{name:/国内直连域名/})
+ await tag.click()
+ await expect(tag).toHaveAttribute("aria-pressed","true")
+ await dlg.getByRole("button",{name:"取消",exact:true}).click()
+ await page.getByRole("button",{name:"立即更新",exact:true}).click()
+ await expect(page.getByRole("button",{name:"正在更新",exact:true})).toBeDisabled()
+})
+
 test("installed font selection uses host list and persists full-app scaling",async({page})=>{
  await page.setViewportSize({width:1220,height:780})
  await setup(page,fixture("light","modern",120,false))
@@ -268,6 +420,9 @@ test("connection monitor polls active backend data, clears closed sessions and s
  await expect(page.getByText(/当前没有活跃连接/)).toBeVisible()
  await page.evaluate(()=>{(window as any).__veyraQA.snapshot.connections=[{id:"live-1",host:"qa.example.invalid:443",domain:"qa.example.invalid",process_name:"browser.exe",network:"tcp",inbound:"mixed-in",outbound:"proxy",rule:"final",upload_bytes:128,download_bytes:256,started_at:1}]})
  await expect(page.getByText("qa.example.invalid:443",{exact:true})).toBeVisible()
+ await expect(page.getByText(/实时下行|实时上行|[KMG]?B\/s/)).toHaveCount(0)
+ await expect(page.getByText(/活跃会话/).last()).toContainText("1")
+ await expect(page.getByText("累计 384 B")).toBeVisible()
  await page.evaluate(()=>{(window as any).__veyraQA.snapshot.connections=[]})
  await expect(page.getByText("qa.example.invalid:443",{exact:true})).toHaveCount(0)
  await expect(page.getByText(/当前没有活跃连接/)).toBeVisible()
@@ -305,7 +460,7 @@ test("test progress counts settled nodes and survives navigation",async({page},i
    qa.finish[id]=()=>resolve(id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"连接中断"})
   })
  })
- await page.getByRole("button",{name:"测速",exact:true}).click()
+ await page.getByRole("button",{name:"一键测速",exact:true}).click()
  const bar=page.getByRole("progressbar",{name:"节点测速进度"})
  await expect(bar).toHaveAttribute("aria-valuenow","0")
  await page.evaluate(()=>(window as any).__veyraQA.finish[1]())
@@ -319,7 +474,7 @@ test("test progress counts settled nodes and survives navigation",async({page},i
   await expect(footer).toContainText("运行中")
  }
  await page.screenshot({path:info.outputPath("settings-no-console.png"),animations:"disabled"})
- await nav.getByRole("button",{name:"连接工作台",exact:true}).click()
+ await nav.getByRole("button",{name:"首页仪表盘",exact:true}).click()
  await expect(page.locator(".network-header")).toBeVisible()
  await expect(bar).toHaveAttribute("aria-valuenow","50")
  await page.evaluate(()=>(window as any).__veyraQA.finish[2]())
@@ -345,7 +500,7 @@ test("core status distinguishes idle and unknown state, including collapsed side
 test("per-node URL result shows actual failure rather than timeout",async({page})=>{
  await page.setViewportSize({width:1220,height:780})
  await setup(page,fixture("light","modern",100,false))
- await page.getByRole("button",{name:"测速",exact:true}).click()
+ await page.getByRole("button",{name:"一键测速",exact:true}).click()
  await expect(page.getByText("42 ms",{exact:true})).toBeVisible()
  await expect(page.getByText("TLS 握手或证书校验失败",{exact:true})).toBeVisible()
  await expect(page.getByText("2/2",{exact:false})).toBeVisible()
@@ -377,7 +532,8 @@ test("routing editor only displays configured conditions with Chinese labels",as
  const dlg=page.getByRole("dialog")
  await expect(dlg.getByRole("textbox",{name:"IP 地址段（CIDR）"})).toHaveValue("192.168.0.0/16")
  await expect(dlg.getByRole("textbox",{name:"完整域名"})).toHaveCount(0)
- await dlg.getByLabel("新增条件类型").selectOption("domains")
+ await dlg.getByRole("combobox",{name:"新增条件类型"}).click()
+ await page.getByRole("option",{name:"域名 · 完整域名"}).click()
  await dlg.getByRole("button",{name:"添加条件"}).click()
  await expect(dlg.getByRole("textbox",{name:"完整域名"})).toBeVisible()
  await page.screenshot({path:info.outputPath("routing-editor.png"),animations:"disabled"})
@@ -419,7 +575,7 @@ test("Velora lets the user save, review and reset a custom TUN adapter", async (
  await page.screenshot({path:info.outputPath("velora-tun.png")})
  await save.click()
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings.tun_interface_name)).toBe("Office_2-VPN")
- await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"连接工作台",exact:true}).click()
+ await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"首页仪表盘",exact:true}).click()
  await network()
  await expect(name).toHaveValue("Office_2-VPN")
  await page.getByRole("button",{name:"恢复默认",exact:true}).click()
@@ -449,7 +605,7 @@ test("Fake-IP is opt-in, saves local DNS exclusions and locks only while TUN own
  await save.click()
  const saved=()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings)
  await expect.poll(saved).toMatchObject({tun_fake_ip:true,tun_fake_ip_exclude:["staff.example.org","lab.example.org"]})
- await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"连接工作台",exact:true}).click()
+ await page.getByRole("navigation",{name:"应用导航"}).getByRole("button",{name:"首页仪表盘",exact:true}).click()
  await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:true})})
  await expect(page.getByText(/Fake-IP · 已接管/)).toBeVisible()
  await openNetwork()
@@ -515,12 +671,13 @@ test("Windows connection error opens an editable network setup without automatic
  await expect(page.getByRole("alert")).not.toContainText("ipc POST")
  await page.getByRole("button",{name:"调整网络"}).click()
  const nic=page.getByRole("combobox",{name:"节点出口网卡"})
- await expect(nic).toHaveValue("")
+ await expect(nic).toHaveText("跟随系统")
  const suggest=page.getByRole("button",{name:"使用空闲端口 2082"})
  await expect(suggest).toBeVisible()
  await page.screenshot({path:info.outputPath("windows-network.png")})
  await suggest.click()
- await nic.selectOption("以太网")
+ await nic.click()
+ await page.getByRole("option",{name:"以太网",exact:true}).click()
  const settings=()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.settings)
  expect((await settings()).xray_interface).toBe("")
  expect((await settings()).mixed_port).toBe(2080)
@@ -739,6 +896,7 @@ test("HY2 import errors appear inside dialog and HY2 editor hides uTLS and TLS f
  await dlg.getByRole("button",{name:"取消",exact:true}).click()
 
  // Open HY2 node editor and verify uTLS / TLS record fragment are hidden
+ await page.getByRole("button",{name:"节点管理器",exact:true}).click()
  const hy2Row=page.getByRole("row").filter({hasText:"东京 · 测试节点"})
  await hy2Row.getByRole("button",{name:"更多操作"}).or(hy2Row.locator('button[title="更多操作"]')).click()
  await page.getByRole("menuitem",{name:/编辑参数/}).click()
@@ -773,12 +931,13 @@ test("comparison only uses explicit distinct local ports and shows measured resu
  await verge.fill("7897")
  await run.click()
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.filter((c:any)=>c.method==="CompareClients"))).toEqual([{method:"CompareClients",args:[2081,7897]}])
- await expect(page.getByText("70 Mbps",{exact:true})).toBeVisible()
+ await expect(page.getByText("13 ms",{exact:true})).toBeVisible()
+ await expect(page.getByText(/下载中位数|Mbps|下载速度/)).toHaveCount(0)
  await expect(page.getByText("0/5",{exact:true})).toBeVisible()
  await page.screenshot({path:info.outputPath("comparison-fixture.png")})
  await page.evaluate(async()=>{await (window as any).go.reactshell.Bridge.SetProxyMode({tun_enabled:true})})
  await expect(run).toBeDisabled()
- await expect(page.getByText("70 Mbps",{exact:true})).toHaveCount(0)
+ await expect(page.getByText("13 ms",{exact:true})).toHaveCount(0)
 })
 
 test("Tools page shows core-stopped hint, localizes errors, and supports WARP copy and one-click check",async({page})=>{
@@ -884,12 +1043,15 @@ test("NodesPage supports protocol filter, batch duplicate/failed delete protecti
   })
  })
 
+ await page.getByRole("button",{name:"节点管理器",exact:true}).click()
  // Protocol filter
  const protoSelect=page.getByLabel("按协议筛选")
- await protoSelect.selectOption("hy2")
+ await protoSelect.click()
+ await page.getByRole("option",{name:"HY2",exact:true}).click()
  await expect(page.getByRole("row").filter({hasText:"香港 · 主节点"})).toHaveCount(0)
  await expect(page.getByRole("row").filter({hasText:"东京 · HY2 正常"})).toBeVisible()
- await protoSelect.selectOption("all")
+ await protoSelect.click()
+ await page.getByRole("option",{name:"全部协议",exact:true}).click()
  await expect(page.getByRole("row").filter({hasText:"香港 · 主节点"})).toBeVisible()
 
  // Batch duplicate detection & active node protection
@@ -928,3 +1090,35 @@ test("NodesPage supports protocol filter, batch duplicate/failed delete protecti
  await expect(page.getByText("第 2 行：HY2 缺少认证信息",{exact:true})).toHaveCount(0)
 })
 
+for(const theme of ["light","dark"]){
+ test("dashboard cards "+theme+" and persistent favorites",async({page},info)=>{
+  const state=fixture(theme,"aurora",110,false)
+  state.settings.accent_color="violet"
+  state.settings.favorite_ids=[1]
+  const rows=[
+    ["US","CN2GIA-XHTTP-Reality-8443","vless",605],["US","CN2GIA-Reality-443","vless",630],["US","CN2GIA-Qualcomm-39427","vless",638],
+    ["HK","CN2GIA-HK-IPLC-01","hy2",32],["HK","CN2GIA-HK-Direct-02","vless",38],["JP","CN2GIA-JP-Tokyo-01","trojan",65],
+    ["SG","CN2GIA-SG-Singapore-01","vless",72],["US","CN2GIA-US-West-BGP","shadowsocks",148],["US","CN2GIA-US-East-01","vless",195]
+  ] as const
+  state.groups=["默认分组","香港专线","日本专线"].map((name,i)=>({...state.groups[0],id:i+1,name}))
+  state.profiles=rows.map(([country_code,name,protocol,latency_ms],i)=>({...state.profiles[0],id:i+1,name,protocol,country_code,latency_ms,
+    address:"192.0.2."+(10+i),port:[8443,443,39427,10443,443,443,443,2000,443][i],group_id:country_code==="HK"?2:country_code==="JP"?3:1,
+    config_json:JSON.stringify(i===0?{network:"xhttp"}:{})}))
+  await page.setViewportSize({width:1220,height:840})
+  await setup(page,state)
+  const cards=page.getByRole("article")
+  await expect(cards).toHaveCount(9)
+  await expect(cards.first()).toContainText("VLESS · XHTTP")
+  await expect(page.getByRole("switch",{name:"开机自启"})).not.toBeChecked()
+  await page.screenshot({path:info.outputPath("dashboard-"+theme+".png"),animations:"disabled"})
+  await cards.nth(1).getByRole("button",{name:/^收藏 /}).click()
+  await page.getByRole("button",{name:"已收藏 (2)"}).click()
+  await expect(cards).toHaveCount(2)
+  await page.getByRole("switch",{name:"开机自启"}).click()
+  await expect(page.getByRole("switch",{name:"开机自启"})).toBeChecked()
+  await page.getByRole("button",{name:"节点管理器",exact:true}).click()
+  await expect(page.getByRole("table")).toBeVisible()
+  await page.getByRole("button",{name:"首页仪表盘",exact:true}).click()
+  await expect(page.getByRole("button",{name:"已收藏 (2)"})).toBeVisible()
+ })
+}

@@ -1,3 +1,4 @@
+@import "flag-icons/css/flag-icons.min.css";
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/tokens.css";
@@ -5,4 +6,6 @@
 @import "./styles/network.css";
 @import "./styles/workbench.css";
 @import "./styles/themes.css";
+@import "./styles/toast.css";
+@import "./styles/dashboard.css";
 @custom-variant dark (&:is(.dark *));

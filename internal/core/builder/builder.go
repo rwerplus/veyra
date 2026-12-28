@@ -11,6 +11,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	singjson "github.com/sagernet/sing/common/json"
 
+	"veyra/internal/core/rulesets"
 	"veyra/internal/parser"
 	"veyra/internal/storage"
 )
@@ -20,6 +21,7 @@ type BuildInput struct {
 	Profile        *storage.Profile
 	RoutingProfile *storage.RoutingProfile
 	RoutingRules   []storage.RoutingRule
+	RuleSets       *rulesets.Collection
 	Settings       storage.GlobalSettings
 	Policy         storage.PolicyDocument
 	PolicyProfiles []storage.Profile
@@ -65,11 +67,11 @@ func Build(in BuildInput) ([]byte, error) {
 		return nil, err
 	}
 
-	baseRules := in.RoutingRules
-	if !IsRuleMode(in.RoutingProfile) {
-		baseRules = nil
+	baseRules, err := RoutingLists(in.RoutingProfile, in.RoutingRules, in.Policy, in.RuleSets)
+	if err != nil {
+		return nil, err
 	}
-	routeObj := buildRoute(in.RoutingProfile, baseRules)
+	routeObj := buildRoute(in, baseRules)
 	routeObj["find_process"] = true
 	outbounds := []any{proxyOutbound, map[string]any{"type": "direct", "tag": "direct"}}
 	if !isDirectMode(in.RoutingProfile) {
@@ -135,7 +137,9 @@ func ValidateTransport(p *storage.Profile) error {
 		return nil
 	}
 	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	switch strings.ToLower(strings.TrimSpace(cfg.Network)) {
 	case "", "tcp", "raw", "ws", "grpc", "http", "h2", "httpupgrade":
 		return nil
@@ -147,7 +151,9 @@ func ValidateTransport(p *storage.Profile) error {
 }
 
 func buildOutbound(p *storage.Profile) (map[string]any, error) {
-	if err := ValidateTransport(p); err != nil { return nil, err }
+	if err := ValidateTransport(p); err != nil {
+		return nil, err
+	}
 	cfg, err := parser.DecodeNodeConfig(p.ConfigJSON)
 	if err != nil {
 		return nil, fmt.Errorf("decode profile config: %w", err)
@@ -404,7 +410,9 @@ func attachTransport(out map[string]any, cfg parser.NodeConfig) {
 	}
 }
 
-func buildRoute(rp *storage.RoutingProfile, rules []storage.RoutingRule) map[string]any {
+func buildRoute(in BuildInput, rules []storage.RoutingRule) map[string]any {
+	rp := in.RoutingProfile
+	used := map[string]bool{}
 	finalOutbound := "proxy"
 	if rp != nil && rp.FinalOutbound != "" {
 		if rp.FinalOutbound == "direct" || rp.FinalOutbound == "proxy" {
@@ -450,6 +458,16 @@ func buildRoute(rp *storage.RoutingProfile, rules []storage.RoutingRule) map[str
 		if len(cond.ProcessPaths) > 0 {
 			entry["process_path"] = cond.ProcessPaths
 		}
+		if len(cond.RuleSets) > 0 {
+			for _, tag := range cond.RuleSets {
+				used[tag] = true
+			}
+			if len(entry) > 0 {
+				entry = map[string]any{"type": "logical", "mode": "and", "rules": []any{entry, map[string]any{"rule_set": cond.RuleSets}}}
+			} else {
+				entry["rule_set"] = cond.RuleSets
+			}
+		}
 		if len(entry) == 0 {
 			continue
 		}
@@ -466,14 +484,18 @@ func buildRoute(rp *storage.RoutingProfile, rules []storage.RoutingRule) map[str
 		default:
 			entry["action"] = "route"
 			entry["outbound"] = "proxy"
+			if rule.ID == 0 && strings.HasPrefix(rule.Action, "group:") {
+				entry["outbound"] = resolvePolicyTag(in.Policy, rule.Action)
+			}
 		}
 		compiled = append(compiled, entry)
 	}
 
-	return map[string]any{
-		"rules": compiled,
-		"final": finalOutbound,
+	result := map[string]any{"rules": compiled, "final": finalOutbound}
+	if len(used) > 0 {
+		result["rule_set"] = localLists(in.RuleSets, used)
 	}
+	return result
 }
 
 func nonEmpty(v, fallback string) string {

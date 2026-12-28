@@ -1,18 +1,19 @@
+import { useErrorToast } from "@/components/ui/toast"
 import { useEffect, useMemo, useState } from "react"
-import { RefreshCw, Search, Check, ArrowDown, ArrowUp, Globe2, Split, X, Pause, Play } from "lucide-react"
+import { RefreshCw, Search, Check, Globe2, Split, X, Pause, Play } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { invoke } from "@/bridge"
-import { bytes, rate } from "@/lib/format"
+import { bytes } from "@/lib/format"
 import { usePageVisible } from "@/lib/page-visible"
 import { cn } from "@/lib/utils"
 import { useConfirm } from "../management-confirm"
 import { type JSONRecord, asList, Choice, Field } from "../management-form"
 import {
   type PageProps, list, str, num, rec, opts, errorText,
-  useAction, Notice, Header, Box, targets,
+  useAction, Header, Box, targets,
 } from "./shared"
 
 export default function Connections({ snapshot, refresh }: PageProps) {
@@ -34,6 +35,7 @@ export default function Connections({ snapshot, refresh }: PageProps) {
 
   const [live, setLive] = useState<JSONRecord[] | null>(null)
   const [liveError, setLiveError] = useState("")
+  useErrorToast(liveError && "读取实时连接失败：" + liveError)
   const [readVersion, setReadVersion] = useState(0)
 
   const canRead =
@@ -119,11 +121,13 @@ export default function Connections({ snapshot, refresh }: PageProps) {
     ? opts(asList(native.groups).map(str)).filter((g) => options.some((o) => o.value === g.value))
     : snapshot.policy.groups.map((g) => ({ value: "group:" + g.id, label: g.name }))
   const liveMatch = menu && live?.some((row) => row.id === menu.id)
-  const disabledReason = !ruleMode ? "请先在连接工作台切换到规则模式。"
+  const disabledReason = !ruleMode ? "请先在首页仪表盘切换到规则模式。"
     : !canRead || session !== openedFor ? "运行状态已变化，请重新选择连接。"
     : !liveMatch ? "连接已结束或无法核实，请重新选择。"
     : !external && revision !== snapshot.policy.revision ? "分流规则已更新，请重新选择。"
     : external && !native.revision ? "正在读取原生代理组，读取失败请重新打开。" : ""
+
+  useErrorToast(menu && !disabledReason.startsWith("正在读取") ? disabledReason : "")
 
   async function open(c: JSONRecord) {
     if (a.busy) return
@@ -223,43 +227,19 @@ export default function Connections({ snapshot, refresh }: PageProps) {
           </>
         }
       />
-      <Notice a={a} />
       {status.core_external && !status.core_connection_available ? (
         <Box>当前独立内核未启用逐连接监控接口。</Box>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <Box className="p-3.5 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <ArrowDown className="size-3.5 text-primary" />
-                实时下行
-              </div>
-              <div className="font-semibold text-lg tabular-nums">{rate(num(status.download_rate_bps))}</div>
-            </Box>
-            <Box className="p-3.5 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <ArrowUp className="size-3.5 text-sky-500" />
-                实时上行
-              </div>
-              <div className="font-semibold text-lg tabular-nums">{rate(num(status.upload_rate_bps))}</div>
-            </Box>
-            <Box className="p-3.5 space-y-1">
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Globe2 className="size-3.5 text-primary" />
-                活跃会话
-                {paused && <Badge variant="secondary" className="ml-1 text-[10px]">已暂停</Badge>}
-              </div>
-              <div className="font-semibold text-lg tabular-nums">
-                {status.running
-                  ? query.trim() && live
-                    ? `${rows.length} / ${live.length}`
-                    : rows.length
-                  : 0}
-              </div>
-            </Box>
-          </div>
-
           <Box>
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Globe2 className="size-4 text-muted-foreground" />
+              活跃会话
+              <Badge variant="secondary" className="tabular-nums">
+                {query.trim() && live ? `${rows.length} / ${live.length}` : rows.length}
+              </Badge>
+              {paused && <span className="text-xs text-muted-foreground">已暂停</span>}
+            </div>
             {groupedRows.map(([key, items]) => (
               <div key={key} className="space-y-1.5">
                 {group && rows.length > 0 && (
@@ -297,7 +277,7 @@ export default function Connections({ snapshot, refresh }: PageProps) {
                         </div>
                         <Badge variant="outline">{str(c.outbound)}</Badge>
                         <span className="text-xs text-muted-foreground tabular-nums">
-                          ↓ {bytes(num(c.download_bytes))} · ↑ {bytes(num(c.upload_bytes))}
+                          累计 {bytes(num(c.download_bytes) + num(c.upload_bytes))}
                         </span>
                         <Button size="xs" variant="outline" onClick={() => void open(c)}>
                           <Split className="size-3" />
@@ -321,19 +301,13 @@ export default function Connections({ snapshot, refresh }: PageProps) {
               </div>
             ))}
             {!rows.length && (
-              <p
-                role={liveError ? "alert" : undefined}
-                className={cn(
-                  "py-8 text-center text-sm",
-                  liveError ? "text-destructive" : "text-muted-foreground"
-                )}
-              >
+              <p className="py-8 text-center text-sm text-muted-foreground">
                 {!snapshot.status_verified
                   ? "无法读取核心状态"
                   : !status.running
                     ? "代理核心未运行，连接节点并开启系统代理或 TUN 后可在此查看实时流量会话。"
                     : liveError
-                      ? "读取实时连接失败：" + liveError
+                      ? "暂无实时连接数据"
                       : !canRead
                         ? "连接监控已暂停"
                         : live === null
@@ -362,7 +336,6 @@ export default function Connections({ snapshot, refresh }: PageProps) {
               保存会替换相同匹配条件的规则并重载内核，已有连接可能断开。新规则对后续匹配的连接生效。
             </DialogDescription>
           </DialogHeader>
-          {a.error && <p role="alert" className="text-sm text-destructive">{a.error}</p>}
           {menu && <p className="text-sm break-all">当前连接 · {str(menu.host || menu.domain || menu.destination_ip)}</p>}
           {menu && (
             <div className="space-y-3.5">
@@ -385,7 +358,6 @@ export default function Connections({ snapshot, refresh }: PageProps) {
               <Field name="所有出口（含节点、直连与拦截）">
                 <Choice value={target} options={options} onChange={setTarget} disabled={!!disabledReason || a.busy} />
               </Field>
-              {disabledReason && <div className="text-xs text-destructive">{disabledReason}</div>}
             </div>
           )}
           <DialogFooter>
@@ -404,4 +376,3 @@ export default function Connections({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-

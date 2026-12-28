@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react"
+import { lazy } from "react"
 import type { ReactNode } from "react"
 import { ConfirmProvider } from "./management-confirm"
 import { Box, type ManagementPageProps } from "./management/shared"
@@ -57,15 +57,7 @@ export function ManagementPage(props: ManagementPageProps) {
   return (
     <div className="mx-auto min-w-0 max-w-[92rem] space-y-3.5" key={page}>
       <ConfirmProvider>
-        <Suspense
-          fallback={
-            <Box>
-              <p className="text-sm text-muted-foreground">正在加载页面…</p>
-            </Box>
-          }
-        >
-          {node}
-        </Suspense>
+        {node}
       </ConfirmProvider>
     </div>
   )

@@ -8,7 +8,6 @@ import (
 
 	"github.com/vivaui/viva/gfx"
 	"github.com/vivaui/viva/ui"
-	"github.com/vivaui/viva/ui/chart"
 
 	"veyra/internal/api"
 	"veyra/internal/core/builder"
@@ -31,7 +30,7 @@ type Actions struct {
 	NativePending   bool
 }
 
-// State holds search/filter and chart state for 连接监控.
+// State holds search, filter and dialog state for 连接监控.
 type State struct {
 	SearchQuery           string
 	FlatView              bool
@@ -39,8 +38,6 @@ type State struct {
 	AssignmentChoices     []storage.PolicyRule
 	TargetQuery           string
 	AssignmentQuickTarget string
-	TrafficChart          chart.AreaChartView
-	ChartVersion          uint32
 	AssignmentOpen        bool
 	Assignment            storage.PolicyRule
 	AssignmentError       string
@@ -51,16 +48,11 @@ type State struct {
 	NativeAssignment      nativeAssignment
 }
 
-// View renders the Chinese 连接监控 page with 4 KPI cards, live throughput AreaChart,
-// active connections table with real disconnect action, and docked live log stream preview.
+// View renders active connections and the live log preview.
 func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	st := snap.Status
 	if st.CoreExternal && !st.CoreConnectionAvailable {
 		vcomp.SectionCard("连接监控未提供", st.CoreType+" 当前没有已接入的逐连接控制 API；不会显示虚假的零流量或连接数。", t, nil, nil)
-		return
-	}
-	if st.CoreExternal && !st.CoreStatsAvailable {
-		vcomp.SectionCard("流量统计暂不可用", "当前内核未确认统计数据；请检查核心状态。", t, nil, nil)
 		return
 	}
 	if st.CoreExternal {
@@ -71,42 +63,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 		}
 	}
 
-	// 1. Four KPI Cards
-	ui.Row().FillWidth().Gap(12).Children(func() {
-		vcomp.StatCard("实时下载速率", theme.FormatRate(st.DownloadRateBps), "累计下行 "+theme.FormatBytes(st.DownloadBytes), t.ChartDownload, t)
-		vcomp.StatCard("实时上传速率", theme.FormatRate(st.UploadRateBps), "累计上行 "+theme.FormatBytes(st.UploadBytes), t.ChartUpload, t)
-		vcomp.StatCard("当前活跃连接", fmt.Sprintf("%d", st.ActiveConns), fmt.Sprintf("追踪表实时记录 %d 条", len(snap.Connections)), t.Success, t)
-		vcomp.StatCard("会话总流量", theme.FormatBytes(st.DownloadBytes+st.UploadBytes), "本地端口 :"+fmt.Sprintf("%d", st.MixedPort), t.Warning, t)
-	})
-
-	// 2. Live Throughput AreaChart
-	vcomp.SectionCard(
-		"实时吞吐",
-		"",
-		t,
-		func() {
-			ui.Row().Gap(8).Items(ui.Center).Children(func() {
-				vcomp.StatusPill("下载 "+theme.FormatRate(st.DownloadRateBps), t.ChartDownload, t.InfoSoft, true)
-				vcomp.StatusPill("上传 "+theme.FormatRate(st.UploadRateBps), t.ChartUpload, t.VioletSoft, true)
-			})
-		},
-		func() {
-			state.ChartVersion++
-			state.TrafficChart.Chart = chart.AreaChart{
-				Series: []chart.Series{
-					{Key: "dl", Label: "下载 (KB/s)", Color: t.ChartDownload},
-					{Key: "ul", Label: "上传 (KB/s)", Color: t.ChartUpload},
-				},
-				Values:  [][]float32{snap.DownloadSeries, snap.UploadSeries},
-				Curve:   chart.CurveMonotone,
-				Fill:    chart.FillGradient,
-				Version: state.ChartVersion,
-			}
-			chart.View("连接监控吞吐", &state.TrafficChart).FillWidth().Height(150)
-		},
-	)
-
-	// 3. Active Connections Table
+	// Active connections
 	vcomp.SectionCard(
 		"活跃连接",
 		"",
@@ -251,7 +208,7 @@ func View(state *State, snap store.Snapshot, t theme.Tokens, act Actions) {
 	}
 	renderDetail(state, snap, t)
 
-	// 4. Docked Bottom Live Log Stream Preview
+	// Docked Bottom Live Log Stream Preview
 	vcomp.SectionCard(
 		"实时日志流预览",
 		"",

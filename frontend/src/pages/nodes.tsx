@@ -1,26 +1,27 @@
-import { useEffect, useMemo, useState } from "react"
+import { useToast } from "@/components/ui/toast"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
-  ArrowUpDown, Check, ChevronDown, ClipboardPaste, FolderOpen,
-  Gauge, ListFilter, Plus, Search, Server, Upload, X,
+  ArrowUpDown, ChevronDown, ClipboardPaste, FolderOpen,
+  Gauge, ListFilter, LocateFixed, Plus, Search, Server, Upload, X,
 } from "lucide-react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
-import { Progress } from "@/components/ui/progress"
 import { invoke, type Profile, type Snapshot } from "@/bridge"
-import { bytes, rate } from "@/lib/format"
 import { cn } from "@/lib/utils"
+import { Choice } from "./management-form"
 import { NodeBatchBar } from "./nodes/node-batch-bar"
 import { emptyProfile, NodeEditor } from "./nodes/node-editor"
 import { NodeImportDialog } from "./nodes/node-import-dialog"
+import { HomeNodes } from "./nodes/home-nodes"
 import { NodeTable } from "./nodes/node-table"
-import { TrafficChart, useNodeTests, type RunAction } from "./nodes/node-traffic"
+import { useNodeTests, type RunAction } from "./nodes/node-tests"
 
-export { bytes, rate, useNodeTests, type RunAction }
+export { useNodeTests, type RunAction }
 
 export function NodesPage({
+  home,
   snapshot,
   run,
   tests,
@@ -30,6 +31,7 @@ export function NodesPage({
   setSelectedId,
   initialGroup = 0,
 }: {
+  home: boolean
   snapshot: Snapshot
   run: RunAction
   tests: ReturnType<typeof useNodeTests>
@@ -51,10 +53,8 @@ export function NodesPage({
   const [editing, setEditing] = useState<Profile | null>(null)
   const [deleting, setDeleting] = useState<Profile | null>(null)
   const [importOpen, setImportOpen] = useState(false)
-  const [result, setResult] = useState("")
-  const [importWarnings, setImportWarnings] = useState<string[]>([])
-  const [showImportWarnings, setShowImportWarnings] = useState(false)
-  const { checks, checking, testProgress, testNodes } = tests
+  const { show, setError } = useToast()
+  const { checks, checking, testNodes } = tests
 
   const groupProfiles = useMemo(
     () => snapshot.profiles.filter((p) => !group || p.group_id === group),
@@ -96,10 +96,32 @@ export function NodesPage({
   const s = snapshot.status
   const activeRunningId = s.running ? s.active_profile_id : 0
 
+  const table = useRef<HTMLElement>(null)
+  const [locating, setLocating] = useState(false)
+  const locateActive = () => {
+    if (!shown.some((p) => p.id === activeRunningId)) {
+      setGroup(0)
+      setSearch("")
+      setProtocolFilter("all")
+    }
+    setSelectedId(activeRunningId)
+    setLocating(true)
+  }
+
+  useLayoutEffect(() => {
+    if (!locating) return
+    const row = table.current?.querySelector(".active-node")
+    row?.scrollIntoView({ block: "nearest" })
+    row?.querySelector<HTMLButtonElement>(".row-radio")?.focus({ preventScroll: true })
+    setLocating(false)
+  }, [locating])
+
   const setNotice = (message: string, warnings: string[] = []) => {
-    setResult(message)
-    setImportWarnings(warnings)
-    setShowImportWarnings(false)
+    show({
+      kind: warnings.length ? "warning" : "success",
+      body: warnings.length ? <ImportDetails message={message} warnings={warnings} /> : message,
+      persistent: warnings.length > 0,
+    })
   }
 
   const applyImportNotice = (prefix: string, count: number, errors: string[]) => {
@@ -181,25 +203,37 @@ export function NodesPage({
   }
 
   const isPinging = checking.length > 0
-  const percent = testProgress ? Math.floor((100 * testProgress.done) / testProgress.total) : 0
 
   return (
     <div className="nodes-page">
-      <div className="page-heading">
-        <div>
-          <h1>代理节点</h1>
-          <p className="page-subtitle">
-            共 {snapshot.profiles.length} 个节点 · {snapshot.groups.length} 个分组
-          </p>
+      {home ? (
+        <HomeNodes snapshot={snapshot} pending={pending} tests={tests} run={run}
+          selectedId={selectedId} onSelect={setSelectedId} onConnect={connectOrSwitch}
+          onImport={openImport} onPaste={quickClipboardImport} onSubscribe={() => onNavigate("subscriptions")}
+          onCreate={() => setEditing(emptyProfile(snapshot.groups[0]?.id || 0))} />
+      ) : <>
+      <div className="node-library-heading">
+        <h1>代理节点</h1>
+        <div className="group-tabs" role="group" aria-label="节点分组">
+          <button className={cn("group-tab", group === 0 && "active")} aria-pressed={group === 0} onClick={() => setGroup(0)}>
+            全部 <span>{snapshot.profiles.length}</span>
+          </button>
+          {snapshot.groups.map((g) => (
+            <button
+              key={g.id}
+              className={cn("group-tab", group === g.id && "active")}
+              aria-pressed={group === g.id}
+              onClick={() => setGroup(g.id)}
+            >
+              {g.name}
+              <span>{snapshot.profiles.filter((p) => p.group_id === g.id).length}</span>
+            </button>
+          ))}
         </div>
-        <div className="flex gap-2 flex-wrap justify-end">
-          <Button variant="outline" disabled={pending} onClick={() => void quickClipboardImport()}>
+        <div className="node-import-actions">
+          <Button variant="ghost" disabled={pending} onClick={() => void quickClipboardImport()}>
             <ClipboardPaste />
             剪贴板导入
-          </Button>
-          <Button variant="outline" disabled={pending} onClick={() => onNavigate("subscriptions")}>
-            <FolderOpen />
-            订阅管理
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -209,6 +243,9 @@ export function NodesPage({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => onNavigate("subscriptions")}>
+                <FolderOpen /> 订阅管理
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={openImport}>
                 <ClipboardPaste /> 导入链接 / Clash 配置
               </DropdownMenuItem>
@@ -220,68 +257,14 @@ export function NodesPage({
         </div>
       </div>
 
-      <TrafficChart snapshot={snapshot} />
-
-      {result && (
-        <div className={cn("notice", importWarnings.length > 0 && "flex-col items-stretch gap-1.5")}>
-          <div className="flex items-center gap-2 min-w-0 w-full">
-            <Check className="size-4 shrink-0" />
-            <span className="flex-1 min-w-0">{result}</span>
-            {importWarnings.length > 0 && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="shrink-0"
-                onClick={() => setShowImportWarnings((v) => !v)}
-              >
-                {showImportWarnings ? "收起失败详情" : `查看全部 ${importWarnings.length} 条失败详情`}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="size-6 shrink-0"
-              aria-label="关闭提示"
-              onClick={() => setNotice("")}
-            >
-              <X className="size-3.5" />
-            </Button>
-          </div>
-          {showImportWarnings && importWarnings.length > 0 && (
-            <ul className="mt-1 max-h-40 overflow-y-auto space-y-1 border-t border-border/60 pt-2 text-xs text-muted-foreground font-mono">
-              {importWarnings.map((warn, idx) => (
-                <li key={idx} className="break-words">{warn}</li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      <section className="node-table surface">
+      <section className="node-table surface" ref={table} aria-label="节点列表">
         <div className="node-toolbar">
-          <div className="group-tabs">
-            <button className={cn("group-tab", group === 0 && "active")} onClick={() => setGroup(0)}>
-              全部 <span>{snapshot.profiles.length}</span>
-            </button>
-            {snapshot.groups.map((g) => (
-              <button
-                key={g.id}
-                className={cn("group-tab", group === g.id && "active")}
-                onClick={() => setGroup(g.id)}
-              >
-                {g.name}
-                <span>{snapshot.profiles.filter((p) => p.group_id === g.id).length}</span>
-              </button>
-            ))}
-          </div>
           <div className="node-search-row">
-            <div className="relative min-w-0 flex-1 sm:max-w-xs">
+            <div className="node-search">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
               <Input
                 className={cn("pl-9", search && "pr-8")}
-                placeholder="搜索节点名称、服务器或协议…"
+                placeholder="搜索节点、服务器或协议"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 aria-label="搜索节点"
@@ -298,47 +281,43 @@ export function NodesPage({
               )}
             </div>
             {protocols.length > 1 && (
-              <select
-                aria-label="按协议筛选"
-                className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                value={protocolFilter}
-                onChange={(e) => setProtocolFilter(e.target.value)}
-              >
-                <option value="all">全部协议</option>
-                {protocols.map((proto) => (
-                  <option key={proto} value={proto}>
-                    {proto.toUpperCase()}
-                  </option>
-                ))}
-              </select>
+              <div className="w-32">
+                <Choice size="sm" label="按协议筛选" value={protocolFilter} onChange={setProtocolFilter}
+                  options={[{value: "all", label: "全部协议"}, ...protocols.map((proto) => ({value: proto, label: proto.toUpperCase()}))]} />
+              </div>
             )}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!shown.length || isPinging}
-              onClick={() => testNodes(shown.map((p) => p.id))}
-            >
-              <Gauge />
-              {isPinging ? "测速中…" : "测速"}
-            </Button>
-            <Button variant={sort ? "secondary" : "outline"} size="sm" aria-pressed={sort} onClick={() => setSort(!sort)}>
-              <ArrowUpDown /> 延迟排序
-            </Button>
-            <Button
-              variant={batchMode ? "secondary" : "outline"}
-              size="sm"
-              aria-pressed={batchMode}
-              disabled={!snapshot.profiles.length}
-              onClick={() => {
-                setBatchMode((v) => !v)
-                setBatchIds([])
-              }}
-            >
-              {batchMode ? "退出批量" : "批量管理"}
-            </Button>
-            <Badge variant="outline" className="ml-auto">
-              {shown.length} 项
-            </Badge>
+            <div className="node-tools">
+              {!batchMode && snapshot.status_verified && activeRunningId > 0 &&
+                snapshot.profiles.some((p) => p.id === activeRunningId) && (
+                <Button variant="ghost" size="sm" onClick={locateActive} aria-label="定位当前节点" title="定位当前节点">
+                  <LocateFixed /> <span>定位当前</span>
+                </Button>
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!shown.length || isPinging}
+                onClick={() => testNodes(shown.map((p) => p.id))}
+              >
+                <Gauge />
+                {isPinging ? "测速中…" : "测速"}
+              </Button>
+              <Button title="延迟排序" aria-label="延迟排序" variant={sort ? "secondary" : "outline"} size="sm" aria-pressed={sort} onClick={() => setSort(!sort)}>
+                <ArrowUpDown /> <span>延迟排序</span>
+              </Button>
+              <Button
+                variant={batchMode ? "secondary" : "outline"}
+                size="sm"
+                aria-pressed={batchMode}
+                disabled={!snapshot.profiles.length}
+                onClick={() => {
+                  setBatchMode((v) => !v)
+                  setBatchIds([])
+                }}
+              >
+                {batchMode ? "退出批量" : "批量管理"}
+              </Button>
+            </div>
           </div>
         </div>
 
@@ -358,28 +337,6 @@ export function NodesPage({
               setBatchIds([])
             }}
           />
-        )}
-
-        {testProgress && (
-          <div className="test-progress">
-            <div className="test-progress-info">
-              <span className="test-progress-title">
-                {isPinging ? <Gauge aria-hidden /> : <Check aria-hidden />}
-                {testProgress.mode === "tcp" ? "TCP 握手" : "URL 测速"}{!isPinging && "完成"}
-                <strong>{testProgress.done}/{testProgress.total}</strong>
-              </span>
-              <span className="text-success">{testProgress.passed} 通过</span>
-              <span className={testProgress.done > testProgress.passed ? "text-destructive" : undefined}>
-                {testProgress.done - testProgress.passed} 失败
-              </span>
-              <strong className="test-percent">{percent}%</strong>
-            </div>
-            <Progress
-              aria-label="节点测速进度"
-              aria-valuetext={`已完成 ${testProgress.done} 项，共 ${testProgress.total} 项`}
-              value={percent}
-            />
-          </div>
         )}
 
         {!shown.length ? (
@@ -439,21 +396,17 @@ export function NodesPage({
             onDelete={setDeleting}
             onInstallXray={installXray}
             onCopyShareURI={(p, uri) =>
-              void invoke("CopyText", uri).then(() => setNotice(`已复制「${p.name}」分享链接`))
+              void invoke("CopyText", uri).then(() => setNotice(`已复制「${p.name}」分享链接`)).catch(() => setError("复制失败，请检查剪贴板。"))
             }
           />
         )}
 
         <footer className="table-footer">
-          <span>
-            显示 {shown.length} / {snapshot.profiles.length} 个节点 · 双击任意节点可直接连接或切换
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className={cn("status-dot", s.running && "online")} />
-            {s.running ? `当前连接：${s.active_name}` : "本地节点库就绪"}
-          </span>
+          <span>显示 {shown.length} / {snapshot.profiles.length} 个节点</span>
+          {!batchMode && !!shown.length && <span>双击节点即可连接或切换</span>}
         </footer>
       </section>
+      </>}
 
       {editing && (
         <NodeEditor
@@ -507,4 +460,17 @@ export function NodesPage({
       </Dialog>
     </div>
   )
+}
+
+function ImportDetails({message, warnings}: {message: string; warnings: string[]}) {
+  const [expanded, setExpanded] = useState(false)
+  return <>
+    <div>{message}</div>
+    <Button variant="link" size="xs" className="px-0" onClick={() => setExpanded(!expanded)}>
+      {expanded ? "收起失败详情" : "查看全部 " + warnings.length + " 条失败详情"}
+    </Button>
+    {expanded && <ul className="mt-1 space-y-1 border-t pt-2 text-xs text-muted-foreground">
+      {warnings.map((warn, index) => <li key={index}>{warn}</li>)}
+    </ul>}
+  </>
 }

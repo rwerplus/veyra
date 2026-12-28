@@ -21,8 +21,8 @@ var (
 // direct routes. Never classify arbitrary user or corporate direct names as
 // public domestic sites. A global proxy has no matching direct rules.
 type dnsScope struct {
-	allow            []string
-	deny, denySuffix []string
+	allow                       []string
+	deny, denySuffix, denyLists []string
 }
 
 func domainList(x any) []string {
@@ -51,6 +51,23 @@ func domesticScope(routes []any, direct bool) *dnsScope {
 		r, ok := item.(map[string]any)
 		if !ok || r["invert"] == true || r["domain_regex"] != nil || r["domain_keyword"] != nil {
 			return nil
+		}
+		if r["type"] == "logical" {
+			return nil
+		}
+		if lists := domainList(r["rule_set"]); len(lists) > 0 {
+			for _, tag := range lists {
+				if tag == "applications" || strings.HasSuffix(tag, "cidr") {
+					if r["outbound"] != "direct" && tag == "applications" {
+						return nil
+					}
+					continue
+				}
+				if r["outbound"] != "direct" {
+					scope.denyLists = append(scope.denyLists, tag)
+				}
+			}
+			continue
 		}
 		suffixes := domainList(r["domain_suffix"])
 		if r["outbound"] == "direct" && r["action"] == "route" {
@@ -95,6 +112,9 @@ func (s *dnsScope) rule(action map[string]any, addresses bool) map[string]any {
 				except["domain_suffix"] = s.denySuffix
 			}
 			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, except}}
+		}
+		if len(s.denyLists) > 0 {
+			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, map[string]any{"invert": true, "rule_set": s.denyLists}}}
 		}
 	}
 	for key, value := range action {

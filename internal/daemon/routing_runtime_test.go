@@ -35,6 +35,10 @@ type markerListener struct {
 }
 
 func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
+	return markerEndpointWithPayload(t, marker, socks, markerPayload)
+}
+
+func markerEndpointWithPayload(t *testing.T, marker byte, socks bool, want string) *markerListener {
 	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -91,7 +95,7 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 					}
 				}
 				fixture.connected.Add(1)
-				payload := make([]byte, len(markerPayload))
+				payload := make([]byte, len(want))
 				for offset := 0; offset < len(payload); {
 					n, err := c.Read(payload[offset:])
 					fixture.payloadBytes.Add(int64(n))
@@ -100,7 +104,7 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 						return
 					}
 				}
-				if string(payload) != markerPayload {
+				if string(payload) != want {
 					fixture.payloadMismatches.Add(1)
 					return
 				}
@@ -119,6 +123,11 @@ func markerEndpoint(t *testing.T, marker byte, socks bool) *markerListener {
 const markerPayload = "GET /fixture HTTP/1.1\r\nHost: runtime-test.invalid\r\n\r\n"
 
 func routedMarker(t *testing.T, mixedPort int, host string, port int, expected byte) net.Conn {
+	t.Helper()
+	return routedMarkerWithPayload(t, mixedPort, host, port, expected, markerPayload)
+}
+
+func routedMarkerWithPayload(t *testing.T, mixedPort int, host string, port int, expected byte, payload string) net.Conn {
 	t.Helper()
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", mixedPort), 5*time.Second)
 	if err != nil {
@@ -170,7 +179,7 @@ func routedMarker(t *testing.T, mixedPort int, host string, port int, expected b
 	if _, err = io.CopyN(io.Discard, c, int64(n+2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = c.Write([]byte(markerPayload)); err != nil {
+	if _, err = c.Write([]byte(payload)); err != nil {
 		t.Fatal(err)
 	}
 	reply := make([]byte, 1)

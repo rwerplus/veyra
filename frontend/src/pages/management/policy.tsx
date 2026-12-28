@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useToast } from "@/components/ui/toast"
+import { useEffect, useState } from "react"
 import { Plus, Trash2, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,7 +15,7 @@ import {
 } from "../management-form"
 import {
   type PageProps, list, str, rec, clone, errorText,
-  useAction, Notice, Header, Box, TextField, BoolField, PickField, Download, FileJSON, targets,
+  useAction, Header, Box, TextField, BoolField, PickField, Download, FileJSON, targets,
 } from "./shared"
 
 export default function PolicyPage({ snapshot, refresh }: PageProps) {
@@ -35,6 +36,13 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
   const activeGid = str(group?.id)
   const dirty = draft !== null
   const stale = dirty && draft.revision !== p.revision
+  const { show } = useToast()
+  useEffect(() => {
+    if (!stale) return
+    show({kind: "warning", body: "策略已更新，当前草稿无法直接覆盖。", persistent: true,
+      action: {label: "丢弃并重载", run: () => setDraft(null)}})
+    return () => show()
+  }, [stale, show])
   const setGroup = (g: JSONRecord) => setDraft({ ...clone(d), groups: groups.map((x) => (x.id === g.id ? g : x)) })
   const allTargets = targets({ ...s, policy: d }).filter((t) => t.value !== "block" && t.value !== "group:" + activeGid)
   const refs = group
@@ -102,7 +110,6 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
           </>
         }
       />
-      <Notice a={a} />
       <Box title="内置分流 · 节点模式" extra={
         <Button size="sm" variant="outline" disabled={a.busy || stale || dirty}
           onClick={() => void a.run(async () => {
@@ -115,23 +122,15 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
         </Button>
       }>
         <p className="text-xs text-muted-foreground leading-relaxed">
-          添加 8 个手动组和脚本中的 5 条自定义域名规则。可在实时连接中右键指定代理组。
+          「绕过中国大陆」会自动加载应用目录中的本地规则集，可在「路由规则」中查看。载入后添加服务分组和 5 条优先匹配的域名覆写。
           {snapshot.profiles.length > 8
             ? "节点超过 8 个，请自行勾选组成员。"
             : snapshot.profiles.length > 1
               ? "包含现有节点及延迟选优组，保存后可能启动额外的 Xray 进程并定时测速。"
               : "默认使用当前连接的节点。"}
-          完整 DNS、远程规则集、故障转移和负载均衡请用「内核管理 → Mihomo → 内置覆写」。
+          自定义 DNS、故障转移和负载均衡请用「内核管理 → Mihomo → 内置覆写」。
         </p>
       </Box>
-      {stale && (
-        <div role="alert" className="flex items-center justify-between rounded-lg border border-destructive/30 bg-destructive/8 p-3 text-destructive text-sm">
-          <span>策略配置已在其他操作中更新，当前草稿无法直接覆盖。</span>
-          <Button size="sm" variant="outline" onClick={() => setDraft(null)}>
-            丢弃并重载
-          </Button>
-        </div>
-      )}
 
       {showImport && (
         <Box title="JSON 导入 / 导出预览">
@@ -484,4 +483,3 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
     </>
   )
 }
-
