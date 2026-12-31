@@ -1,8 +1,10 @@
 package tun
 
 import (
-	"slices"
+	"strconv"
 	"strings"
+
+	"veyra/internal/core/rulesets"
 )
 
 const (
@@ -12,18 +14,15 @@ const (
 )
 
 var (
-	domesticPrimary   = Resolver{IP: "223.5.5.5", ServerName: "dns.alidns.com", Path: "/dns-query"}
-	domesticAlternate = Resolver{IP: "223.6.6.6", ServerName: "dns.alidns.com", Path: "/dns-query"}
-	remoteAlternate   = Resolver{IP: "1.0.0.1", ServerName: "cloudflare-dns.com", Path: "/dns-query"}
+	domesticPrimary = Resolver{IP: "223.5.5.5", ServerName: "dns.alidns.com", Path: "/dns-query"}
+	remoteAlternate = Resolver{IP: "1.0.0.1", ServerName: "cloudflare-dns.com", Path: "/dns-query"}
 )
 
-// Use the intersection of known domestic suffixes and the actual compiled
-// direct routes. Never classify arbitrary user or corporate direct names as
-// public domestic sites. A global proxy has no matching direct rules.
+// One ordered run of routes that share a resolver. Adjacent matches may
+// be ORed, but collapsing non-adjacent runs would lose first-match priority.
 type dnsScope struct {
-	allow                       []string
-	deny, denySuffix, denyLists []string
-	directLists, listDomains    []string
+	server  string
+	matches []any
 }
 
 func domainList(x any) []string {
@@ -80,99 +79,148 @@ func directDNSOutbounds(outbounds []any) map[string]bool {
 	return direct
 }
 
-func domesticScope(routes, outbounds []any, direct bool) *dnsScope {
-	// Includes the domain suffixes in the embedded "绕过中国大陆" preset.
-	known := []string{"cn", "xn--fiqs8s", "xn--fiqz9s", "qq.com", "baidu.com", "bilibili.com", "aliyun.com", "taobao.com", "jd.com", "alipay.com", "163.com", "weixin.com", "cube.weixinbridge.com", "douyin.com", "zhihu.com"}
-	scope := new(dnsScope)
-	if direct {
-		scope.allow = known
+// A nil condition never matches, an empty condition matches every name.
+// DNS lacks the destination port, resolved IP and reliable application
+// identity. A direct rule must match without those facts. A rule capable of
+// proxying or blocking traffic takes precedence if it could match. Inverting
+// a condition also inverts which of those guarantees is needed.
+func domainCondition(r map[string]any, definite bool) map[string]any {
+	invert := r["invert"] == true
+	c := positiveDomainCondition(r, definite != invert)
+	if !invert {
+		return c
 	}
-	directTags := directDNSOutbounds(outbounds)
-	for _, item := range routes {
-		r, ok := item.(map[string]any)
-		if !ok || r["invert"] == true || r["domain_regex"] != nil || r["domain_keyword"] != nil {
-			return nil
-		}
-		if r["type"] == "logical" {
-			return nil
-		}
-		tag, _ := r["outbound"].(string)
-		isDirect := r["action"] == "route" && directTags[tag]
-		if lists := domainList(r["rule_set"]); len(lists) > 0 {
-			for _, tag := range lists {
-				if tag == "applications" || strings.HasSuffix(tag, "cidr") {
-					if !isDirect && tag == "applications" {
-						return nil
-					}
-					continue
-				}
-				if isDirect && tag == "direct" && len(r) == 3 {
-					scope.directLists = append(scope.directLists, tag)
-				}
-				if !isDirect {
-					scope.denyLists = append(scope.denyLists, tag)
-				}
-			}
-			continue
-		}
-		suffixes := domainList(r["domain_suffix"])
-		if isDirect {
-			// Conditional process/port rules do not authorize an entire suffix.
-			if len(r) == 3 {
-				for _, name := range suffixes {
-					if slices.Contains(known, name) && !slices.Contains(scope.allow, name) {
-						scope.allow = append(scope.allow, name)
-					}
-				}
-			}
-		} else {
-			// Even a more specific proxy, mixed group or block beats domestic DNS.
-			// A DNS query cannot establish which process, destination port
-			// or address a subsequent connection will use.
-			if r["domain"] == nil && len(suffixes) == 0 || r["ip_cidr"] != nil {
-				return nil
-			}
-			scope.deny = append(scope.deny, domainList(r["domain"])...)
-			scope.denySuffix = append(scope.denySuffix, suffixes...)
-		}
+	if c == nil {
+		return map[string]any{}
 	}
-	if len(scope.directLists) != 0 && !direct {
-		scope.listDomains = known
-	}
-	if len(scope.allow) == 0 && len(scope.listDomains) == 0 {
+	if len(c) == 0 {
 		return nil
 	}
-	return scope
+	c["invert"] = true
+	return c
 }
 
-func (s *dnsScope) rule(action map[string]any, addresses bool) map[string]any {
-	match := map[string]any{"inbound": InboundTag}
-	if addresses {
-		match["query_type"] = []string{"A", "AAAA"}
+func positiveDomainCondition(r map[string]any, definite bool) map[string]any {
+	if r["type"] == "logical" {
+		// The builder emits AND for a field match combined with a rule set.
+		var conditions []any
+		children, _ := r["rules"].([]any)
+		for _, child := range children {
+			part, _ := child.(map[string]any)
+			c := domainCondition(part, definite)
+			if c == nil {
+				return nil
+			}
+			if len(c) != 0 {
+				conditions = append(conditions, c)
+			}
+		}
+		if len(conditions) == 0 {
+			return map[string]any{}
+		}
+		return map[string]any{"type": "logical", "mode": "and", "rules": conditions}
 	}
-	if s != nil {
-		if len(s.listDomains) > 0 {
-			eligible := map[string]any{"type": "logical", "mode": "and", "rules": []any{map[string]any{"domain_suffix": s.listDomains}, map[string]any{"rule_set": s.directLists}}}
-			if len(s.allow) > 0 {
-				eligible = map[string]any{"type": "logical", "mode": "or", "rules": []any{map[string]any{"domain_suffix": s.allow}, eligible}}
-			}
-			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, eligible}}
+
+	if definite && (r["port"] != nil || r["process_name"] != nil || r["process_path"] != nil) {
+		return nil
+	}
+	// IP and domain are alternative destination matches in sing-box.
+	if !definite && r["ip_cidr"] != nil {
+		return map[string]any{}
+	}
+	c := map[string]any{}
+	for _, key := range []string{"domain", "domain_suffix", "domain_keyword", "domain_regex"} {
+		if value, ok := r[key]; ok {
+			c[key] = value
+		}
+	}
+	var lists []string
+	for _, tag := range domainList(r["rule_set"]) {
+		if rulesets.DomainList(tag) {
+			lists = append(lists, tag)
+		} else if !definite {
+			return map[string]any{}
+		}
+	}
+	if len(lists) != 0 {
+		c["rule_set"] = lists
+	}
+	if len(c) == 0 && definite {
+		return nil
+	}
+	return c
+}
+
+type dnsPlan struct {
+	scopes        []dnsScope
+	resolveDirect bool
+}
+
+func planDNS(routes, outbounds []any, final string) dnsPlan {
+	direct := directDNSOutbounds(outbounds)
+	plan := dnsPlan{resolveDirect: direct[final]}
+	var scopes []dnsScope
+	add := func(server string, condition map[string]any) {
+		if len(scopes) == 0 || scopes[len(scopes)-1].server != server {
+			scopes = append(scopes, dnsScope{server: server})
+		}
+		last := &scopes[len(scopes)-1]
+		if len(condition) == 0 {
+			last.matches = nil
 		} else {
-			match["domain_suffix"] = s.allow
+			last.matches = append(last.matches, condition)
 		}
-		if len(s.deny)+len(s.denySuffix) > 0 {
-			except := map[string]any{"invert": true}
-			if len(s.deny) > 0 {
-				except["domain"] = s.deny
+	}
+	protectedRemainder := false
+	for _, item := range routes {
+		r, _ := item.(map[string]any)
+		tag, _ := r["outbound"].(string)
+		isDirect := r["action"] == "route" && direct[tag]
+		plan.resolveDirect = plan.resolveDirect || isDirect
+		if protectedRemainder {
+			continue
+		}
+		c := domainCondition(r, isDirect)
+		if c == nil {
+			continue
+		}
+		server := DNSTag
+		if isDirect {
+			server = chinaTag
+			// The private list includes router names and reverse zones.
+			if tags := domainList(r["rule_set"]); len(tags) == 1 && tags[0] == "private" && r["invert"] != true {
+				server = localTag
 			}
-			if len(s.denySuffix) > 0 {
-				except["domain_suffix"] = s.denySuffix
-			}
-			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, except}}
 		}
-		if len(s.denyLists) > 0 {
-			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, map[string]any{"invert": true, "rule_set": s.denyLists}}}
+		add(server, c)
+		if len(c) == 0 {
+			// An unresolved proxy/process condition protects the remainder,
+			// without cancelling earlier, unconditional domain decisions.
+			protectedRemainder = true
 		}
+	}
+	if !protectedRemainder && direct[final] {
+		add(chinaTag, nil)
+	}
+	// The normal Fake-IP / remote DNS fallback covers the trailing run.
+	if n := len(scopes); n != 0 && scopes[n-1].server == DNSTag {
+		scopes = scopes[:n-1]
+	}
+	plan.scopes = scopes
+	return plan
+}
+
+func (s dnsScope) rule(action map[string]any, queries ...string) map[string]any {
+	match := map[string]any{"inbound": InboundTag}
+	if len(queries) > 0 {
+		match["query_type"] = queries
+	}
+	if len(s.matches) > 0 {
+		condition := s.matches[0]
+		if len(s.matches) > 1 {
+			condition = map[string]any{"type": "logical", "mode": "or", "rules": s.matches}
+		}
+		match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, condition}}
 	}
 	for key, value := range action {
 		match[key] = value
@@ -183,19 +231,20 @@ func (s *dnsScope) rule(action map[string]any, addresses bool) map[string]any {
 // sing-box 1.14 starts both tagged evaluations, responds to the first
 // successful address and cancels the other. Negative/empty responses wait for
 // both candidates. Do not retry through a different region or plaintext DNS.
-func raceRules(scope *dnsScope, primary, alternate string) []any {
-	pair := []string{primary, alternate}
+func raceRules(scope dnsScope, alternate string, index int) []any {
+	pair := []string{scope.server, alternate}
+	suffix := "-" + strconv.Itoa(index)
 	var rules []any
 	for _, server := range pair {
-		rules = append(rules, scope.rule(map[string]any{"action": "evaluate", "server": server, "tag": server, "timeout": "5s"}, true))
+		rules = append(rules, scope.rule(map[string]any{"action": "evaluate", "server": server, "tag": server + suffix, "timeout": "5s"}, "A", "AAAA"))
 	}
 	for _, server := range pair {
-		rules = append(rules, map[string]any{"match_response": server, "response_rcode": "NOERROR", "ip_accept_any": true, "action": "respond", "race": true})
+		rules = append(rules, map[string]any{"match_response": server + suffix, "response_rcode": "NOERROR", "ip_accept_any": true, "action": "respond", "race": true})
 	}
 	for _, rcode := range []string{"NOERROR", "NXDOMAIN"} {
 		for _, server := range pair {
-			rules = append(rules, map[string]any{"match_response": server, "response_rcode": rcode, "action": "respond"})
+			rules = append(rules, map[string]any{"match_response": server + suffix, "response_rcode": rcode, "action": "respond"})
 		}
 	}
-	return append(rules, scope.rule(map[string]any{"action": "predefined", "rcode": "SERVFAIL"}, true))
+	return append(rules, scope.rule(map[string]any{"action": "predefined", "rcode": "SERVFAIL"}, "A", "AAAA"))
 }

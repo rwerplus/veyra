@@ -51,6 +51,9 @@ func TestManagedDNSModes(t *testing.T) {
 			if s["type"] != "https" || s["tls"].(map[string]any)["insecure"] != false {
 				t.Fatal("unprotected resolver")
 			}
+			if tag == chinaAltTag && (s["server"] != "doh.pub" || s["domain_resolver"].(map[string]any)["server"] != chinaTag) {
+				t.Fatal("the secondary resolver must use a real, direct encrypted bootstrap")
+			}
 			if (tag == DNSTag || tag == remoteAltTag) != (s["detour"] == "proxy") {
 				t.Fatalf("wrong resolver path %s", tag)
 			}
@@ -63,18 +66,77 @@ func TestManagedDNSModes(t *testing.T) {
 			t.Fatal("changed default DNS")
 		}
 	}
-	if domesticScope(nil, nil, false) != nil {
+	if len(planDNS(nil, nil, "proxy").scopes) != 0 {
 		t.Fatal("global proxy sent queries directly")
 	}
 	original := map[string]any{"final": DNSTag}
-	if err := configureDNS(original, Options{SplitDNS: true}, nil, nil, "proxy"); err != nil || len(original) != 1 {
+	if err := configureDNS(original, Options{SplitDNS: true}, nil, nil, "proxy", "proxy"); err != nil || len(original) != 1 {
 		t.Fatal("split without eligible direct names altered the original resolver")
 	}
-	if domesticScope([]any{
+	if len(planDNS([]any{
 		map[string]any{"process_name": "protected.exe", "action": "route", "outbound": "proxy"},
 		map[string]any{"domain_suffix": "cn", "action": "route", "outbound": "direct"},
-	}, nil, false) != nil {
+	}, nil, "proxy").scopes) != 0 {
 		t.Fatal("process policy was bypassed")
+	}
+}
+
+func TestDNSUsesFinalAndFirstMatch(t *testing.T) {
+	rule := func(target string, suffix string) map[string]any {
+		return map[string]any{"domain_suffix": suffix, "action": "route", "outbound": target}
+	}
+	// A direct default covers every remaining name, not just selected suffixes.
+	all := planDNS(nil, nil, "direct").scopes
+	if len(all) != 1 || all[0].server != chinaTag || len(all[0].matches) != 0 {
+		t.Fatalf("direct default did not cover all names: %v", all)
+	}
+	inverted := rule("direct", "proxy.example")
+	inverted["invert"] = true
+	conditional := rule("direct", "only-at-port.example")
+	conditional["port"] = 443
+	scopes := planDNS([]any{conditional, rule("proxy", "protected.example"), inverted}, nil, "proxy").scopes
+	if len(scopes) != 2 || scopes[0].server != DNSTag || scopes[1].server != chinaTag ||
+		len(scopes[1].matches) != 1 || scopes[1].matches[0].(map[string]any)["invert"] != true {
+		t.Fatalf("unexpected scope order or inverted condition: %v", scopes)
+	}
+	// No earlier domain rule can be bypassed by the final outbound.
+	scopes = planDNS([]any{rule("direct", "sub.site.test"), rule("proxy", "site.test")}, nil, "direct").scopes
+	if len(scopes) != 3 || scopes[0].server != chinaTag || scopes[1].server != DNSTag || scopes[2].server != chinaTag {
+		t.Fatalf("final reordered explicit rules: %v", scopes)
+	}
+}
+
+func TestDeferredDirectResolution(t *testing.T) {
+	doc := decode(t, []byte(embeddedFixture))
+	route := doc["route"].(map[string]any)
+	route["rules"] = append(route["rules"].([]any),
+		map[string]any{"process_name": "local.exe", "action": "route", "outbound": "direct"})
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, split := range []bool{false, true} {
+		opts := DefaultOptions()
+		opts.SplitDNS, opts.FakeIP = split, true
+		built, err := Build(t.Context(), raw, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := decode(t, built)
+		for _, o := range config["outbounds"].([]any) {
+			out := o.(map[string]any)
+			r, _ := out["domain_resolver"].(map[string]any)
+			if (r["server"] == chinaTag) != (split && out["tag"] == "direct") {
+				t.Fatalf("wrong resolver on %s with split DNS %t", out["tag"], split)
+			}
+		}
+		// A process-only condition cannot be used to send a client's DNS
+		// queries to the direct resolver before we see the connection.
+		for _, item := range config["dns"].(map[string]any)["rules"].([]any) {
+			if item.(map[string]any)["server"] == chinaTag {
+				t.Fatal("process-only direct route admitted a DNS query")
+			}
+		}
 	}
 }
 
@@ -104,7 +166,7 @@ func TestParallelDNSRouting(t *testing.T) {
 		}
 		handler := dns.HandlerFunc(func(w dns.ResponseWriter, q *dns.Msg) {
 			name := q.Question[0].Name
-			domestic := name == "news.cn." || name == "www.qq.com." || name == "failure.cn."
+			domestic := name == "unrelated.example." || name == "news.cn." || name == "www.qq.com." || name == "failure.cn."
 			if tag == BootstrapTag || domestic != (tag == chinaTag || tag == chinaAltTag) {
 				crossed.Store(true)
 			}
@@ -181,7 +243,7 @@ func TestParallelDNSRouting(t *testing.T) {
 	query("parallel.example", "192.0.2.10", 0)
 	query("only.cn", "192.0.2.10", 0)
 	query("sub.skip.cn", "192.0.2.10", 0)
-	query("unrelated.example", "192.0.2.10", 0)
+	query("unrelated.example", "192.0.2.20", 0)
 	query("notqq.com", "192.0.2.10", 0)
 	query("negative.example", "", dns.RcodeNameError)
 	query("partial.example", "192.0.2.10", 0)

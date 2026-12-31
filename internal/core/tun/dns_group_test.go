@@ -51,12 +51,12 @@ func TestDirectDNSOutbounds(t *testing.T) {
 		map[string]any{"domain_suffix": "qq.com", "action": "route", "outbound": "nested"},
 		map[string]any{"rule_set": "applications", "action": "route", "outbound": "Custom"},
 	}
-	if scope := domesticScope(routes, outbounds, false); scope == nil || !reflect.DeepEqual(scope.allow, []string{"qq.com"}) {
+	if scopes := planDNS(routes, outbounds, "proxy").scopes; len(scopes) != 1 || scopes[0].server != chinaTag {
 		t.Fatal("nested direct-only group did not authorize its suffix")
 	}
 	routes[1].(map[string]any)["outbound"] = "nested-mixed"
-	if domesticScope(routes, outbounds, false) != nil {
-		t.Fatal("process list with a selectable proxy must remain protected")
+	if scopes := planDNS(routes, outbounds, "direct").scopes; len(scopes) != 1 || len(scopes[0].matches) != 1 {
+		t.Fatal("later process list must protect the final outbound without cancelling the earlier suffix")
 	}
 }
 
@@ -65,17 +65,29 @@ func TestDirectDNSOutbounds(t *testing.T) {
 func TestGroupedPresetSplitDNS(t *testing.T) {
 	ctx := include.Context(t.Context())
 	dir := t.TempDir()
+	library, err := rulesets.Bootstrap(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	base, err := builder.Build(builder.BuildInput{
 		Profile:        &storage.Profile{Protocol: "socks", Address: "192.0.2.1", Port: 1080, ConfigJSON: "{}"},
 		Settings:       storage.DefaultSettings(),
 		RoutingProfile: &storage.RoutingProfile{Name: "绕过中国大陆", IsPreset: true, FinalOutbound: "proxy"},
-		RuleSets:       &rulesets.Collection{Directory: dir},
+		RuleSets:       library,
+		RoutingRules: []storage.RoutingRule{
+			{Name: "显式直连", Enabled: true, Action: "direct", ConditionsJSON: `{"domains":["exception.proxy.example"]}`},
+			{Name: "端口代理", Enabled: true, Action: "proxy", ConditionsJSON: `{"domain_suffixes":["secure.example"],"ports":[8443]}`},
+			{Name: "指定条件直连", Enabled: true, Action: "direct", ConditionsJSON: `{"domain_keywords":["asset-"],"rule_sets":["proxy"]}`},
+			{Name: "正则直连", Enabled: true, Action: "direct", ConditionsJSON: `{"domain_regexes":["^files[0-9]+[.]test$"]}`},
+		},
 		Policy: storage.PolicyDocument{
+			Steam: map[string]string{"steam-download": "proxy", "steam-store": "direct"},
 			Groups: []storage.PolicyGroup{
 				{ID: "velora-direct", Name: "直连", Type: "selector", Outbounds: []string{"direct"}},
 				{ID: "velora-choice", Name: "选择", Type: "selector", Outbounds: []string{"direct", "proxy"}},
 			},
 			Rules: []storage.PolicyRule{
+				{Kind: "domain", Value: "only.custom.example", Target: "group:velora-direct"},
 				{Kind: "domain", Value: "via-proxy.qq.com", Target: "group:velora-choice"},
 				{Kind: "domain_suffix", Value: "blocked.qq.com", Target: "block"},
 			},
@@ -93,6 +105,12 @@ func TestGroupedPresetSplitDNS(t *testing.T) {
 	original, got := decode(t, base), decode(t, raw)
 	before := original["route"].(map[string]any)["rules"].([]any)
 	after := got["route"].(map[string]any)["rules"].([]any)
+	for _, item := range original["outbounds"].([]any) {
+		out := item.(map[string]any)
+		if out["tag"] == "direct" {
+			out["domain_resolver"] = map[string]any{"server": chinaTag}
+		}
+	}
 	if !reflect.DeepEqual(before[1:], after[3:]) || !reflect.DeepEqual(original["outbounds"], got["outbounds"]) {
 		t.Fatal("DNS analysis changed the connection rules or group membership")
 	}
@@ -100,12 +118,12 @@ func TestGroupedPresetSplitDNS(t *testing.T) {
 	// Stand in for the provider lists and encrypted upstreams with local data.
 	var lists []any
 	for _, provider := range rulesets.Providers() {
-		rule := map[string]any{"domain": "unrelated.example"}
+		rule := map[string]any{"domain": provider.Tag + ".invalid"}
 		switch provider.Tag {
 		case "direct":
-			rule = map[string]any{"domain_suffix": []string{"qq.com", "qq-web.cdn-go.cn"}}
+			rule = map[string]any{"domain_suffix": []string{"qq.com", "qq-web.cdn-go.cn", "douyinstatic.com", "douyinvod.com", "douyinpic.com", "steamcontent.com", "secure.example", "plain.example", "proxy.example"}}
 		case "proxy":
-			rule = map[string]any{"domain": "proxy-list.cn"}
+			rule = map[string]any{"domain_suffix": []string{"proxy-list.cn", "proxy.example", "steampowered.com"}}
 		}
 		lists = append(lists, map[string]any{"type": "inline", "tag": provider.Tag, "rules": []any{rule}})
 	}
@@ -122,6 +140,10 @@ func TestGroupedPresetSplitDNS(t *testing.T) {
 			fake["predefined"] = map[string]string{
 				"wx.mail.qq.com": "192.0.2.4", "res.wx.qq.com": "192.0.2.5", "qq-web.cdn-go.cn": "192.0.2.6",
 				"via-proxy.qq.com": "192.0.2.7", "blocked.qq.com": "192.0.2.8", "proxy-list.cn": "192.0.2.9",
+				"lf-douyin-pc-web.douyinstatic.com": "192.0.2.10", "p3.douyinpic.com": "192.0.2.11", "v26-web.douyinvod.com": "192.0.2.12",
+				"only.custom.example": "192.0.2.13", "exception.proxy.example": "192.0.2.14",
+				"store.steampowered.com": "192.0.2.15", "assets.plain.example": "192.0.2.16",
+				"asset-01.proxy.example": "192.0.2.17", "files123.test": "192.0.2.18",
 			}
 		}
 		servers[i] = fake
@@ -145,6 +167,11 @@ func TestGroupedPresetSplitDNS(t *testing.T) {
 	router := service.FromContext[adapter.DNSRouter](ctx)
 	for _, tc := range []struct{ host, want string }{
 		{"wx.mail.qq.com", "192.0.2.4/32"}, {"res.wx.qq.com", "192.0.2.5/32"}, {"qq-web.cdn-go.cn", "192.0.2.6/32"},
+		{"lf-douyin-pc-web.douyinstatic.com", "192.0.2.10/32"}, {"p3.douyinpic.com", "192.0.2.11/32"}, {"v26-web.douyinvod.com", "192.0.2.12/32"},
+		{"only.custom.example", "192.0.2.13/32"}, {"exception.proxy.example", "192.0.2.14/32"}, {"other.proxy.example", fakeIPv4},
+		{"store.steampowered.com", "192.0.2.15/32"}, {"cache.steamcontent.com", fakeIPv4},
+		{"assets.plain.example", "192.0.2.16/32"}, {"www.secure.example", fakeIPv4},
+		{"asset-01.proxy.example", "192.0.2.17/32"}, {"asset-01.other.example", fakeIPv4}, {"files123.test", "192.0.2.18/32"},
 		{"via-proxy.qq.com", fakeIPv4}, {"blocked.qq.com", fakeIPv4}, {"proxy-list.cn", fakeIPv4}, {"other.example", fakeIPv4},
 	} {
 		req, cancel := context.WithTimeout(adapter.WithContext(ctx, &adapter.InboundContext{Inbound: InboundTag}), 3*time.Second)

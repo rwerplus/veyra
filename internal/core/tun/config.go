@@ -296,7 +296,8 @@ func Build(ctx context.Context, raw []byte, opts Options) ([]byte, error) {
 	}
 	dns := map[string]any{"servers": servers, "final": DNSTag, "reverse_mapping": true}
 	if opts.FakeIP || opts.ParallelDNS || opts.SplitDNS {
-		if err := configureDNS(dns, opts, rules[1:], out, detour); err != nil {
+		final, _ := route["final"].(string)
+		if err := configureDNS(dns, opts, rules[1:], out, final, detour); err != nil {
 			return nil, err
 		}
 	}

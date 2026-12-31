@@ -266,7 +266,7 @@ export function NetworkBar({
           />
         </div>
 
-        <div className="access-control" data-active={verified && s.tun_enabled} title={splitInactive ? "当前模式或规则无法确认国内直连，已停用分流解析。请检查进程、网段覆写和代理组。" : `${tunHint} · ${snapshot.settings.tun_stack}`}>
+        <div className="access-control" data-active={verified && s.tun_enabled} title={splitInactive ? "当前方案没有可确定的直连域名或直连兜底。请检查路由模式、规则优先级和代理组。" : `${tunHint} · ${snapshot.settings.tun_stack}`}>
           <div className="access-icon">
             <Shield />
           </div>

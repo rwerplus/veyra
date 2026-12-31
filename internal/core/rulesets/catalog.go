@@ -53,6 +53,12 @@ func Known(tag string) bool {
 var domainPattern = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
 var processPattern = regexp.MustCompile(`^[A-Za-z0-9_.% -]+$`)
 
+// DomainList reports whether this provider is compiled exclusively from
+// domains. Process and CIDR lists cannot be evaluated from a DNS name.
+func DomainList(tag string) bool {
+	return Known(tag) && tag != "applications" && !strings.HasSuffix(tag, "cidr")
+}
+
 // A release may quote a plain scalar with either YAML delimiter. Do not
 // interpret escapes, tags or aliases. The field-specific validators below
 // reject nested, mismatched and escaped delimiters.

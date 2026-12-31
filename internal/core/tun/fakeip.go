@@ -16,12 +16,12 @@ const (
 // Keep the real DoH transport as both final and default_domain_resolver.
 // In particular, a proxy endpoint or outbound dial must never resolve to a
 // synthetic address. No additional OS listener is needed.
-func configureDNS(dns map[string]any, opts Options, routes, outbounds []any, detour string) error {
-	var scope *dnsScope
+func configureDNS(dns map[string]any, opts Options, routes, outbounds []any, final, detour string) error {
+	var plan dnsPlan
 	if opts.SplitDNS {
-		scope = domesticScope(routes, outbounds, opts.DirectDNS)
+		plan = planDNS(routes, outbounds, final)
 	}
-	if !opts.FakeIP && !opts.ParallelDNS && scope == nil {
+	if !opts.FakeIP && !opts.ParallelDNS && !plan.resolveDirect {
 		return nil
 	}
 	if opts.FakeIP && (netip.MustParsePrefix(fakeIPv4).Overlaps(opts.Spec.IPv4) || netip.MustParsePrefix(fakeIPv6).Overlaps(opts.Spec.IPv6)) {
@@ -49,24 +49,48 @@ func configureDNS(dns map[string]any, opts Options, routes, outbounds []any, det
 		map[string]any{"inbound": InboundTag, "domain_suffix": suffixes, "action": "route", "server": localTag},
 		map[string]any{"inbound": InboundTag, "domain_suffix": []string{"msftconnecttest.com", "msftncsi.com"}, "action": "route", "server": DNSTag},
 	}
-	if scope != nil {
+	if plan.resolveDirect {
+		// A process or port can select direct only after a connection arrives.
+		// Resolve the restored Fake-IP name at that point, on direct only.
+		for _, item := range outbounds {
+			outbound := item.(map[string]any)
+			if outbound["tag"] == "direct" {
+				outbound["domain_resolver"] = map[string]any{"server": chinaTag}
+			}
+		}
 		servers = append(servers, dnsServer(chinaTag, domesticPrimary, ""))
 		if opts.ParallelDNS {
-			servers = append(servers, dnsServer(chinaAltTag, domesticAlternate, ""))
-			rules = append(rules, raceRules(scope, chinaTag, chinaAltTag)...)
+			// DNSPod publishes a hostname, not a stable address. Resolve that
+			// hostname through the pinned domestic DoH, never through Fake-IP.
+			servers = append(servers, map[string]any{
+				"type": "https", "tag": chinaAltTag, "server": "doh.pub", "server_port": 443, "path": "/dns-query",
+				"domain_resolver": map[string]any{"server": chinaTag},
+				"tls":             map[string]any{"enabled": true, "server_name": "doh.pub", "insecure": false},
+			})
 		}
-		// Non-address queries stay with the matching resolver family.
-		rules = append(rules, scope.rule(map[string]any{"action": "route", "server": chinaTag}, false))
 	}
 	if opts.FakeIP {
 		servers = append(servers, map[string]any{"type": "fakeip", "tag": fakeTag, "inet4_range": fakeIPv4, "inet6_range": fakeIPv6})
-		// FakeIP maps A/AAAA and returns empty HTTPS/SVCB responses so
-		// address hints cannot bypass the mapping. Keep OS cache lifetime
-		// short because a complete disconnect ends the private mapping cache.
-		rules = append(rules, map[string]any{"inbound": InboundTag, "query_type": []string{"A", "AAAA", "HTTPS", "SVCB"}, "action": "route", "server": fakeTag, "rewrite_ttl": 1})
 	} else if opts.ParallelDNS {
 		servers = append(servers, dnsServer(remoteAltTag, remoteAlternate, detour))
-		rules = append(rules, raceRules(nil, DNSTag, remoteAltTag)...)
+	}
+	// End every matching run, including non-address queries, before considering
+	// later rules. A proxy override must not fall through to a direct suffix.
+	for i, scope := range append(plan.scopes, dnsScope{server: DNSTag}) {
+		switch {
+		case scope.server == DNSTag && opts.FakeIP:
+			// Empty HTTPS/SVCB answers prevent address hints bypassing Fake-IP.
+			rules = append(rules, scope.rule(map[string]any{"action": "route", "server": fakeTag, "rewrite_ttl": 1}, "A", "AAAA", "HTTPS", "SVCB"))
+		case opts.ParallelDNS && scope.server != localTag:
+			alternate := remoteAltTag
+			if scope.server == chinaTag {
+				alternate = chinaAltTag
+			}
+			rules = append(rules, raceRules(scope, alternate, i)...)
+		}
+		if i < len(plan.scopes) {
+			rules = append(rules, scope.rule(map[string]any{"action": "route", "server": scope.server}))
+		}
 	}
 	dns["servers"], dns["rules"] = servers, rules
 	return nil

@@ -74,8 +74,8 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
   const dnsLocked = s.status_verified !== true || !!status.tun_enabled || (!!status.tun_state && status.tun_state !== "off")
   const fakeIP = d.tun_fake_ip === true
   const tuning = [
-    ["tun_split_dns", "国内 DNS 分流", "仅将直连规则命中的 .cn 及常见国内站点交给阿里 DoH 直连解析。全局代理模式不分流。"],
-    ["tun_parallel_dns", "DNS 并发择优", "真实地址查询同时请求同组的两个加密 DNS，采用先返回的有效地址。会增加查询次数。"],
+    ["tun_split_dns", "国内 DNS 分流", "按路由顺序匹配域名。直连使用国内加密 DNS。代理在开启 Fake-IP 时使用虚拟地址。"],
+    ["tun_parallel_dns", "DNS 并发择优", "并发查询同组的两个加密 DNS，采用先返回的有效地址。国内组使用阿里和腾讯。"],
     ["tun_auto_mtu", "自动调整 MTU", "根据启动前的出口网卡估算数据包大小。无法判断时使用默认值 1400。"],
   ] as const
   const defaultTUNName = str(rec(s.capabilities).default_tun_name)
@@ -276,8 +276,8 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                 </div>
                 <p id="tun-dns-hint" className="text-xs text-muted-foreground">
                   {fakeIP
-                    ? "对普通域名返回虚拟地址。局域网名称、系统和网卡的 DNS 后缀、本机 hosts 域名自动使用真实地址。"
-                    : "默认使用真实 IP。开启后，内置 TUN 会为普通域名分配虚拟地址，方便按域名分流。"}
+                    ? "局域网名称、本机 hosts 和本地 DNS 后缀使用真实地址。开启国内 DNS 分流后，确定直连的域名也使用真实地址。"
+                    : "开启后，内置 TUN 会为普通域名分配虚拟地址。启用国内 DNS 分流时，确定直连的域名仍返回真实地址。"}
                 </p>
               </div>
               <Switch
