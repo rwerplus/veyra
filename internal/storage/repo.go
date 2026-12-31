@@ -147,7 +147,14 @@ func legacyRoutingSeeds(rid int64) []*RoutingRule {
 }
 
 func UserRoutingRules(rules []RoutingRule) []RoutingRule {
-	out := make([]RoutingRule, 0, len(rules))
+	user, _ := SplitRoutingRules(rules)
+	return user
+}
+
+// SplitRoutingRules separates unedited legacy presets so that built-in service
+// rules can precede broad suffixes (such as .cn) even without a rule library.
+func SplitRoutingRules(rules []RoutingRule) (user, legacy []RoutingRule) {
+	user = make([]RoutingRule, 0, len(rules))
 	seeds := legacyRoutingSeeds(0)
 	for _, r := range rules {
 		if r.ID >= 1 && r.ID <= int64(len(seeds)) && r.RoutingProfileID == 1 {
@@ -155,12 +162,13 @@ func UserRoutingRules(rules []RoutingRule) []RoutingRule {
 			seed.ID = r.ID
 			seed.RoutingProfileID = r.RoutingProfileID
 			if r == seed {
+				legacy = append(legacy, r)
 				continue
 			}
 		}
-		out = append(out, r)
+		user = append(user, r)
 	}
-	return out
+	return user, legacy
 }
 
 func (r *Repository) seedDefaults(ctx context.Context) error {

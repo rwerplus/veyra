@@ -59,7 +59,14 @@ export interface PolicyGroup {
   tolerance?:number; idle_timeout?:string;
 }
 export interface PolicyRule { kind:string; value:string; target:string }
-export interface PolicyDocument { revision:number; groups:PolicyGroup[]; rules:PolicyRule[]; default_target?:string }
+export type SteamExit = "direct" | "proxy"
+export interface SteamGroup {
+  id:string; name:string; default_outbound:SteamExit; domain_suffixes:string[]; domains?:string[]
+}
+export interface PolicyDocument {
+  revision:number; groups:PolicyGroup[]; rules:PolicyRule[]; default_target?:string
+  steam?:Record<string,SteamExit>
+}
 export interface ActiveConnection {
   id:string; network:string; host:string; domain?:string; destination_ip?:string;
   process_path?:string; process_name?:string; inbound:string; outbound:string; rule:string;
@@ -70,7 +77,7 @@ export interface WARPResult {endpoint:string;latency_ms:number;reachable:boolean
 export interface ServiceResult {name:string;url:string;category:string;status:string;latency_ms:number;detail:string}
 export interface Snapshot {
   app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean;auto_start?:boolean; default_tun_name:string; resuming_tun_profile?:number};
-  status:RuntimeStatus; settings:Settings; policy:PolicyDocument;
+  status:RuntimeStatus; settings:Settings; policy:PolicyDocument; steam_groups?:SteamGroup[];
   groups:Group[]; profiles:Profile[]; routing_profiles:RoutingProfile[]; routing_rules:RoutingRule[];
   connections:ActiveConnection[]; warp_results:WARPResult[]; service_results:ServiceResult[];
   logs:LogEntry[]; visible:boolean; last_error:string;

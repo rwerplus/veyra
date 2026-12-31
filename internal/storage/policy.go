@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 )
 
 const policySettingsKey = "proxy_policy_v1"
@@ -36,14 +37,16 @@ type PolicyRule struct {
 // PolicyDocument is a separately persisted, revisioned local overlay. Rules
 // are prepended in explicit order, without rewriting subscription contents.
 type PolicyDocument struct {
-	Revision      int64         `json:"revision"`
-	Groups        []PolicyGroup `json:"groups"`
-	Rules         []PolicyRule  `json:"rules"`
-	DefaultTarget string        `json:"default_target,omitempty"`
+	Revision      int64             `json:"revision"`
+	Groups        []PolicyGroup     `json:"groups"`
+	Rules         []PolicyRule      `json:"rules"`
+	Steam         map[string]string `json:"steam,omitempty"`
+	DefaultTarget string            `json:"default_target,omitempty"`
 }
 
 func (p PolicyDocument) Clone() PolicyDocument {
 	out := p
+	out.Steam = maps.Clone(p.Steam)
 	out.Groups = append([]PolicyGroup{}, p.Groups...)
 	for i := range out.Groups {
 		out.Groups[i].Members = append([]int64{}, p.Groups[i].Members...)

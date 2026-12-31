@@ -139,7 +139,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
     <>
       <Header
         title="路由规则"
-        subtitle="白名单依次匹配代理组覆写、自定义规则和本地规则集，未命中走代理。点击规则集可查看条目。"
+        subtitle="依次匹配代理组覆写、自定义规则、Steam 分流和通用规则集，未命中走代理。可在「代理组与覆写」切换 Steam 出口。"
         extra={
           <>
             {allRules.length > 0 && (

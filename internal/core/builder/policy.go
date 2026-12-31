@@ -54,6 +54,9 @@ func TargetFromConnection(raw string) (storage.PolicyRule, error) {
 // than silently sending a group rule to the global node.
 func ValidatePolicy(p storage.PolicyDocument, profiles []storage.Profile) (storage.PolicyDocument, error) {
 	p = p.Clone()
+	if err := validateSteamChoices(p.Steam); err != nil {
+		return p, err
+	}
 	nodes := map[int64]storage.Profile{}
 	for _, n := range profiles {
 		nodes[n.ID] = n

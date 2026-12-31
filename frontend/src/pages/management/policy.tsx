@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { invoke } from "@/bridge"
 import { cn } from "@/lib/utils"
 import { builtinPolicy } from "../builtin-policy"
+import { SteamRouting } from "./steam-routing"
 import { useConfirm } from "../management-confirm"
 import {
   type JSONValue, type JSONRecord, asList,
@@ -110,6 +111,10 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
           </>
         }
       />
+      {!!snapshot.steam_groups?.length && (
+        <SteamRouting groups={snapshot.steam_groups} choices={rec(d.steam)} disabled={a.busy || stale}
+          onChange={(id, value) => setDraft({ ...clone(d), steam: { ...rec(d.steam), [id]: value } })} />
+      )}
       <Box title="内置分流 · 节点模式" extra={
         <Button size="sm" variant="outline" disabled={a.busy || stale || dirty}
           onClick={() => void a.run(async () => {

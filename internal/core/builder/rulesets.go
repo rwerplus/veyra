@@ -27,9 +27,6 @@ func ProviderTarget(p rulesets.Provider, policy storage.PolicyDocument) string {
 }
 
 func RoutingLists(rp *storage.RoutingProfile, rules []storage.RoutingRule, policy storage.PolicyDocument, lists *rulesets.Collection) ([]storage.RoutingRule, error) {
-	if PresetLists(rp) && lists != nil {
-		rules = storage.UserRoutingRules(rules)
-	}
 	if !IsRuleMode(rp) {
 		return nil, nil
 	}
@@ -47,10 +44,21 @@ func RoutingLists(rp *storage.RoutingProfile, rules []storage.RoutingRule, polic
 			}
 		}
 	}
-	if lists == nil || !PresetLists(rp) {
+	if !PresetLists(rp) {
 		return rules, nil
 	}
-	result := append([]storage.RoutingRule(nil), rules...)
+	if err := validateSteamChoices(policy.Steam); err != nil {
+		return nil, err
+	}
+	result, legacy := storage.SplitRoutingRules(rules)
+	for _, g := range SteamGroups() {
+		cond, _ := json.Marshal(storage.RoutingConditions{Domains: g.Domains, DomainSuffixes: g.DomainSuffixes})
+		action := nonEmpty(policy.Steam[g.ID], g.DefaultOutbound)
+		result = append(result, storage.RoutingRule{Enabled: true, Name: g.Name, ConditionsJSON: string(cond), Action: action})
+	}
+	if lists == nil {
+		return append(result, legacy...), nil
+	}
 	for _, p := range rulesets.Providers() {
 		if p.Tag == "private" {
 			local, _ := json.Marshal(storage.RoutingConditions{Domains: []string{"clash.razord.top", "yacd.haishan.me"}})

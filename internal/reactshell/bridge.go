@@ -36,6 +36,7 @@ type Snapshot struct {
 	Status          api.RuntimeStatus        `json:"status"`
 	Settings        storage.GlobalSettings   `json:"settings"`
 	Policy          storage.PolicyDocument   `json:"policy"`
+	SteamGroups     []builder.SteamGroup     `json:"steam_groups"`
 	Groups          []storage.Group          `json:"groups"`
 	Profiles        []storage.Profile        `json:"profiles"`
 	RoutingProfiles []storage.RoutingProfile `json:"routing_profiles"`
@@ -164,7 +165,7 @@ func (b *Bridge) Snapshot() Snapshot {
 	summarizeProfiles(s.Profiles)
 	return Snapshot{
 		Status: s.Status, Settings: publicSettings(s.Settings), Policy: s.Policy, Groups: s.Groups, Profiles: s.Profiles,
-		RoutingProfiles: s.RoutingProfiles, RoutingRules: s.RoutingRules, Connections: s.Connections,
+		SteamGroups: builder.SteamGroups(), RoutingProfiles: s.RoutingProfiles, RoutingRules: s.RoutingRules, Connections: s.Connections,
 		WARPResults: s.WARPResults, ServiceResults: s.ServiceResults, Logs: s.Logs,
 		Visible: s.Visible, LastError: s.LastError, StatusVerified: fresh, StatusError: statusError, AppVersion: b.version, Capabilities: caps,
 	}

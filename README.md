@@ -40,7 +40,23 @@ Velora 原名 Veyra。升级前请从托盘退出旧版。新版沿用原有数�
 
 ## 本地规则库
 
-内嵌 sing-box 在「绕过中国大陆」模式下依次匹配广告域名过滤、代理组覆写、自定义路由规则和 11 个 [Loyalsoldier 白名单规则集](https://github.com/Loyalsoldier/clash-rules#readme)。未命中走代理。旧版未修改的四条示例规则退出匹配，手写规则保持优先。全局代理和直连模式跳过这些规则集，独立内核继续使用各自的原生配置。
+内嵌 sing-box 在「绕过中国大陆」模式下依次匹配广告域名过滤、代理组覆写、自定义路由规则、Steam 分流和 11 个 [Loyalsoldier 白名单规则集](https://github.com/Loyalsoldier/clash-rules#readme)。未命中走代理。旧版未修改的四条示例规则退出匹配，手写规则保持优先。全局代理和直连模式跳过这些规则集，独立内核继续使用各自的原生配置。
+
+### Steam 分流
+
+进入「路由策略 → 代理组与覆写」可分别选择直连或代理，点击分组名称可查看完整域名列表。三个分组随程序提供，默认生效，无需导入 JSON 或载入其他分流模板。修改后点击「保存覆写」，运行中的规则模式会重载内核。
+
+| 匹配顺序 | 分组 | 默认出口 | 匹配示例 |
+| --- | --- | --- | --- |
+| 1 | Steam 客户端连接 | 直连 | `steamserver.net`、`cm.steampowered.com` 及其子域名 |
+| 2 | Steam 游戏下载 | 直连 | `steamcontent.com`、`steampipe.akamaized.net` 及国内下载 CDN |
+| 3 | Steam 商店与社区 | 代理 | `store.steampowered.com`、`steamcommunity.com`、`steamstatic.com` |
+
+按域名分流。只有 IP 且未识别出域名的连接继续匹配后续规则。可在「路由策略 → 路由规则」输入实际域名检查命中结果。已有的 `steam.exe` 进程覆写或手动导入的 Steam 域名覆写优先，使用内置分组前请检查是否冲突。
+
+域名归类参考 [blackmatrix7 的 SteamCN](https://github.com/blackmatrix7/ios_rule_script/blob/master/rule/Clash/SteamCN/SteamCN.yaml)、[Steam](https://github.com/blackmatrix7/ios_rule_script/blob/master/rule/Clash/Steam/Steam.yaml) 和 [JohnYinl 的 SteamDL](https://github.com/JohnYinl/clash-rules)。Velora 的分组和优先级由 [steam.go](internal/core/builder/steam.go) 统一定义，随版本更新。
+
+### 通用规则集
 
 后台优先读取可执行文件旁的 `rulesets/loyalsoldier/current.json`。首次启动或缓存损坏时，直接从程序内置的 11 份完整 YAML 生成 sing-box SRS 文件，校验后再开放连接。单独复制可执行文件也能离线启动。应用目录无法建立规则库时改用用户数据目录下的 `rulesets/loyalsoldier`。实际目录和版本来源显示在「路由策略 → 路由规则」。
 

@@ -894,6 +894,53 @@ test("hidden window pauses UI polling and restores the live page without changin
  expect((await calls()).filter((name:string) => !["Snapshot","WindowIsMaximised","ListLiveConnections"].includes(name))).toEqual([])
 })
 
+test("Steam groups have independent exits, inspectable domains and a shared policy draft",async({page},info)=>{
+ const s=routingFixture()
+ s.steam_groups=[
+  {id:"steam-session",name:"Steam 客户端连接",default_outbound:"direct",domain_suffixes:["steamserver.net","cm.steampowered.com"]},
+  {id:"steam-download",name:"Steam 游戏下载",default_outbound:"direct",domain_suffixes:["steamcontent.com"],domains:["xz.pphimalayanrt.com"]},
+  {id:"steam-store",name:"Steam 商店与社区",default_outbound:"proxy",domain_suffixes:["steampowered.com","steamcommunity.com"]},
+ ]
+ s.policy.rules=[{kind:"domain",value:"custom.example",target:"direct"}]
+ await page.setViewportSize({width:1220,height:820})
+ await setup(page,s)
+ await page.getByRole("button",{name:"路由策略",exact:true}).click()
+ const choice=(group:string,exit:string)=>page.getByRole("group",{name:group,exact:true}).getByRole("button",{name:exit,exact:true})
+ const session="Steam 客户端连接",download="Steam 游戏下载",store="Steam 商店与社区"
+ const save=page.getByRole("button",{name:"保存覆写",exact:true})
+ await expect(choice(session,"直连")).toHaveAttribute("aria-pressed","true")
+ await expect(choice(download,"直连")).toHaveAttribute("aria-pressed","true")
+ await expect(choice(store,"代理")).toHaveAttribute("aria-pressed","true")
+ await expect(save).toBeDisabled()
+ await page.screenshot({path:info.outputPath("steam-groups.png"),animations:"disabled"})
+ await page.getByRole("button",{name:"查看Steam 游戏下载域名"}).click()
+ const dialog=page.getByRole("dialog")
+ await expect(dialog.getByText("xz.pphimalayanrt.com")).toBeVisible()
+ await expect(dialog.getByText("完整域名",{exact:true})).toBeVisible()
+ await page.keyboard.press("Escape")
+ await choice(download,"代理").click()
+ await expect(choice(session,"直连")).toHaveAttribute("aria-pressed","true")
+ await expect(choice(store,"代理")).toHaveAttribute("aria-pressed","true")
+ await page.getByRole("button",{name:"放弃更改"}).click()
+ await expect(choice(download,"直连")).toHaveAttribute("aria-pressed","true")
+ await choice(session,"代理").click()
+ await choice(store,"直连").click()
+ await save.click()
+ const policy=()=>page.evaluate(()=>(window as any).__veyraQA.snapshot.policy)
+ await expect.poll(async()=>(await policy()).revision).toBe(2)
+ expect((await policy()).steam).toEqual({"steam-session":"proxy","steam-store":"direct"})
+ expect((await policy()).rules).toEqual(s.policy.rules)
+ await page.getByRole("button",{name:"路由规则",exact:true}).click()
+ await page.getByRole("button",{name:"代理组与覆写",exact:true}).click()
+ await expect(choice(session,"代理")).toHaveAttribute("aria-pressed","true")
+ await expect(choice(store,"直连")).toHaveAttribute("aria-pressed","true")
+ await expect(choice(download,"直连")).toHaveAttribute("aria-pressed","true")
+ await page.getByRole("button",{name:"载入内置分流"}).click()
+ await save.click()
+ await expect.poll(async()=>(await policy()).revision).toBe(3)
+ expect((await policy()).steam).toEqual({"steam-session":"proxy","steam-store":"direct"})
+})
+
 test("embedded preset keeps manual rules and offers groups on right click",async({page},info)=>{
  const s=routingFixture()
  s.policy.rules=[{kind:"domain_suffix",value:"gstatic.com",target:"direct"}]
