@@ -121,6 +121,16 @@ func assertWininetSnapshot(t *testing.T, f *fakeWininetKey, want windowsSnapshot
 
 var testWindowsConfig = Config{Enabled: true, Host: "127.0.0.1", Port: 2080, Bypass: []string{"localhost"}}
 
+func TestWindowsProxyResumePreservesExternalOwner(t *testing.T) {
+	original := windowsSnapshot{Enable: fakeDWord(1), Server: fakeStr("192.0.2.1:3128")}
+	f := newFakeWininet(original)
+	m := fakeWindowsManager(f)
+	if err := m.ApplyIfDisabled(testWindowsConfig); err == nil || len(f.writes) != 0 || m.Current().Enabled {
+		t.Fatal("another program's proxy must not be replaced after TUN")
+	}
+	assertWininetSnapshot(t, f, original)
+}
+
 func TestWindowsRecoverAtEveryRegistryWrite(t *testing.T) {
 	for i := 1; i <= 6; i++ {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {

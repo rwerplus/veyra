@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { RefreshCw } from "lucide-react"
+import { FolderOpen, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
@@ -57,6 +57,7 @@ export default function Cores({ snapshot, refresh }: PageProps) {
   }, [])
   const req = () => ({ kind, version, config, expected_revision: revision })
   const versions = list(catalog.versions).filter(v => v.kind === kind)
+  const installedPath = str(versions.find(v => v.version === version)?.path)
   const embedded = str(catalog.embedded_version) || (!status.core_external && str(status.core_version)) || "读取中…"
   const nodeRunning = !!status.running && !status.core_external
   const activeNative = !!status.running && !!status.core_external
@@ -146,6 +147,13 @@ export default function Cores({ snapshot, refresh }: PageProps) {
             </div>
           </Field>
         </div>
+        {installedPath && (
+          <div className="flex min-w-0 items-start gap-2 text-xs text-muted-foreground">
+            <FolderOpen className="size-4 shrink-0" aria-hidden="true" />
+            <span className="shrink-0">内核位置</span>
+            <code className="min-w-0 select-text break-all">{installedPath}</code>
+          </div>
+        )}
         {!!release.version && (
           <div className="flex flex-wrap gap-3 items-center justify-between rounded-lg border bg-muted/30 px-3.5 py-2.5">
             <span className="text-sm font-medium">
@@ -278,7 +286,7 @@ export default function Cores({ snapshot, refresh }: PageProps) {
               <>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   内置 Loyalsoldier 脚本会替换 DNS、14 个代理组和 21 条规则，切换为规则模式。
-                  校验和启动会联网获取地理数据。13 个规则集使用系统网络从 jsDelivr 直连下载。预览包含节点凭据，请勿分享。
+                  校验和启动会联网获取地理数据。11 个白名单规则集使用系统网络从 jsDelivr 直连下载。预览包含节点凭据，请勿分享。
                   预览后写回草稿，校验并保存后使用。订阅变化后可手动重新套用。
                 </p>
                 {!config.trim() && (

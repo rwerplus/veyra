@@ -51,7 +51,7 @@ type desktopTray interface {
 	Close()
 }
 
-func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) error {
+func RunGUI(ctx context.Context, client *api.Client, version, dataDir string, owned bool) error {
 	if client == nil {
 		return errors.New("本机 IPC 客户端未初始化")
 	}
@@ -63,6 +63,10 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 		return err
 	}
 	b := newBridge(ctx, client, version, dataDir)
+	if owned {
+		b.restartTUN = requestTUNRestart
+
+	}
 	b.start()
 	var closeOnce sync.Once
 	closeBridge := func() { closeOnce.Do(b.close) }
@@ -168,10 +172,50 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 						_, _ = wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{Type: wruntime.ErrorDialog, Title: "Velora", Message: err.Error()})
 					}
 				}
+				askRestart := func(action string, id int64) {
+					message := "重启后将连接所选节点并启用 TUN。"
+					if action == "preselect" {
+						message = "重启后只预选 TUN，连接节点时生效。"
+					} else if action == "enable" {
+						message = "重启会短暂断开网络，随后将重连当前节点并启用 TUN。"
+					}
+					show()
+					answer, err := wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{
+						Type: wruntime.QuestionDialog, Title: "以管理员身份重启 Velora 后台？",
+						Message: "仅网络后台申请管理员权限，窗口保持普通权限。" + message + "TUN 会接管系统路由和 DNS。是否继续？",
+						Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+					})
+					if err != nil {
+						report(err)
+					} else if answer == "Yes" {
+						report(b.RestartForTUN(action, id))
+					}
+				}
 				if !initial.Settings.DisableTray {
 					t := startDesktopTray(b.ctx, dataDir, trayCallbacks{
 						Show: show, Quit: func() { quitting.Store(true); wruntime.Quit(wctx) },
-						Toggle: func() { _, err := b.ToggleConnection(); report(err) },
+						Toggle: func() {
+							s, err := b.GetStatus()
+							if err != nil {
+								report(err)
+								return
+							}
+							if checked, idle := s.TUNSelection(); idle && checked && s.WindowsTUNAccess == "standard" {
+								snap := b.store.Snapshot()
+								id := snap.Settings.ActiveProfileID
+								if id <= 0 && len(snap.Profiles) > 0 {
+									id = snap.Profiles[0].ID
+								}
+								if id <= 0 {
+									report(errors.New("当前没有可用节点"))
+									return
+								}
+								askRestart("connect", id)
+								return
+							}
+							_, err = b.ToggleConnection()
+							report(err)
+						},
 						SystemProxy: func() {
 							s, err := b.GetStatus()
 							if err != nil {
@@ -179,7 +223,28 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 								return
 							}
 							next := !s.SystemProxy
-							report(b.SetProxyMode(api.ProxyModeReq{SystemProxy: &next}))
+							req := api.ProxyModeReq{SystemProxy: &next}
+							if next && s.TUNState == "restore_failed" {
+								report(errors.New("请先完成 TUN 路由恢复"))
+								return
+							}
+							if next && s.TUNEnabled && s.WindowsTUNAccess != "" {
+								show()
+								answer, err := wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{
+									Type: wruntime.QuestionDialog, Title: "仍要开启系统代理？",
+									Message: "TUN 已接管网络。再开启系统代理可能导致微软商店等应用无法连接本机代理。是否继续？",
+									Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
+								})
+								if err != nil {
+									report(err)
+									return
+								}
+								if answer != "Yes" {
+									return
+								}
+								req.ConfirmTUNProxy = true
+							}
+							report(b.SetProxyMode(req))
 						},
 						TUN: func() {
 							s, err := b.GetStatus()
@@ -190,20 +255,28 @@ func RunGUI(ctx context.Context, client *api.Client, version, dataDir string) er
 							checked, preselect := s.TUNSelection()
 							next := !checked && s.TUNState != "restore_failed"
 							if next {
+								if s.WindowsTUNAccess == "standard" {
+									if preselect {
+										askRestart("preselect", 0)
+									} else {
+										askRestart("enable", s.ActiveProfileID)
+									}
+									return
+								}
 								message := "TUN 将接管本机路由和 DNS，需要系统网络权限，切换可能暂时中断网络。以后连接节点时也会启用 TUN。"
 								if preselect {
 									message = "现在只保存选择。以后连接节点时，TUN 将接管本机路由和 DNS，需要系统网络权限。"
 								}
 								answer, dialogErr := wruntime.MessageDialog(wctx, wruntime.MessageDialogOptions{
 									Type: wruntime.QuestionDialog, Title: "启用 TUN 模式",
-									Message: message + "不提供系统断网保护，不会自动提权。确定启用？",
-									Buttons: []string{"启用 TUN", "取消"}, DefaultButton: "取消", CancelButton: "取消",
+									Message: message + "不提供系统断网保护。确定启用？",
+									Buttons: []string{"Yes", "No"}, DefaultButton: "No", CancelButton: "No",
 								})
 								if dialogErr != nil {
 									report(dialogErr)
 									return
 								}
-								if answer != "启用 TUN" {
+								if answer != "Yes" {
 									return
 								}
 							}

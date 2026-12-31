@@ -12,7 +12,7 @@ func main() {
 	if len(os.Args) != 2 {
 		log.Fatal("usage: velora-icon output.ico")
 	}
-	b, e := assets.ICO("fast", false)
+	b, e := assets.AppICO("fast")
 	if e != nil {
 		log.Fatal(e)
 	}

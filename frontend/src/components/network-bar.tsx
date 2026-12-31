@@ -3,6 +3,7 @@ import { ArrowRightLeft, Cpu, Monitor, Power, Radio, Shield, PowerCircle } from 
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
+import { useTUNRestart } from "@/components/tun-restart"
 import { invoke, type Snapshot } from "@/bridge"
 import type { RunAction } from "@/pages/nodes"
 import { protocolLabel } from "@/pages/nodes/node-tests"
@@ -40,7 +41,7 @@ export function CoreStatus({ snapshot }: { snapshot: Snapshot | null }) {
 
 export function NetworkBar({
   snapshot,
-  pending,
+  pending: activeAction,
   run,
   selectedId,
 }: {
@@ -50,13 +51,17 @@ export function NetworkBar({
   selectedId: number
 }) {
   const s = snapshot.status
+  const resuming = snapshot.capabilities.resuming_tun_profile
+  const pending = !!activeAction || !!resuming
   const verified = snapshot.status_verified === true
+  const restart = useTUNRestart(snapshot, run, pending)
   const [tunConfirm, setTunConfirm] = useState<"preselect" | "enable" | null>(null)
+  const [proxyConfirm, setProxyConfirm] = useState(false)
   const [modePending, setModePending] = useState("")
   const hasNodes = snapshot.profiles.length > 0
   const canConnect = verified && (s.running || s.core_external || (hasNodes && s.tun_state !== "restore_failed"))
   const selected =
-    snapshot.profiles.find((p) => p.id === selectedId) ||
+    snapshot.profiles.find((p) => p.id === (resuming || selectedId)) ||
     snapshot.profiles.find((p) => p.id === snapshot.settings.active_profile_id) ||
     snapshot.profiles[0]
   const canSwitchSelected =
@@ -77,14 +82,17 @@ export function NetworkBar({
           )?.id === route
       )?.key
 
-  const systemReason = !verified ? "状态待核实" : !s.running && !s.system_proxy
-    ? snapshot.settings.auto_set_system_proxy ? "连接节点时自动开启" : "连接节点后可开启"
-    : null
+  const windows = !!s.windows_tun_access
   const needsAdmin = s.windows_tun_access === "standard"
   const preselect = verified && !s.running && !s.core_external && !s.tun_enabled && (!s.tun_state || s.tun_state === "off")
   const tunChecked = verified && (preselect ? !!s.tun_on_connect : s.tun_enabled)
+  const systemReason = !verified ? "状态待核实" : !s.running && !s.system_proxy
+    ? windows && tunChecked ? "连接时优先使用 TUN"
+      : snapshot.settings.auto_set_system_proxy ? "连接节点时自动开启" : "连接节点后可开启"
+    : null
+  const setSystemProxy = (next: boolean, confirmed = false) =>
+    void run("切换系统代理", () => invoke("SetProxyMode", { system_proxy: next, ...(confirmed ? { confirm_tun_proxy: true } : {}) }))
   const confirmingPreference = tunConfirm === "preselect"
-  const explainAdmin = needsAdmin && !confirmingPreference
   const tunReason = (() => {
     if (!verified) return "状态待核实"
     if (s.tun_state === "restore_failed") return "路由恢复未确认"
@@ -117,10 +125,12 @@ export function NetworkBar({
     }
   }
 
-  const connect = () =>
+  const connect = () => {
+    if (restart.beforeConnect(selected?.id || 0)) return
     void run(s.running || s.core_external ? "断开连接" : "连接节点", () =>
       s.running || s.core_external ? invoke("StopCore") : invoke("StartProfile", selected?.id || 0)
     )
+  }
 
   const switchNode = () => {
     if (!selected) return
@@ -137,15 +147,17 @@ export function NetworkBar({
 
   const tunName = snapshot.capabilities.default_tun_name ? snapshot.settings.tun_interface_name : ""
   const tunDNS = snapshot.settings.tun_fake_ip ? "Fake-IP" : "真实 IP"
+  const splitInactive = s.tun_enabled && snapshot.settings.tun_split_dns && s.tun_split_active === false
   const tunHint = (() => {
     if (tunReason) return tunReason
+    if (splitInactive) return "已接管 · 国内 DNS 分流未生效"
     if (s.tun_enabled) return `${tunDNS} · 已接管 ${tunName || "虚拟网卡"}`
     if (preselect) {
       if (!tunChecked) return "可在连接前预选"
       if (snapshot.settings.allow_lan) return "已预选 · 需关闭局域网共享"
       return needsAdmin ? "已预选 · 需管理员权限" : "已预选 · 连接时启用"
     }
-    return needsAdmin ? "需要管理员权限 · 查看说明" : "未开启"
+    return needsAdmin ? "开启时请求管理员权限" : "未开启"
   })()
   const running = verified && s.running
   const nodeName = !verified ? "状态待核实" : running
@@ -180,9 +192,9 @@ export function NetworkBar({
             aria-label={s.running || s.core_external ? "断开" : "连接"} onClick={connect}>
             <Power aria-hidden />
           </button>
-          <div className="connection-state">{status}</div>
+          <div className="connection-state">{resuming ? "正在启用 TUN" : status}</div>
           <div className="connection-detail-row" title={s.connectivity_detail}>
-            {running ? <>
+            {resuming ? "已重启，正在验证节点连接和路由" : running ? <>
               <span className={cn(localOnly && "local-only")}>{access}</span>
               {!failed && <span>{s.connectivity_state === "verified"
                 ? "检测目标可达 · " + (s.connectivity_latency_ms || 0) + " ms" : "远端连通性未检测"}</span>}
@@ -243,20 +255,18 @@ export function NetworkBar({
           </div>
           <div className="access-text">
             <label htmlFor="system-proxy">系统代理</label>
-            <small>{systemReason || (s.system_proxy ? `已开启 · 端口 ${s.mixed_port}` : "未开启")}</small>
+            <small>{systemReason || (s.system_proxy ? `已开启 · 端口 ${s.mixed_port}` : windows && s.tun_enabled ? "已由 TUN 接管" : "未开启")}</small>
           </div>
           <Switch
             id="system-proxy"
             aria-label="系统代理"
             checked={verified && s.system_proxy}
             disabled={!!pending || !!systemReason}
-            onCheckedChange={(next) =>
-              void run("切换系统代理", () => invoke("SetProxyMode", { system_proxy: next }))
-            }
+            onCheckedChange={(next) => next && windows && s.tun_enabled ? setProxyConfirm(true) : setSystemProxy(next)}
           />
         </div>
 
-        <div className="access-control" data-active={verified && s.tun_enabled} title={`${tunHint} · ${snapshot.settings.tun_stack}`}>
+        <div className="access-control" data-active={verified && s.tun_enabled} title={splitInactive ? "当前模式或规则无法确认国内直连，已停用分流解析。请检查进程、网段覆写和代理组。" : `${tunHint} · ${snapshot.settings.tun_stack}`}>
           <div className="access-icon">
             <Shield />
           </div>
@@ -277,7 +287,12 @@ export function NetworkBar({
               aria-describedby="tun-hint"
               checked={tunChecked}
               disabled={!!pending || !!tunReason}
-              onCheckedChange={(next) => next ? setTunConfirm(preselect ? "preselect" : "enable") : applyTun(false)}
+              onCheckedChange={next => {
+                if (!next) return applyTun(false)
+                const action = preselect ? "preselect" : "enable"
+                if (needsAdmin) restart.ask({ action, id: preselect ? 0 : s.active_profile_id })
+                else setTunConfirm(action)
+              }}
             />
           )}
         </div>
@@ -293,35 +308,49 @@ export function NetworkBar({
         </div>
       </section>
 
+      <Dialog open={proxyConfirm && verified && s.running && s.tun_enabled && !s.system_proxy} onOpenChange={setProxyConfirm}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>同时开启系统代理？</DialogTitle>
+            <DialogDescription>
+              TUN 已接管网络。微软商店等应用可能无法访问本机代理，建议只使用 TUN。
+              如果某个应用必须使用系统代理，可以继续开启。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setProxyConfirm(false)}>取消</Button>
+            <Button disabled={!!pending} onClick={() => { setProxyConfirm(false); setSystemProxy(true, true) }}>仍然开启</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {restart.dialog}
       <Dialog open={tunConfirm !== null} onOpenChange={(open) => { if (!open) setTunConfirm(null) }}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>{confirmingPreference ? "预选 TUN 模式" : explainAdmin ? "开启 TUN 需要管理员权限" : "启用 TUN 模式"}</DialogTitle>
+            <DialogTitle>{confirmingPreference ? "预选 TUN 模式" : "启用 TUN 模式"}</DialogTitle>
             <DialogDescription>
-              {!explainAdmin && <>
-                {confirmingPreference
-                  ? "现在只保存选择。以后连接节点时，TUN 将接管系统路由和 DNS。"
-                  : <>将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由和 DNS。以后连接节点时也会启用 TUN。</>}
-                当前使用{tunDNS}模式。关闭开关即可取消。
-              </>}
-              {s.windows_tun_access && "Velora 已内置 Wintun，启用前请关闭其他软件的 TUN。"}
-              {needsAdmin && "请从托盘退出 Velora，右键 velora.exe，选择「以管理员身份运行」。只用系统代理时无需管理员权限。"}
+              {confirmingPreference
+                ? "现在只保存选择。以后连接节点时，TUN 将接管系统路由和 DNS。"
+                : <>将创建虚拟网卡{tunName && `「${tunName}」`}，接管系统路由和 DNS。以后连接节点时也会启用 TUN。</>}
+              当前使用{tunDNS}模式。关闭开关即可取消。
+              {windows && "为兼容微软商店，TUN 生效后会暂停 Velora 的系统代理。"}
+              {windows && "Velora 已内置 Wintun，启用前请关闭其他软件的 TUN。"}
               {!s.windows_tun_access && "请确认已授予系统网络权限。"}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="outline" onClick={() => setTunConfirm(null)}>
-              {explainAdmin ? "知道了" : "取消"}
+              取消
             </Button>
-            {!explainAdmin && <Button
-              disabled={!!pending || !!tunReason || tunChecked || preselect !== confirmingPreference}
+            <Button
+              disabled={needsAdmin || !!pending || !!tunReason || tunChecked || preselect !== confirmingPreference}
               onClick={() => {
                 setTunConfirm(null)
                 applyTun(true)
               }}
             >
               {confirmingPreference ? "确认预选" : "确认启用"}
-            </Button>}
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

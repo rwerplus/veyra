@@ -22,15 +22,15 @@ export function builtinPolicy(p: PolicyDocument, profiles: Profile[]): PolicyDoc
     return "group:" + key
   }
   const auto = nodes.length > 1 ? [add("test", "延迟选优", nodes, true)] : []
-  const choice = add("choice", "节点选择", ["proxy", ...auto, ...nodes, "direct"])
-  const direct = add("direct", "全局直连", ["direct", choice, ...auto, ...nodes])
+  const choice = add("choice", "节点选择", ["proxy", ...auto, ...nodes])
+  const direct = add("direct", "全局直连", ["direct"])
   const via = [choice, ...auto, direct, ...nodes]
   add("google", "谷歌服务", via)
   add("media", "国外媒体", via)
   add("telegram", "电报消息", via)
   add("microsoft", "微软服务", [direct, choice, ...auto, ...nodes])
-  add("apple", "苹果服务", via)
-  const rest = add("rest", "漏网之鱼", via)
+  add("apple", "苹果服务", [direct, choice, ...auto, ...nodes])
+  const rest = add("rest", "漏网之鱼", [choice, ...auto, ...nodes])
   const append = (kind: string, value: string) => {
     if (!rules.some((r) => r.kind === kind && r.value.toLowerCase() === value)) {
       const rule: PolicyRule = { kind, value, target: choice }

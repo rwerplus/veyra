@@ -12,5 +12,5 @@ React desktop builds embed the production React interface in Wails/WebView. The 
 
 ## Desktop rule data and icons
 
-- [Loyalsoldier/clash-rules](https://github.com/Loyalsoldier/clash-rules) is distributed under [GPL-3.0](https://github.com/Loyalsoldier/clash-rules/blob/master/LICENSE). The portable build includes the release payloads as YAML and corresponding sing-box binaries compiled by Velora. The local manifest records both SHA-256 digests. Compilation code is in `internal/core/rulesets`. The bundled GPL text is included in the consolidated licenses.
+- [Loyalsoldier/clash-rules](https://github.com/Loyalsoldier/clash-rules) is distributed under [GPL-3.0](https://github.com/Loyalsoldier/clash-rules/blob/master/LICENSE). Velora embeds the unmodified YAML release payloads in `internal/core/rulesets/snapshot.zip` and compiles them into local sing-box binaries on first use. The local manifest records both SHA-256 digests. The packing tool is `scripts/pack-rules.go` and the compilation code is in `internal/core/rulesets`. The bundled GPL text is included in the consolidated licenses.
 - [flag-icons](https://github.com/lipis/flag-icons) supplies local region flags under the MIT license.

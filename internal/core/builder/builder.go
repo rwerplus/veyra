@@ -74,18 +74,16 @@ func Build(in BuildInput) ([]byte, error) {
 	routeObj := buildRoute(in, baseRules)
 	routeObj["find_process"] = true
 	outbounds := []any{proxyOutbound, map[string]any{"type": "direct", "tag": "direct"}}
-	if !isDirectMode(in.RoutingProfile) {
+	if IsRuleMode(in.RoutingProfile) {
 		extra, overrides, err := compilePolicy(in.Policy, in.PolicyProfiles)
 		if err != nil {
 			return nil, err
 		}
 		outbounds = append(outbounds, extra...)
-		if IsRuleMode(in.RoutingProfile) {
-			base := routeObj["rules"].([]any)
-			routeObj["rules"] = append(append([]any{base[0]}, overrides...), base[1:]...)
-		}
-		if in.Policy.DefaultTarget != "" {
-			routeObj["final"] = resolvePolicyTag(in.Policy, in.Policy.DefaultTarget)
+		base := routeObj["rules"].([]any)
+		routeObj["rules"] = append(append([]any{base[0]}, overrides...), base[1:]...)
+		if target := FinalTarget(in.RoutingProfile, in.Policy); target != "" {
+			routeObj["final"] = resolvePolicyTag(in.Policy, target)
 		}
 	}
 
@@ -414,7 +412,7 @@ func buildRoute(in BuildInput, rules []storage.RoutingRule) map[string]any {
 	rp := in.RoutingProfile
 	used := map[string]bool{}
 	finalOutbound := "proxy"
-	if rp != nil && rp.FinalOutbound != "" {
+	if rp != nil && rp.FinalOutbound != "" && (!rp.IsPreset || isDirectMode(rp)) {
 		if rp.FinalOutbound == "direct" || rp.FinalOutbound == "proxy" {
 			finalOutbound = rp.FinalOutbound
 		}
@@ -433,31 +431,7 @@ func buildRoute(in BuildInput, rules []storage.RoutingRule) map[string]any {
 		if err != nil {
 			continue
 		}
-		entry := map[string]any{}
-		if len(cond.Domains) > 0 {
-			entry["domain"] = cond.Domains
-		}
-		if len(cond.DomainSuffixes) > 0 {
-			entry["domain_suffix"] = cond.DomainSuffixes
-		}
-		if len(cond.DomainKeywords) > 0 {
-			entry["domain_keyword"] = cond.DomainKeywords
-		}
-		if len(cond.DomainRegexes) > 0 {
-			entry["domain_regex"] = cond.DomainRegexes
-		}
-		if len(cond.IPCIDRs) > 0 {
-			entry["ip_cidr"] = cond.IPCIDRs
-		}
-		if len(cond.Ports) > 0 {
-			entry["port"] = cond.Ports
-		}
-		if len(cond.ProcessNames) > 0 {
-			entry["process_name"] = cond.ProcessNames
-		}
-		if len(cond.ProcessPaths) > 0 {
-			entry["process_path"] = cond.ProcessPaths
-		}
+		entry := conditionFields(cond)
 		if len(cond.RuleSets) > 0 {
 			for _, tag := range cond.RuleSets {
 				used[tag] = true
@@ -503,4 +477,33 @@ func nonEmpty(v, fallback string) string {
 		return fallback
 	}
 	return v
+}
+
+func conditionFields(cond storage.RoutingConditions) map[string]any {
+	entry := map[string]any{}
+	if len(cond.Domains) > 0 {
+		entry["domain"] = cond.Domains
+	}
+	if len(cond.DomainSuffixes) > 0 {
+		entry["domain_suffix"] = cond.DomainSuffixes
+	}
+	if len(cond.DomainKeywords) > 0 {
+		entry["domain_keyword"] = cond.DomainKeywords
+	}
+	if len(cond.DomainRegexes) > 0 {
+		entry["domain_regex"] = cond.DomainRegexes
+	}
+	if len(cond.IPCIDRs) > 0 {
+		entry["ip_cidr"] = cond.IPCIDRs
+	}
+	if len(cond.Ports) > 0 {
+		entry["port"] = cond.Ports
+	}
+	if len(cond.ProcessNames) > 0 {
+		entry["process_name"] = cond.ProcessNames
+	}
+	if len(cond.ProcessPaths) > 0 {
+		entry["process_path"] = cond.ProcessPaths
+	}
+	return entry
 }

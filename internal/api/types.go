@@ -15,6 +15,7 @@ type RuleSetStatus struct {
 	Updated   int64         `json:"updated"`
 	Updating  bool          `json:"updating"`
 	Applied   bool          `json:"applied"`
+	Bundled   bool          `json:"bundled,omitempty"`
 	Error     string        `json:"error,omitempty"`
 	Lists     []RuleSetInfo `json:"lists"`
 }
@@ -25,42 +26,45 @@ type RuleSetPage struct {
 }
 
 type RuntimeStatus struct {
-	RuleSets *RuleSetStatus `json:"rule_sets,omitempty"`
-	Running                 bool   `json:"running"`
- ConnectivityState string `json:"connectivity_state"`
- ConnectivityCheckedAt int64 `json:"connectivity_checked_at"`
- ConnectivityLatencyMs int `json:"connectivity_latency_ms"`
- ConnectivityDetail string `json:"connectivity_detail"`
-	ActiveProfileID         int64  `json:"active_profile_id"`
-	ActiveName              string `json:"active_name"`
-	ActiveProtocol          string `json:"active_protocol"`
-	ActiveAddress           string `json:"active_address"`
-	ActiveLatencyMs         int    `json:"active_latency_ms"`
-	ActiveRoutingID         int64  `json:"active_routing_id"`
-	RoutingName             string `json:"routing_name"`
-	SystemProxy             bool   `json:"system_proxy"`
-	TUNEnabled              bool   `json:"tun_enabled"`
-	TUNOnConnect            bool   `json:"tun_on_connect"`
-	WindowsTUNAccess        string `json:"windows_tun_access,omitempty"`
-	XrayTUNBlock            string `json:"xray_tun_block,omitempty"`
-	TUNState                string `json:"tun_state"`
-	KillSwitch              bool   `json:"kill_switch"`
-	AllowLAN                bool   `json:"allow_lan"`
-	MixedPort               int    `json:"mixed_port"`
-	CoreType                string `json:"core_type"`
-	TransportCore           string `json:"transport_core,omitempty"`
-	CoreVersion             string `json:"core_version"`
-	CoreExternal            bool   `json:"core_external"`
-	CoreMode                string `json:"core_mode"`
-	CoreModesAvailable      bool   `json:"core_modes_available"`
-	CoreStatsAvailable      bool   `json:"core_stats_available"`
-	CoreConnectionAvailable bool   `json:"core_connection_available"`
-	StartedAt               int64  `json:"started_at"`
-	UploadBytes             int64  `json:"upload_bytes"`
-	DownloadBytes           int64  `json:"download_bytes"`
-	UploadRateBps           int64  `json:"upload_rate_bps"`
-	DownloadRateBps         int64  `json:"download_rate_bps"`
-	ActiveConns             int64  `json:"active_conns"`
+	TUNWorker               bool           `json:"tun_worker,omitempty"`
+	AppBuild                string         `json:"app_build,omitempty"`
+	TUNSplitActive          bool           `json:"tun_split_active"`
+	RuleSets                *RuleSetStatus `json:"rule_sets,omitempty"`
+	Running                 bool           `json:"running"`
+	ConnectivityState       string         `json:"connectivity_state"`
+	ConnectivityCheckedAt   int64          `json:"connectivity_checked_at"`
+	ConnectivityLatencyMs   int            `json:"connectivity_latency_ms"`
+	ConnectivityDetail      string         `json:"connectivity_detail"`
+	ActiveProfileID         int64          `json:"active_profile_id"`
+	ActiveName              string         `json:"active_name"`
+	ActiveProtocol          string         `json:"active_protocol"`
+	ActiveAddress           string         `json:"active_address"`
+	ActiveLatencyMs         int            `json:"active_latency_ms"`
+	ActiveRoutingID         int64          `json:"active_routing_id"`
+	RoutingName             string         `json:"routing_name"`
+	SystemProxy             bool           `json:"system_proxy"`
+	TUNEnabled              bool           `json:"tun_enabled"`
+	TUNOnConnect            bool           `json:"tun_on_connect"`
+	WindowsTUNAccess        string         `json:"windows_tun_access,omitempty"`
+	XrayTUNBlock            string         `json:"xray_tun_block,omitempty"`
+	TUNState                string         `json:"tun_state"`
+	KillSwitch              bool           `json:"kill_switch"`
+	AllowLAN                bool           `json:"allow_lan"`
+	MixedPort               int            `json:"mixed_port"`
+	CoreType                string         `json:"core_type"`
+	TransportCore           string         `json:"transport_core,omitempty"`
+	CoreVersion             string         `json:"core_version"`
+	CoreExternal            bool           `json:"core_external"`
+	CoreMode                string         `json:"core_mode"`
+	CoreModesAvailable      bool           `json:"core_modes_available"`
+	CoreStatsAvailable      bool           `json:"core_stats_available"`
+	CoreConnectionAvailable bool           `json:"core_connection_available"`
+	StartedAt               int64          `json:"started_at"`
+	UploadBytes             int64          `json:"upload_bytes"`
+	DownloadBytes           int64          `json:"download_bytes"`
+	UploadRateBps           int64          `json:"upload_rate_bps"`
+	DownloadRateBps         int64          `json:"download_rate_bps"`
+	ActiveConns             int64          `json:"active_conns"`
 }
 
 // TUNSelection returns the switch value and whether it edits a future connection.
@@ -80,11 +84,12 @@ type StartProfileReq struct {
 }
 
 type ProxyModeReq struct {
-	SystemProxy  *bool `json:"system_proxy,omitempty"`
-	TUNEnabled   *bool `json:"tun_enabled,omitempty"`
-	TUNOnConnect *bool `json:"tun_on_connect,omitempty"`
-	KillSwitch   *bool `json:"kill_switch,omitempty"`
-	AllowLAN     *bool `json:"allow_lan,omitempty"`
+	ConfirmTUNProxy bool  `json:"confirm_tun_proxy,omitempty"`
+	SystemProxy     *bool `json:"system_proxy,omitempty"`
+	TUNEnabled      *bool `json:"tun_enabled,omitempty"`
+	TUNOnConnect    *bool `json:"tun_on_connect,omitempty"`
+	KillSwitch      *bool `json:"kill_switch,omitempty"`
+	AllowLAN        *bool `json:"allow_lan,omitempty"`
 }
 
 type ImportReq struct {

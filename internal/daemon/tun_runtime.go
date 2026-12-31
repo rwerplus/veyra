@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"time"
 
 	coretun "veyra/internal/core/tun"
@@ -20,6 +21,26 @@ type managedTUNSession struct {
 	Options  coretun.Options
 	Baseline platformtun.Snapshot
 	BaseRaw  []byte
+	// Only an explicit return to ordinary mode may resume the proxy. Stop,
+	// startup rollback and network recovery must never turn it back on.
+	suspendedProxy    bool
+	deferredAutoProxy bool
+}
+
+func (s *managedTUNSession) resumeProxy(auto bool) bool {
+	return s != nil && (s.suspendedProxy || (s.deferredAutoProxy && auto))
+}
+
+func (d *Daemon) suspendProxyForTUN() error {
+	if runtime.GOOS != "windows" || !d.sysproxy.Current().Enabled {
+		return nil
+	}
+	if err := d.sysproxy.Restore(); err != nil {
+		return errors.New("无法恢复 Windows 原有系统代理设置")
+	}
+	d.tunSession.suspendedProxy = true
+	d.appendLog("info", "sysproxy", "TUN 已接管，已暂停本机系统代理以兼容微软商店等应用")
+	return nil
 }
 
 func (d *Daemon) setTUNState(enabled bool, state string) {
@@ -150,6 +171,12 @@ func (d *Daemon) switchTUN(ctx context.Context, on bool, settings storage.Global
 			}
 			return 409, errors.New("TUN 启用后连通性失败，已恢复原路由")
 		}
+		if err := d.suspendProxyForTUN(); err != nil {
+			if restoreErr := d.setManagedTUN(context.Background(), false, settings); restoreErr != nil {
+				return 500, errors.New("暂停系统代理失败，TUN 路由恢复未确认")
+			}
+			return 409, fmt.Errorf("%w，已撤销本次 TUN 切换", err)
+		}
 	}
 	return 200, nil
 }
@@ -248,14 +275,16 @@ func (d *Daemon) applyEmbeddedTUN(ctx context.Context, raw []byte, direct bool) 
 		d.reconcileTUNFailure(old, true, e)
 		return nil, e
 	}
-	current := &managedTUNSession{Options: opts, Baseline: old.Baseline, BaseRaw: append([]byte(nil), raw...)}
-	d.tunSession = current
+	current := *old
+	current.Options = opts
+	current.BaseRaw = append([]byte(nil), raw...)
+	d.tunSession = &current
 	return func() error {
 		check, cancel := tunReadbackContext()
 		defer cancel()
 		e := coretun.Replace(check, d.engine, previous, checks)
 		if e != nil {
-			d.reconcileTUNFailure(current, true, e)
+			d.reconcileTUNFailure(&current, true, e)
 			return e
 		}
 		d.tunSession = old
@@ -271,7 +300,7 @@ func (d *Daemon) stopEmbeddedAndRestoreTUN() error {
 		}
 	}
 	stopErr := d.engine.Stop()
-	if err := d.policyXrays.stopExcept(nil,nil); err != nil {
+	if err := d.policyXrays.stopExcept(nil, nil); err != nil {
 		stopErr = errors.Join(stopErr, err)
 	} else {
 		d.mu.Lock()

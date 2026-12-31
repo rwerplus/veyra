@@ -1,13 +1,14 @@
 // Wails host bridge: local, typed methods only. No HTTP fallback, raw request
 // forwarding, token exposure, browser persistence or simulated demo data.
 export interface RuleList { tag: string; label: string; action: string; group: string; count: number }
-export interface RuleLibrary { directory: string; updated: number; updating: boolean; applied: boolean; error?: string; lists: RuleList[] }
+export interface RuleLibrary { directory: string; updated: number; updating: boolean; applied: boolean; bundled?: boolean; error?: string; lists: RuleList[] }
 export interface RuntimeStatus {
+  app_build?: string
   rule_sets?: RuleLibrary
   running: boolean; connectivity_state?: string; connectivity_checked_at?: number; connectivity_latency_ms?: number; connectivity_detail?: string; active_profile_id: number; active_name: string;
   active_protocol: string; active_address: string; active_latency_ms: number;
   active_routing_id: number; routing_name: string; system_proxy: boolean;
-  tun_enabled: boolean; tun_on_connect?: boolean; tun_state: string; windows_tun_access?: "admin" | "standard"; xray_tun_block?: string; kill_switch: boolean;
+  tun_split_active?: boolean; tun_enabled: boolean; tun_on_connect?: boolean; tun_state: string; windows_tun_access?: "admin" | "standard"; xray_tun_block?: string; kill_switch: boolean;
   allow_lan: boolean; mixed_port: number; core_type: string; core_version: string; transport_core?: string;
   core_external: boolean; core_mode: string; core_modes_available: boolean;
   core_stats_available: boolean; core_connection_available: boolean;
@@ -68,7 +69,7 @@ export interface LogEntry { timestamp:number; level:string; source:string; messa
 export interface WARPResult {endpoint:string;latency_ms:number;reachable:boolean;error?:string}
 export interface ServiceResult {name:string;url:string;category:string;status:string;latency_ms:number;detail:string}
 export interface Snapshot {
-  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean;auto_start?:boolean; default_tun_name:string};
+  app_version:string; status_verified:boolean; status_error:string; capabilities:{tray:boolean;auto_start?:boolean; default_tun_name:string; resuming_tun_profile?:number};
   status:RuntimeStatus; settings:Settings; policy:PolicyDocument;
   groups:Group[]; profiles:Profile[]; routing_profiles:RoutingProfile[]; routing_rules:RoutingRule[];
   connections:ActiveConnection[]; warp_results:WARPResult[]; service_results:ServiceResult[];
@@ -77,8 +78,9 @@ export interface Snapshot {
 const METHODS = new Set([
   "Snapshot","LocalNetworkOptions","Quit","CloseWindow","FontFamilies","ClipboardText","CopyText","OpenJSONFile","SaveJSONFile","ExportGroupJSON","RefreshAll","RefreshConnections","ListLiveConnections","SetVisible","DismissError",
   "StartProfile","StopCore","CheckConnection","ToggleConnection","SetProxyMode","SelectRouting","UpdateSettings",
-  "SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
-  "SetAutoStart","SetFavorite","UpdateRuleSets","SearchRuleSet","SaveRoutingRule","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
+  "WindowsLoopbackStatus","SetWindowsLoopback","RestartForTUN",
+  "ProfileForEdit","GroupForEdit","CopyProfileLink","RevealLANPassword","CopyLANPassword","SaveGroup","DeleteGroup","UpdateSubscription","ImportContent","PingProfiles","PingOne","SaveProfile","DeleteProfile",
+  "SetAutoStart","SetFavorite","UpdateRuleSets","SearchRuleSet","SaveRoutingRule","ReorderRoutingRules","DeleteRoutingRule","TestRule","PreviewRoutingJSON","GetPolicy","SavePolicy",
   "CloseConnection","RefreshRecentLogs","ClearLocalLogs","ScanWARP","CheckServices",
   "CompareClients","CancelComparison",
   "ManagedCoreCatalog","CheckCoreRelease","InstallCore","NativeCoreConfig","SaveNativeCoreConfig","StartNativeCore",

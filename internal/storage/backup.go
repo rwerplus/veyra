@@ -53,7 +53,7 @@ func readBackupRows[T any](ctx context.Context, q queryer, statement string, sca
 }
 func settingTx(ctx context.Context, tx *sql.Tx, key string) (string, error) {
 	var value string
-	e := tx.QueryRowContext(ctx, "SELECT value_json FROM settings WHERE key=?", key).Scan(&value)
+	e := tx.QueryRowContext(ctx, "SELECT value_json FROM settings WHERE key=?", key).Scan(settingOutput(key, &value))
 	if errors.Is(e, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -68,7 +68,7 @@ func (r *Repository) SnapshotBackup(ctx context.Context) (BackupSnapshot, error)
 	defer tx.Rollback()
 	b.Groups, e = readBackupRows(ctx, tx, "SELECT id,name,type,sort_order,sub_url,sub_auto_update_min,sub_use_proxy,sub_userinfo_raw,sub_last_updated_at,routing_profile_id,created_at,updated_at FROM groups ORDER BY id", func(rows *sql.Rows, g *Group) error {
 		var routing sql.NullInt64
-		e := rows.Scan(&g.ID, &g.Name, &g.Type, &g.SortOrder, &g.SubURL, &g.SubAutoUpdateMin, &g.SubUseProxy, &g.SubUserinfoRaw, &g.SubLastUpdatedAt, &routing, &g.CreatedAt, &g.UpdatedAt)
+		e := rows.Scan(&g.ID, &g.Name, &g.Type, &g.SortOrder, (*secretText)(&g.SubURL), &g.SubAutoUpdateMin, &g.SubUseProxy, &g.SubUserinfoRaw, &g.SubLastUpdatedAt, &routing, &g.CreatedAt, &g.UpdatedAt)
 		if routing.Valid {
 			v := routing.Int64
 			g.RoutingProfileID = &v
@@ -79,7 +79,7 @@ func (r *Repository) SnapshotBackup(ctx context.Context) (BackupSnapshot, error)
 		return b, e
 	}
 	b.Profiles, e = readBackupRows(ctx, tx, "SELECT id,group_id,name,protocol,core_type,address,port,config_json,latency_ms,speed_dl_bps,speed_ul_bps,country_code,sort_order,created_at,updated_at FROM profiles ORDER BY id", func(rows *sql.Rows, p *Profile) error {
-		return rows.Scan(&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, &p.ConfigJSON, &p.LatencyMs, &p.SpeedDLBps, &p.SpeedULBps, &p.CountryCode, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt)
+		return rows.Scan(&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, (*secretText)(&p.ConfigJSON), &p.LatencyMs, &p.SpeedDLBps, &p.SpeedULBps, &p.CountryCode, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt)
 	})
 	if e != nil {
 		return b, e
@@ -266,12 +266,12 @@ func (r *Repository) RestoreBackup(ctx context.Context, b BackupSnapshot, marker
 		}
 	}
 	for _, v := range b.Groups {
-		if e = run("INSERT INTO groups(id,name,type,sort_order,sub_url,sub_auto_update_min,sub_use_proxy,sub_userinfo_raw,sub_last_updated_at,routing_profile_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.Name, v.Type, v.SortOrder, v.SubURL, v.SubAutoUpdateMin, boolToInt(v.SubUseProxy), v.SubUserinfoRaw, v.SubLastUpdatedAt, v.RoutingProfileID, v.CreatedAt, v.UpdatedAt); e != nil {
+		if e = run("INSERT INTO groups(id,name,type,sort_order,sub_url,sub_auto_update_min,sub_use_proxy,sub_userinfo_raw,sub_last_updated_at,routing_profile_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.Name, v.Type, v.SortOrder, protectedValue(v.SubURL), v.SubAutoUpdateMin, boolToInt(v.SubUseProxy), v.SubUserinfoRaw, v.SubLastUpdatedAt, v.RoutingProfileID, v.CreatedAt, v.UpdatedAt); e != nil {
 			return e
 		}
 	}
 	for _, v := range b.Profiles {
-		if e = run("INSERT INTO profiles(id,group_id,name,protocol,core_type,address,port,config_json,latency_ms,speed_dl_bps,speed_ul_bps,country_code,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.GroupID, v.Name, v.Protocol, v.CoreType, v.Address, v.Port, v.ConfigJSON, v.LatencyMs, v.SpeedDLBps, v.SpeedULBps, v.CountryCode, v.SortOrder, v.CreatedAt, v.UpdatedAt); e != nil {
+		if e = run("INSERT INTO profiles(id,group_id,name,protocol,core_type,address,port,config_json,latency_ms,speed_dl_bps,speed_ul_bps,country_code,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", v.ID, v.GroupID, v.Name, v.Protocol, v.CoreType, v.Address, v.Port, protectedValue(v.ConfigJSON), v.LatencyMs, v.SpeedDLBps, v.SpeedULBps, v.CountryCode, v.SortOrder, v.CreatedAt, v.UpdatedAt); e != nil {
 			return e
 		}
 	}
@@ -289,7 +289,7 @@ func (r *Repository) RestoreBackup(ctx context.Context, b BackupSnapshot, marker
 		return e
 	}
 	now := time.Now().Unix()
-	if e = run("INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)", globalSettingsKey, b.SettingsJSON, now); e != nil {
+	if e = run("INSERT INTO settings(key,value_json,updated_at) VALUES(?,?,?)", globalSettingsKey, protectedValue(b.SettingsJSON), now); e != nil {
 		return e
 	}
 	if b.PolicyJSON != "" {

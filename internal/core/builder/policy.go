@@ -242,3 +242,67 @@ func MatchPolicyMetadata(p storage.PolicyDocument, host, destinationIP, processN
 	}
 	return nil
 }
+
+// FinalTarget is shared by preview and the live config. Global always uses
+// the primary proxy. A whitelist default may only select proxy egress.
+func FinalTarget(rp *storage.RoutingProfile, p storage.PolicyDocument) string {
+	if isDirectMode(rp) {
+		return "direct"
+	}
+	if !IsRuleMode(rp) {
+		return "proxy"
+	}
+	if !PresetLists(rp) {
+		if p.DefaultTarget != "" {
+			return p.DefaultTarget
+		}
+		if rp != nil && rp.FinalOutbound == "direct" {
+			return "direct"
+		}
+		return "proxy"
+	}
+	groups := make(map[string]storage.PolicyGroup, len(p.Groups))
+	for _, g := range p.Groups {
+		groups["group:"+g.ID] = g
+	}
+	memo := map[string]bool{}
+	var safe func(string) bool
+	safe = func(tag string) bool {
+		if tag == "proxy" {
+			return true
+		}
+		if _, ok := storage.ProfileTargetID(tag); ok {
+			return true
+		}
+		if result, ok := memo[tag]; ok {
+			return result
+		}
+		memo[tag] = false
+		branches := groups[tag].EffectiveOutbounds()
+		if len(branches) == 0 {
+			return false
+		}
+		for _, child := range branches {
+			if !safe(child) {
+				return false
+			}
+		}
+		memo[tag] = true
+		return true
+	}
+	target := p.DefaultTarget
+	for range len(groups) + 1 {
+		if safe(target) {
+			return target
+		}
+		g, ok := groups[target]
+		if !ok || g.Type != "selector" {
+			break
+		}
+		target = g.EffectiveDefault()
+		if target == "" && len(g.EffectiveOutbounds()) > 0 {
+			target = g.EffectiveOutbounds()[0]
+		}
+	}
+	return "proxy"
+}

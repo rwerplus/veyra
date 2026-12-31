@@ -23,6 +23,7 @@ var (
 type dnsScope struct {
 	allow                       []string
 	deny, denySuffix, denyLists []string
+	directLists, listDomains    []string
 }
 
 func domainList(x any) []string {
@@ -40,13 +41,53 @@ func domainList(x any) []string {
 	return names
 }
 
-func domesticScope(routes []any, direct bool) *dnsScope {
+// Group selection can change without a DNS reload. Only groups whose every
+// member ultimately uses the validated direct outbound are safe for direct
+// DNS. Preserve the original tags and selectors for connection routing.
+func directDNSOutbounds(outbounds []any) map[string]bool {
+	groups := make(map[string][]any)
+	for _, item := range outbounds {
+		o, _ := item.(map[string]any)
+		if o["type"] != "selector" && o["type"] != "urltest" {
+			continue
+		}
+		tag, _ := o["tag"].(string)
+		members, _ := o["outbounds"].([]any)
+		if tag != "" && len(members) > 0 {
+			groups[tag] = members
+		}
+	}
+	direct := map[string]bool{"direct": true}
+	var resolve func(string) bool
+	resolve = func(tag string) bool {
+		if result, seen := direct[tag]; seen {
+			return result
+		}
+		direct[tag] = false // Unknown references and cycles cannot authorize DNS.
+		members := groups[tag]
+		for _, member := range members {
+			next, ok := member.(string)
+			if !ok || !resolve(next) {
+				return false
+			}
+		}
+		direct[tag] = len(members) > 0
+		return direct[tag]
+	}
+	for tag := range groups {
+		resolve(tag)
+	}
+	return direct
+}
+
+func domesticScope(routes, outbounds []any, direct bool) *dnsScope {
 	// Includes the domain suffixes in the embedded "绕过中国大陆" preset.
-	known := []string{"cn", "xn--fiqs8s", "xn--fiqz9s", "qq.com", "baidu.com", "bilibili.com", "aliyun.com", "taobao.com", "jd.com", "alipay.com", "163.com", "weixin.com", "douyin.com", "zhihu.com"}
+	known := []string{"cn", "xn--fiqs8s", "xn--fiqz9s", "qq.com", "baidu.com", "bilibili.com", "aliyun.com", "taobao.com", "jd.com", "alipay.com", "163.com", "weixin.com", "cube.weixinbridge.com", "douyin.com", "zhihu.com"}
 	scope := new(dnsScope)
 	if direct {
 		scope.allow = known
 	}
+	directTags := directDNSOutbounds(outbounds)
 	for _, item := range routes {
 		r, ok := item.(map[string]any)
 		if !ok || r["invert"] == true || r["domain_regex"] != nil || r["domain_keyword"] != nil {
@@ -55,22 +96,27 @@ func domesticScope(routes []any, direct bool) *dnsScope {
 		if r["type"] == "logical" {
 			return nil
 		}
+		tag, _ := r["outbound"].(string)
+		isDirect := r["action"] == "route" && directTags[tag]
 		if lists := domainList(r["rule_set"]); len(lists) > 0 {
 			for _, tag := range lists {
 				if tag == "applications" || strings.HasSuffix(tag, "cidr") {
-					if r["outbound"] != "direct" && tag == "applications" {
+					if !isDirect && tag == "applications" {
 						return nil
 					}
 					continue
 				}
-				if r["outbound"] != "direct" {
+				if isDirect && tag == "direct" && len(r) == 3 {
+					scope.directLists = append(scope.directLists, tag)
+				}
+				if !isDirect {
 					scope.denyLists = append(scope.denyLists, tag)
 				}
 			}
 			continue
 		}
 		suffixes := domainList(r["domain_suffix"])
-		if r["outbound"] == "direct" && r["action"] == "route" {
+		if isDirect {
 			// Conditional process/port rules do not authorize an entire suffix.
 			if len(r) == 3 {
 				for _, name := range suffixes {
@@ -80,7 +126,7 @@ func domesticScope(routes []any, direct bool) *dnsScope {
 				}
 			}
 		} else {
-			// Even a more specific proxy, group or block beats domestic DNS.
+			// Even a more specific proxy, mixed group or block beats domestic DNS.
 			// A DNS query cannot establish which process, destination port
 			// or address a subsequent connection will use.
 			if r["domain"] == nil && len(suffixes) == 0 || r["ip_cidr"] != nil {
@@ -90,7 +136,10 @@ func domesticScope(routes []any, direct bool) *dnsScope {
 			scope.denySuffix = append(scope.denySuffix, suffixes...)
 		}
 	}
-	if len(scope.allow) == 0 {
+	if len(scope.directLists) != 0 && !direct {
+		scope.listDomains = known
+	}
+	if len(scope.allow) == 0 && len(scope.listDomains) == 0 {
 		return nil
 	}
 	return scope
@@ -102,7 +151,15 @@ func (s *dnsScope) rule(action map[string]any, addresses bool) map[string]any {
 		match["query_type"] = []string{"A", "AAAA"}
 	}
 	if s != nil {
-		match["domain_suffix"] = s.allow
+		if len(s.listDomains) > 0 {
+			eligible := map[string]any{"type": "logical", "mode": "and", "rules": []any{map[string]any{"domain_suffix": s.listDomains}, map[string]any{"rule_set": s.directLists}}}
+			if len(s.allow) > 0 {
+				eligible = map[string]any{"type": "logical", "mode": "or", "rules": []any{map[string]any{"domain_suffix": s.allow}, eligible}}
+			}
+			match = map[string]any{"type": "logical", "mode": "and", "rules": []any{match, eligible}}
+		} else {
+			match["domain_suffix"] = s.allow
+		}
 		if len(s.deny)+len(s.denySuffix) > 0 {
 			except := map[string]any{"invert": true}
 			if len(s.deny) > 0 {

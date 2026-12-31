@@ -54,6 +54,7 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 
 	pragmas := []string{
 		"PRAGMA foreign_keys = ON;",
+		"PRAGMA secure_delete = ON;",
 		"PRAGMA busy_timeout = 5000;",
 	}
 	if dsn != ":memory:" {
@@ -71,6 +72,10 @@ func Open(ctx context.Context, path string) (*Repository, error) {
 		return nil, fmt.Errorf("migrate schema: %w", err)
 	}
 
+	if err := migrateSecrets(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("保护本地配置失败: %w", err)
+	}
 	repo := &Repository{db: db}
 	if err := repo.seedDefaults(ctx); err != nil {
 		_ = db.Close()
@@ -99,6 +104,63 @@ func (r *Repository) ForeignKeysEnabled(ctx context.Context) (bool, error) {
 	var v int
 	err := r.db.QueryRowContext(ctx, "PRAGMA foreign_keys;").Scan(&v)
 	return v == 1, err
+}
+
+// Older databases and offline, library-free backends retain their bootstrap
+// rules. Never delete or rewrite an edited rule during a preset upgrade.
+func legacyRoutingSeeds(rid int64) []*RoutingRule {
+	return []*RoutingRule{
+		{
+			RoutingProfileID: rid,
+			Name:             "局域网与私有地址直连",
+			Enabled:          true,
+			SortOrder:        0,
+			ConditionsJSON:   `{"ip_cidrs":["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}`,
+			Action:           "direct",
+		},
+		{
+			RoutingProfileID: rid,
+			Name:             "广告与追踪域名拦截",
+			Enabled:          true,
+			SortOrder:        1,
+			ConditionsJSON:   `{"domain_suffixes":["doubleclick.net","googlesyndication.com","adservice.google.com"]}`,
+			Action:           "block",
+		},
+		{
+			RoutingProfileID: rid,
+			Name:             "AI 与海外开发服务代理",
+			Enabled:          true,
+			SortOrder:        2,
+			ConditionsJSON:   `{"domain_suffixes":["openai.com","chatgpt.com","claude.ai","google.com","github.com"]}`,
+			Action:           "proxy",
+		},
+		{
+			RoutingProfileID: rid,
+			Name:             "国内常见服务直连",
+			Enabled:          true,
+			SortOrder:        3,
+			ConditionsJSON:   `{"domain_suffixes":["cn","qq.com","baidu.com","bilibili.com","aliyun.com"]}`,
+			Action:           "direct",
+		},
+	}
+
+}
+
+func UserRoutingRules(rules []RoutingRule) []RoutingRule {
+	out := make([]RoutingRule, 0, len(rules))
+	seeds := legacyRoutingSeeds(0)
+	for _, r := range rules {
+		if r.ID >= 1 && r.ID <= int64(len(seeds)) && r.RoutingProfileID == 1 {
+			seed := *seeds[r.ID-1]
+			seed.ID = r.ID
+			seed.RoutingProfileID = r.RoutingProfileID
+			if r == seed {
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 func (r *Repository) seedDefaults(ctx context.Context) error {
@@ -132,40 +194,7 @@ func (r *Repository) seedDefaults(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		seedRules := []*RoutingRule{
-			{
-				RoutingProfileID: bypassCN.ID,
-				Name:             "局域网与私有地址直连",
-				Enabled:          true,
-				SortOrder:        0,
-				ConditionsJSON:   `{"ip_cidrs":["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}`,
-				Action:           "direct",
-			},
-			{
-				RoutingProfileID: bypassCN.ID,
-				Name:             "广告与追踪域名拦截",
-				Enabled:          true,
-				SortOrder:        1,
-				ConditionsJSON:   `{"domain_suffixes":["doubleclick.net","googlesyndication.com","adservice.google.com"]}`,
-				Action:           "block",
-			},
-			{
-				RoutingProfileID: bypassCN.ID,
-				Name:             "AI 与海外开发服务代理",
-				Enabled:          true,
-				SortOrder:        2,
-				ConditionsJSON:   `{"domain_suffixes":["openai.com","chatgpt.com","claude.ai","google.com","github.com"]}`,
-				Action:           "proxy",
-			},
-			{
-				RoutingProfileID: bypassCN.ID,
-				Name:             "国内常见服务直连",
-				Enabled:          true,
-				SortOrder:        3,
-				ConditionsJSON:   `{"domain_suffixes":["cn","qq.com","baidu.com","bilibili.com","aliyun.com"]}`,
-				Action:           "direct",
-			},
-		}
+		seedRules := legacyRoutingSeeds(bypassCN.ID)
 		for _, rule := range seedRules {
 			if _, err := r.CreateRoutingRule(ctx, rule); err != nil {
 				return err
@@ -231,7 +260,7 @@ func (r *Repository) CreateGroup(ctx context.Context, g *Group) (*Group, error) 
 	res, err := r.db.ExecContext(ctx, `
 		INSERT INTO groups (name, type, sort_order, sub_url, sub_auto_update_min, sub_use_proxy, sub_userinfo_raw, sub_last_updated_at, routing_profile_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		g.Name, g.Type, g.SortOrder, g.SubURL, g.SubAutoUpdateMin, boolToInt(g.SubUseProxy),
+		g.Name, g.Type, g.SortOrder, protectedValue(g.SubURL), g.SubAutoUpdateMin, boolToInt(g.SubUseProxy),
 		g.SubUserinfoRaw, g.SubLastUpdatedAt, g.RoutingProfileID, g.CreatedAt, g.UpdatedAt,
 	)
 	if err != nil {
@@ -260,7 +289,7 @@ func (r *Repository) ListGroups(ctx context.Context) ([]Group, error) {
 		var useProxy int
 		var routingID sql.NullInt64
 		if err := rows.Scan(
-			&g.ID, &g.Name, &g.Type, &g.SortOrder, &g.SubURL, &g.SubAutoUpdateMin,
+			&g.ID, &g.Name, &g.Type, &g.SortOrder, (*secretText)(&g.SubURL), &g.SubAutoUpdateMin,
 			&useProxy, &g.SubUserinfoRaw, &g.SubLastUpdatedAt, &routingID, &g.CreatedAt, &g.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -283,7 +312,7 @@ func (r *Repository) GetGroup(ctx context.Context, id int64) (*Group, error) {
 		SELECT id, name, type, sort_order, sub_url, sub_auto_update_min, sub_use_proxy, sub_userinfo_raw, sub_last_updated_at, routing_profile_id, created_at, updated_at
 		FROM groups WHERE id = ?`, id,
 	).Scan(
-		&g.ID, &g.Name, &g.Type, &g.SortOrder, &g.SubURL, &g.SubAutoUpdateMin,
+		&g.ID, &g.Name, &g.Type, &g.SortOrder, (*secretText)(&g.SubURL), &g.SubAutoUpdateMin,
 		&useProxy, &g.SubUserinfoRaw, &g.SubLastUpdatedAt, &routingID, &g.CreatedAt, &g.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -305,7 +334,7 @@ func (r *Repository) UpdateGroup(ctx context.Context, g *Group) error {
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE groups SET name=?, type=?, sort_order=?, sub_url=?, sub_auto_update_min=?, sub_use_proxy=?, sub_userinfo_raw=?, sub_last_updated_at=?, routing_profile_id=?, updated_at=?
 		WHERE id=?`,
-		g.Name, g.Type, g.SortOrder, g.SubURL, g.SubAutoUpdateMin, boolToInt(g.SubUseProxy),
+		g.Name, g.Type, g.SortOrder, protectedValue(g.SubURL), g.SubAutoUpdateMin, boolToInt(g.SubUseProxy),
 		g.SubUserinfoRaw, g.SubLastUpdatedAt, g.RoutingProfileID, g.UpdatedAt, g.ID,
 	)
 	if err != nil {
@@ -345,7 +374,7 @@ func (r *Repository) CreateProfile(ctx context.Context, p *Profile) (*Profile, e
 	res, err := r.db.ExecContext(ctx, `
 		INSERT INTO profiles (group_id, name, protocol, core_type, address, port, config_json, latency_ms, speed_dl_bps, speed_ul_bps, country_code, sort_order, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.GroupID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, p.ConfigJSON,
+		p.GroupID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, protectedValue(p.ConfigJSON),
 		p.LatencyMs, p.SpeedDLBps, p.SpeedULBps, p.CountryCode, p.SortOrder, p.CreatedAt, p.UpdatedAt,
 	)
 	if err != nil {
@@ -365,7 +394,7 @@ func (r *Repository) GetProfile(ctx context.Context, id int64) (*Profile, error)
 		SELECT id, group_id, name, protocol, core_type, address, port, config_json, latency_ms, speed_dl_bps, speed_ul_bps, country_code, sort_order, created_at, updated_at
 		FROM profiles WHERE id = ?`, id,
 	).Scan(
-		&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, &p.ConfigJSON,
+		&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, (*secretText)(&p.ConfigJSON),
 		&p.LatencyMs, &p.SpeedDLBps, &p.SpeedULBps, &p.CountryCode, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -401,7 +430,7 @@ func (r *Repository) ListProfiles(ctx context.Context, groupID int64) ([]Profile
 	for rows.Next() {
 		var p Profile
 		if err := rows.Scan(
-			&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, &p.ConfigJSON,
+			&p.ID, &p.GroupID, &p.Name, &p.Protocol, &p.CoreType, &p.Address, &p.Port, (*secretText)(&p.ConfigJSON),
 			&p.LatencyMs, &p.SpeedDLBps, &p.SpeedULBps, &p.CountryCode, &p.SortOrder, &p.CreatedAt, &p.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -416,7 +445,7 @@ func (r *Repository) UpdateProfile(ctx context.Context, p *Profile) error {
 	res, err := r.db.ExecContext(ctx, `
 		UPDATE profiles SET group_id=?, name=?, protocol=?, core_type=?, address=?, port=?, config_json=?, latency_ms=?, speed_dl_bps=?, speed_ul_bps=?, country_code=?, sort_order=?, updated_at=?
 		WHERE id=?`,
-		p.GroupID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, p.ConfigJSON,
+		p.GroupID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, protectedValue(p.ConfigJSON),
 		p.LatencyMs, p.SpeedDLBps, p.SpeedULBps, p.CountryCode, p.SortOrder, p.UpdatedAt, p.ID,
 	)
 	if err != nil {
@@ -657,14 +686,14 @@ func (r *Repository) SetSettingRaw(ctx context.Context, key, valueJSON string) e
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO settings (key, value_json, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at`,
-		key, valueJSON, now,
+		key, settingInput(key, valueJSON), now,
 	)
 	return err
 }
 
 func (r *Repository) GetSettingRaw(ctx context.Context, key string) (string, error) {
 	var raw string
-	err := r.db.QueryRowContext(ctx, "SELECT value_json FROM settings WHERE key = ?", key).Scan(&raw)
+	err := r.db.QueryRowContext(ctx, "SELECT value_json FROM settings WHERE key = ?", key).Scan(settingOutput(key, &raw))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -768,4 +797,27 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func (r *Repository) RoutingRuleOwner(ctx context.Context, id int64) (int64, error) {
+	var rid int64
+	err := r.db.QueryRowContext(ctx, "SELECT routing_profile_id FROM routing_rules WHERE id=?", id).Scan(&rid)
+	return rid, err
+}
+func (r *Repository) ReorderRoutingRules(ctx context.Context, rid int64, ids []int64) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for order, id := range ids {
+		res, err := tx.ExecContext(ctx, "UPDATE routing_rules SET sort_order=? WHERE routing_profile_id=? AND id=?", order, rid, id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return ErrNotFound
+		}
+	}
+	return tx.Commit()
 }

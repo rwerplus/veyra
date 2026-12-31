@@ -15,6 +15,9 @@ func Listen(address string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create named pipe security descriptor: %w", err)
 	}
+	// Allow the same user’s medium-integrity desktop to reach a UAC worker.
+	// The private user SID DACL and per-process bearer token still apply.
+	sddl += "S:(ML;;NW;;;ME)"
 	ln, err := winio.ListenPipe(address, &winio.PipeConfig{
 		SecurityDescriptor: sddl,
 		MessageMode:        false,

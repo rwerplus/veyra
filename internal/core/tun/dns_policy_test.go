@@ -63,17 +63,17 @@ func TestManagedDNSModes(t *testing.T) {
 			t.Fatal("changed default DNS")
 		}
 	}
-	if domesticScope(nil, false) != nil {
+	if domesticScope(nil, nil, false) != nil {
 		t.Fatal("global proxy sent queries directly")
 	}
 	original := map[string]any{"final": DNSTag}
-	if err := configureDNS(original, Options{SplitDNS: true}, nil, "proxy"); err != nil || len(original) != 1 {
+	if err := configureDNS(original, Options{SplitDNS: true}, nil, nil, "proxy"); err != nil || len(original) != 1 {
 		t.Fatal("split without eligible direct names altered the original resolver")
 	}
 	if domesticScope([]any{
 		map[string]any{"process_name": "protected.exe", "action": "route", "outbound": "proxy"},
 		map[string]any{"domain_suffix": "cn", "action": "route", "outbound": "direct"},
-	}, false) != nil {
+	}, nil, false) != nil {
 		t.Fatal("process policy was bypassed")
 	}
 }

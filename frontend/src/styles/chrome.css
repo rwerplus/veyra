@@ -120,18 +120,24 @@
     display: grid;
     place-items: center;
     flex: none;
-    width: 2.05rem;
-    height: 2.05rem;
-    /* The artwork has its own rounded alpha edge. Avoid a second clip. */
+    width: 32px;
+    height: 32px;
+    --brand-tile-start: #2c303d;
+    --brand-tile-end: #181a22;
+    --brand-cat-fill: #ffffff;
+    --brand-face-fill: #181a22;
+    filter: drop-shadow(0 2px 6px rgba(15, 23, 42, 0.14));
+  }
+  .dark .brand-mark {
+    --brand-tile-start: #f8fafc;
+    --brand-tile-end: #cbd5e1;
+    --brand-cat-fill: #181a22;
+    --brand-face-fill: #f8fafc;
   }
   .brand-image {
     width: 100%;
     height: 100%;
-    object-fit: contain;
     display: block;
-  }
-  .dark .brand-image {
-    filter: invert(1);
   }
   .brand-copy {
     min-width: 0;

@@ -70,8 +70,8 @@ func TestReleaseRuleBootstrap(t *testing.T) {
 		if state.Error != "" {
 			t.Fatal(state.Error)
 		}
-		if !state.Updating && state.Updated > 0 {
-			if state.Applied || len(state.Lists) != 13 {
+		if !state.Updating && !state.Bundled && state.Updated > 0 {
+			if state.Applied || len(state.Lists) != len(rulesets.Providers()) {
 				t.Fatal("incorrect state for idle engine", state)
 			}
 			count := 0
@@ -130,7 +130,7 @@ func TestReleaseRouting(t *testing.T) {
 	if _, err := builder.ParseAndValidate(ctx, tunConfig); err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(tunConfig, []byte("fakeip")) || bytes.Count(tunConfig, []byte(".srs")) != 13 {
+	if !bytes.Contains(tunConfig, []byte("fakeip")) || bytes.Count(tunConfig, []byte(".srs")) != len(rulesets.Providers()) {
 		t.Fatal("TUN lost rule sets or Fake-IP")
 	}
 	engine := singbox.NewEngine(func(level, msg string) {

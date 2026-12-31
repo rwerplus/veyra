@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -83,7 +84,7 @@ func (r *Repository) RefreshSubscription(ctx context.Context, g Group, incoming 
 	now := time.Now().Unix()
 	for i, p := range incoming {
 		if matches[i] != 0 {
-			res, err := tx.ExecContext(ctx, "UPDATE profiles SET name=?, config_json=?, sort_order=?, updated_at=? WHERE id=? AND group_id=?", p.Name, p.ConfigJSON, i, now, matches[i], g.ID)
+			res, err := tx.ExecContext(ctx, "UPDATE profiles SET name=?, config_json=?, sort_order=?, updated_at=? WHERE id=? AND group_id=?", p.Name, protectedValue(p.ConfigJSON), i, now, matches[i], g.ID)
 			if err != nil {
 				return 0, err
 			}
@@ -93,7 +94,7 @@ func (r *Repository) RefreshSubscription(ctx context.Context, g Group, incoming 
 			}
 			continue
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO profiles (group_id,name,protocol,core_type,address,port,config_json,latency_ms,speed_dl_bps,speed_ul_bps,country_code,sort_order,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.ID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, p.ConfigJSON, -1, 0, 0, p.CountryCode, i, now, now)
+		_, err := tx.ExecContext(ctx, `INSERT INTO profiles (group_id,name,protocol,core_type,address,port,config_json,latency_ms,speed_dl_bps,speed_ul_bps,country_code,sort_order,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.ID, p.Name, p.Protocol, p.CoreType, p.Address, p.Port, protectedValue(p.ConfigJSON), -1, 0, 0, p.CountryCode, i, now, now)
 		if err != nil {
 			return 0, err
 		}
@@ -122,6 +123,23 @@ func (r *Repository) RefreshSubscription(ctx context.Context, g Group, incoming 
 // SetLatencyIfUnchanged writes only the sampled field. A delayed TCP test must
 // never overwrite a reconciled subscription profile or a newly edited node.
 func (r *Repository) SetLatencyIfUnchanged(ctx context.Context, sampled Profile, latency int) error {
-	_, err := r.db.ExecContext(ctx, "UPDATE profiles SET latency_ms=? WHERE id=? AND address=? AND port=? AND config_json=?", latency, sampled.ID, sampled.Address, sampled.Port, sampled.ConfigJSON)
+	// Encryption is randomized. Compare plaintext, then condition the write on
+	// the exact stored ciphertext to avoid races with refresh/edit.
+	var raw string
+	err := r.db.QueryRowContext(ctx, "SELECT config_json FROM profiles WHERE id=?", sampled.ID).Scan(&raw)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var config secretText
+	if err := config.Scan(raw); err != nil {
+		return err
+	}
+	if string(config) != sampled.ConfigJSON {
+		return nil
+	}
+	_, err = r.db.ExecContext(ctx, "UPDATE profiles SET latency_ms=? WHERE id=? AND address=? AND port=? AND config_json=?", latency, sampled.ID, sampled.Address, sampled.Port, raw)
 	return err
 }

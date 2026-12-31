@@ -54,8 +54,12 @@ gates; no external test endpoint or user subscription is allowed.
 ## Windows (priority) and macOS
 
 Use clean throwaway snapshots/VMs, not developer or customer machines.
-Windows: test with normal user first (must deny without UAC); then deliberately
-run an already elevated isolated instance. Verify the pinned signed Wintun
+Windows: a direct daemon request from a normal user must deny without UAC.
+In the desktop, check that cancelling the restart dialog and declining UAC
+both leave the original connection and proxy untouched. A confirmed restart
+must wait for the old daemon to exit, then verify the new daemon's privilege.
+Check preselection without connecting, reconnecting the active node and
+connecting a different selected node. Verify the pinned signed Wintun
 dependency can create a real adapter, inspect effective IPv4/IPv6 routes and
 DNS settings, record WFP/filter state before and after. No automatic privilege
 escalation or elevation of an untrusted process. Use controlled local TCP,

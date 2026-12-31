@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -40,14 +41,14 @@ func run(args []string) error {
 			fmt.Printf("velora %s (%s + embedded sing-box %s)\n", version, guiDescription, daemon.EmbeddedVersion())
 			return nil
 		case "daemon":
-			return runDaemon()
+			return runDaemon(nil)
 		case "ctl":
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			return ctl.Run(ctx, args[1:], os.Stdout)
+			return ctl.Run(ctx, args[1:], os.Stdout, version)
 		}
 	}
-	return runDesktop()
+	return runDesktop(args)
 }
 
 func printHelp() {
@@ -62,7 +63,7 @@ Usage:
   velora --help       Show this help message`)
 }
 
-func runDaemon() error {
+func runDaemon(parentDone <-chan struct{}) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -71,7 +72,12 @@ func runDaemon() error {
 	if err != nil {
 		return err
 	}
+	if existing, ok := tryConnectDaemon(ctx, ep); ok {
+		existing.Close()
+		return errors.New("已有后台正在运行")
+	}
 	d, err := daemon.New(ctx, daemon.Options{
+		AppBuild: version, TUNWorker: parentDone != nil,
 		Endpoint:      ep,
 		RuleDirectory: filepath.Join(filepath.Dir(exe), "rulesets", "loyalsoldier"),
 	})
@@ -82,27 +88,86 @@ func runDaemon() error {
 		return err
 	}
 
-	<-ctx.Done()
+	select {
+	case <-ctx.Done():
+	case <-parentDone:
+		stop()
+	}
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return d.Shutdown(shutCtx)
 }
 
-func runDesktop() error {
+func runDesktop(args []string) error {
+	// The elevated invocation must never initialize a desktop or WebView.
+	parentDone, err := awaitTUNRestart(args)
+	if err != nil {
+		return err
+	}
+	if parentDone != nil {
+		return runDaemon(parentDone)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	ep := api.DefaultEndpoint("")
 	client, childCmd, err := ensureDaemonClient(ctx, ep)
 	if err != nil {
+		showStartupError(err)
 		return err
 	}
 	defer client.Close()
-	guiErr := runGUI(ctx, client, version, ep.DataDir)
-	if childCmd == nil {
+	owned := childCmd != nil
+	var childMu sync.Mutex
+	if owned {
+		client.SetTUNHandoff(func() error {
+			childMu.Lock()
+			defer childMu.Unlock()
+			if childCmd == nil {
+				return errors.New("普通后台已退出")
+			}
+			stopOwnedDaemon(childCmd)
+			childCmd = nil
+			return nil
+		}, func() error {
+			childMu.Lock()
+			defer childMu.Unlock()
+			deadline := time.Now().Add(12 * time.Second)
+			for ctx.Err() == nil && time.Now().Before(deadline) {
+				if next, ok := tryConnectDaemon(ctx, ep); ok {
+					defer next.Close()
+					status, e := next.GetStatus(ctx)
+					if e != nil {
+						return e
+					}
+					if e = status.CheckBuild(version); e != nil {
+						return e
+					}
+					if !status.TUNWorker || status.WindowsTUNAccess != "admin" {
+						return errors.New("无法确认授权后台身份，请退出其他实例后重试")
+					}
+					client.Adopt(next)
+					return nil
+				}
+				time.Sleep(120 * time.Millisecond)
+			}
+			next, cmd, e := ensureDaemonClient(ctx, ep)
+			if e != nil {
+				return fmt.Errorf("无法恢复普通后台：%w", e)
+			}
+			defer next.Close()
+			childCmd = cmd
+			client.Adopt(next)
+			return errors.New("管理员后台未及时就绪，已重新连接后台。请核对网络状态后重试")
+		})
+	}
+	guiErr := runGUI(ctx, client, version, ep.DataDir, owned)
+	if !owned {
 		return guiErr
 	}
+	childMu.Lock()
+	defer childMu.Unlock()
 	// An owned daemon must restore the system proxy over authenticated IPC
 	// before we can terminate it. Windows does not support sending Interrupt
 	// to a process in the same way as Unix; forced kill cannot restore settings.
@@ -121,6 +186,10 @@ func runDesktop() error {
 // or spawns an isolated `velora daemon` child process if none is running.
 func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exec.Cmd, error) {
 	if c, ok := tryConnectDaemon(ctx, ep); ok {
+		if err := c.CheckBuild(ctx, version); err != nil {
+			c.Close()
+			return nil, nil, err
+		}
 		return c, nil, nil
 	}
 
@@ -142,6 +211,11 @@ func ensureDaemonClient(ctx context.Context, ep api.Endpoint) (*api.Client, *exe
 			return nil, nil, ctx.Err()
 		}
 		if c, ok := tryConnectDaemon(ctx, ep); ok {
+			if err := c.CheckBuild(ctx, version); err != nil {
+				c.Close()
+				stopOwnedDaemon(cmd)
+				return nil, nil, err
+			}
 			return c, cmd, nil
 		}
 		time.Sleep(120 * time.Millisecond)

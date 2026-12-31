@@ -27,9 +27,10 @@ import (
 )
 
 type Capabilities struct {
-	AutoStart *bool `json:"auto_start,omitempty"`
+	AutoStart      *bool  `json:"auto_start,omitempty"`
 	Tray           bool   `json:"tray"`
 	DefaultTUNName string `json:"default_tun_name"`
+	ResumingTUN    int64  `json:"resuming_tun_profile,omitempty"`
 }
 type Snapshot struct {
 	Status          api.RuntimeStatus        `json:"status"`
@@ -74,7 +75,7 @@ type Bridge struct {
 	mutations   sync.Mutex
 	benchMu     sync.Mutex
 	benchCancel context.CancelFunc
-	pingSlots chan struct{}
+	pingSlots   chan struct{}
 	ready       sync.Once
 	hostMu      sync.RWMutex
 	emit        func(string, any)
@@ -83,6 +84,7 @@ type Bridge struct {
 	openJSON    func() (string, error)
 	saveJSON    func(string, string) (string, error)
 	quit        func()
+	restartTUN  func(int64, func() error) error
 	closeWindow func()
 	caps        Capabilities
 }
@@ -141,7 +143,10 @@ func (b *Bridge) Snapshot() Snapshot {
 	statusError := ""
 	if fresh {
 		s.Status = *status
-		if runtime.GOOS == "windows" && status.WindowsTUNAccess == "" {
+		if status.AppBuild != "" && status.AppBuild != b.version {
+			fresh = false
+			statusError = status.CheckBuild(b.version).Error()
+		} else if runtime.GOOS == "windows" && status.WindowsTUNAccess == "" {
 			statusError = "当前仍连接着旧版后台。请从托盘退出旧版 Veyra 和 Velora，再启动新版 velora.exe。"
 		}
 		b.ready.Do(func() { fmt.Fprintln(os.Stderr, "Velora React bridge ready") })
@@ -155,15 +160,17 @@ func (b *Bridge) Snapshot() Snapshot {
 	if runtime.GOOS == "windows" || runtime.GOOS == "linux" {
 		caps.DefaultTUNName = tunname.Default
 	}
+	summarizeGroups(s.Groups)
+	summarizeProfiles(s.Profiles)
 	return Snapshot{
-		Status: s.Status, Settings: s.Settings, Policy: s.Policy, Groups: s.Groups, Profiles: s.Profiles,
+		Status: s.Status, Settings: publicSettings(s.Settings), Policy: s.Policy, Groups: s.Groups, Profiles: s.Profiles,
 		RoutingProfiles: s.RoutingProfiles, RoutingRules: s.RoutingRules, Connections: s.Connections,
 		WARPResults: s.WARPResults, ServiceResults: s.ServiceResults, Logs: s.Logs,
 		Visible: s.Visible, LastError: s.LastError, StatusVerified: fresh, StatusError: statusError, AppVersion: b.version, Capabilities: caps,
 	}
 }
-func (b *Bridge) RefreshAll() error                            { return mutation(b, b.store.RefreshAll) }
-func (b *Bridge) RefreshConnections() error                    { return mutation(b, b.store.RefreshConnections) }
+func (b *Bridge) RefreshAll() error         { return mutation(b, b.store.RefreshAll) }
+func (b *Bridge) RefreshConnections() error { return mutation(b, b.store.RefreshConnections) }
 
 // ListLiveConnections reads the current daemon connection list, never a
 // cached store snapshot. Short timeout prevents an unavailable core from
@@ -173,14 +180,23 @@ func (b *Bridge) ListLiveConnections() ([]api.ActiveConnection, error) {
 	defer cancel()
 	return b.client.ListConnections(ctx)
 }
-func (b *Bridge) SetVisible(v bool)                            { b.store.SetVisible(v) }
-func (b *Bridge) DismissError()                                { b.store.DismissError() }
-func (b *Bridge) GetStatus() (*api.RuntimeStatus, error)       { return query(b, b.client.GetStatus) }
-func (b *Bridge) GetSettings() (storage.GlobalSettings, error) { return query(b, b.client.GetSettings) }
-func (b *Bridge) ListProfiles(groupID int64) ([]storage.Profile, error) {
-	return query(b, func(ctx context.Context) ([]storage.Profile, error) { return b.client.ListProfiles(ctx, groupID) })
+func (b *Bridge) SetVisible(v bool)                      { b.store.SetVisible(v) }
+func (b *Bridge) DismissError()                          { b.store.DismissError() }
+func (b *Bridge) GetStatus() (*api.RuntimeStatus, error) { return query(b, b.client.GetStatus) }
+func (b *Bridge) GetSettings() (storage.GlobalSettings, error) {
+	settings, err := query(b, b.client.GetSettings)
+	return publicSettings(settings), err
 }
-func (b *Bridge) ListGroups() ([]storage.Group, error) { return query(b, b.client.ListGroups) }
+func (b *Bridge) ListProfiles(groupID int64) ([]storage.Profile, error) {
+	list, err := query(b, func(ctx context.Context) ([]storage.Profile, error) { return b.client.ListProfiles(ctx, groupID) })
+	summarizeProfiles(list)
+	return list, err
+}
+func (b *Bridge) ListGroups() ([]storage.Group, error) {
+	list, err := query(b, b.client.ListGroups)
+	summarizeGroups(list)
+	return list, err
+}
 func (b *Bridge) ListRoutingProfiles() ([]storage.RoutingProfile, error) {
 	return query(b, b.client.ListRoutingProfiles)
 }
@@ -231,7 +247,9 @@ func (b *Bridge) stopCore(ctx context.Context) error {
 	return b.store.RefreshAll(ctx)
 }
 func (b *Bridge) StopCore() error { return mutation(b, b.stopCore) }
-func (b *Bridge) CheckConnection() (*api.RuntimeStatus, error) { return mutate(b, b.client.CheckConnection) }
+func (b *Bridge) CheckConnection() (*api.RuntimeStatus, error) {
+	return mutate(b, b.client.CheckConnection)
+}
 func (b *Bridge) ToggleConnection() (ToggleResult, error) {
 	return mutateConnection(b, func(ctx context.Context) (ToggleResult, error) {
 		actual, err := b.client.GetStatus(ctx)
@@ -282,6 +300,13 @@ func (b *Bridge) SelectRouting(id int64) error {
 }
 func (b *Bridge) UpdateSettings(s storage.GlobalSettings) error {
 	return mutation(b, func(ctx context.Context) error {
+		if s.LANPassword == savedPassword {
+			current, err := b.client.GetSettings(ctx)
+			if err != nil {
+				return err
+			}
+			s.LANPassword = current.LANPassword
+		}
 		switch s.UIFontMode {
 		case "system":
 			s.UIFontFamily = ""
@@ -311,7 +336,18 @@ func (b *Bridge) UpdateSettings(s storage.GlobalSettings) error {
 	})
 }
 func (b *Bridge) SaveGroup(g storage.Group) (*storage.Group, error) {
-	return mutate(b, func(ctx context.Context) (*storage.Group, error) { return b.store.SaveGroup(ctx, g) })
+	if g.SubURL == "…" || strings.HasSuffix(g.SubURL, "/…") {
+		return nil, errors.New("请重新打开订阅编辑器")
+	}
+	return mutate(b, func(ctx context.Context) (*storage.Group, error) {
+		saved, err := b.store.SaveGroup(ctx, g)
+		if saved != nil {
+			list := []storage.Group{*saved}
+			summarizeGroups(list)
+			saved = &list[0]
+		}
+		return saved, err
+	})
 }
 func (b *Bridge) DeleteGroup(id int64) error {
 	return mutation(b, func(ctx context.Context) error { return b.store.DeleteGroup(ctx, id) })
@@ -321,13 +357,20 @@ func (b *Bridge) UpdateSubscription(id int64) (*api.UpdateSubResp, error) {
 }
 func (b *Bridge) ImportContent(groupID int64, content string) (*api.ImportResult, error) {
 	return mutate(b, func(ctx context.Context) (*api.ImportResult, error) {
-		return b.store.ImportContent(ctx, groupID, content)
+		result, err := b.store.ImportContent(ctx, groupID, content)
+		if result != nil {
+			summarizeProfiles(result.Imported)
+		}
+		return result, err
 	})
 }
+
 // PingOne requests exactly one node independently. Parallel workers can
 // return results immediately without holding the global mutation mutex.
 func (b *Bridge) PingOne(id int64) (api.PingResult, error) {
-	if id <= 0 { return api.PingResult{}, errors.New("无效节点") }
+	if id <= 0 {
+		return api.PingResult{}, errors.New("无效节点")
+	}
 	ctx, cancel := context.WithTimeout(b.ctx, 90*time.Second)
 	defer cancel()
 	select {
@@ -337,7 +380,9 @@ func (b *Bridge) PingOne(id int64) (api.PingResult, error) {
 		return api.PingResult{}, errors.New("测速请求已取消")
 	}
 	result, err := b.client.PingProfiles(ctx, api.PingReq{ProfileIDs: []int64{id}})
-	if err != nil { return api.PingResult{}, err }
+	if err != nil {
+		return api.PingResult{}, err
+	}
 	if len(result) != 1 || result[0].ProfileID != id {
 		return api.PingResult{}, errors.New("未收到请求节点的测速结果")
 	}
@@ -351,30 +396,60 @@ func (b *Bridge) PingProfiles(ids []int64) ([]api.PingResult, error) {
 	defer b.mutations.Unlock()
 	ctx, cancel := context.WithTimeout(b.ctx, 8*time.Second)
 	settings, err := b.client.GetSettings(ctx)
-	if err != nil { cancel(); return nil, err }
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	if len(ids) == 0 {
 		profiles, e := b.client.ListProfiles(ctx, 0)
-		if e != nil { cancel(); return nil, e }
-		for _, p := range profiles { ids = append(ids, p.ID) }
+		if e != nil {
+			cancel()
+			return nil, e
+		}
+		for _, p := range profiles {
+			ids = append(ids, p.ID)
+		}
 	}
 	cancel()
-	if len(ids) > 1000 { return nil, errors.New("单次最多测试 1000 个节点") }
+	if len(ids) > 1000 {
+		return nil, errors.New("单次最多测试 1000 个节点")
+	}
 	concurrency := settings.TestConcurrency
-	if concurrency < 1 || concurrency > 16 { concurrency = 8 }
+	if concurrency < 1 || concurrency > 16 {
+		concurrency = 8
+	}
 	out := make([]api.PingResult, 0, len(ids))
 	for i := 0; i < len(ids); i += concurrency {
 		end := i + concurrency
-		if end > len(ids) { end = len(ids) }
+		if end > len(ids) {
+			end = len(ids)
+		}
 		batch, done := context.WithTimeout(b.ctx, 90*time.Second)
 		results, e := b.store.PingProfiles(batch, ids[i:end])
 		done()
-		if e != nil { return out, e }
+		if e != nil {
+			return out, e
+		}
 		out = append(out, results...)
 	}
 	return out, nil
 }
 func (b *Bridge) SaveProfile(p storage.Profile) (*storage.Profile, error) {
-	return mutate(b, func(ctx context.Context) (*storage.Profile, error) { return b.store.SaveProfile(ctx, p) })
+	var flags struct {
+		Summary bool `json:"summary_only"`
+	}
+	if json.Unmarshal([]byte(p.ConfigJSON), &flags) == nil && flags.Summary {
+		return nil, errors.New("请重新打开节点编辑器")
+	}
+	return mutate(b, func(ctx context.Context) (*storage.Profile, error) {
+		saved, err := b.store.SaveProfile(ctx, p)
+		if saved != nil {
+			list := []storage.Profile{*saved}
+			summarizeProfiles(list)
+			saved = &list[0]
+		}
+		return saved, err
+	})
 }
 func (b *Bridge) DeleteProfile(id int64) error {
 	return mutation(b, func(ctx context.Context) error { return b.store.DeleteProfile(ctx, id) })
@@ -449,6 +524,7 @@ func (b *Bridge) InstallCore(req api.ManagedCoreRequest) (api.ManagedCoreVersion
 func (b *Bridge) NativeCoreConfig(kind string) (api.ManagedCoreConfig, error) {
 	return query(b, func(ctx context.Context) (api.ManagedCoreConfig, error) { return b.store.NativeCoreConfig(ctx, kind) })
 }
+
 // Native config checks and a subsequent verified restart can both need
 // geodata downloads. Keep a bounded budget for the whole user operation.
 func (b *Bridge) nativeMutation(fn func(context.Context) error) error {
@@ -601,4 +677,13 @@ func (b *Bridge) CloseWindow() error {
 	}
 	f()
 	return nil
+}
+
+func (b *Bridge) ReorderRoutingRules(rid int64, ids []int64) error {
+	return mutation(b, func(ctx context.Context) error {
+		if err := b.client.ReorderRoutingRules(ctx, rid, ids); err != nil {
+			return err
+		}
+		return b.store.RefreshAll(ctx)
+	})
 }

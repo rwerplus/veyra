@@ -55,9 +55,21 @@ export default function Routing({ snapshot, refresh }: PageProps) {
   const [nextField, setNextField] = useState("domains")
   const [ruleQuery, setRuleQuery] = useState("")
   const [test, setTest] = useState("")
+  const [destinationIP, setIP] = useState("")
+  const [process, setProcess] = useState("")
   const [result, setResult] = useState<JSONRecord | null>(null)
 
   const id = num(rec(s.settings).active_routing_id)
+  const canEdit = !["全局代理", "直连模式"].includes(str(list(s.routing_profiles).find(r => num(r.id) === id)?.name))
+  const preview = async () => {
+    setResult(null)
+    const path = process.trim()
+    const processName = path.split(/[\\/]/).pop() || ""
+    setResult(rec(await invoke<JSONValue>("TestRule", {
+      routing_profile_id: id, target: test, destination_ip: destinationIP.trim(),
+      process_name: processName, process_path: path === processName ? "" : path,
+    })))
+  }
   const allRules = list(s.routing_rules)
   const rq = ruleQuery.trim().toLowerCase()
   const filteredRules = useMemo(() => {
@@ -74,15 +86,11 @@ export default function Routing({ snapshot, refresh }: PageProps) {
     if (rq) return
     const targetIdx = idx + delta
     if (targetIdx < 0 || targetIdx >= allRules.length) return
-    const curr = allRules[idx]
-    const other = allRules[targetIdx]
-    const currOrder = num(curr.sort_order)
-    const otherOrder = num(other.sort_order)
-    const nextCurrOrder = currOrder === otherOrder ? targetIdx : otherOrder
-    const nextOtherOrder = currOrder === otherOrder ? idx : currOrder
+    const ids = allRules.map((r) => num(r.id))
+    ids.splice(targetIdx, 0, ...ids.splice(idx, 1))
     void a.run(async () => {
-      await invoke("SaveRoutingRule", { ...curr, sort_order: nextCurrOrder })
-      await invoke("SaveRoutingRule", { ...other, sort_order: nextOtherOrder })
+      await invoke("ReorderRoutingRules", id, ids)
+      setResult(null)
     }, "已调整规则优先级")
   }
   const create = () => {
@@ -123,6 +131,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
         }
       }
       await invoke("SaveRoutingRule", { ...draft, conditions_json: JSON.stringify(next) })
+      setResult(null)
       setDraft(null)
     }, "路由规则已保存")
 
@@ -130,7 +139,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
     <>
       <Header
         title="路由规则"
-        subtitle="规则模式依次匹配覆写、自定义规则和本地规则集。点击规则集可查看完整条目。"
+        subtitle="白名单依次匹配代理组覆写、自定义规则和本地规则集，未命中走代理。点击规则集可查看条目。"
         extra={
           <>
             {allRules.length > 0 && (
@@ -155,7 +164,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
                 )}
               </div>
             )}
-            <Button onClick={create} disabled={a.busy}>
+            <Button onClick={create} disabled={a.busy || !canEdit}>
               <Plus />
               新增规则
             </Button>
@@ -178,16 +187,16 @@ export default function Routing({ snapshot, refresh }: PageProps) {
           />
         </Box>
 
-        <Box title="规则命中测试" description="输入域名或 IP 地址，立即检验在当前方案下的流量出口">
+        <Box title="规则命中测试" description="按已填条件预览。缺少解析 IP、端口或进程时，实际出口可能不同。">
           <div className="flex gap-2">
             <Input
               value={test}
-              onChange={(e) => setTest(e.target.value)}
+              onChange={(e) => { setTest(e.target.value); setResult(null) }}
               placeholder="输入域名或 IP，例如 openai.com 或 192.168.1.1"
               onKeyDown={(e) => {
                 if (e.key === "Enter" && test.trim() && !a.busy) {
                   void a.run(
-                    async () => setResult(rec(await invoke<JSONValue>("TestRule", { routing_profile_id: id, target: test }))),
+                    preview,
                     "",
                     false
                   )
@@ -198,7 +207,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
               disabled={a.busy || !test.trim()}
               onClick={() =>
                 void a.run(
-                  async () => setResult(rec(await invoke<JSONValue>("TestRule", { routing_profile_id: id, target: test }))),
+                  preview,
                   "",
                   false
                 )
@@ -207,6 +216,13 @@ export default function Routing({ snapshot, refresh }: PageProps) {
               测试
             </Button>
           </div>
+          <details className="text-xs text-muted-foreground">
+            <summary className="cursor-pointer">补充目标 IP、进程（可选）</summary>
+            <div className="mt-2 flex gap-2">
+              <Input value={destinationIP} aria-label="解析后的 IP" placeholder="解析后的 IP" onChange={(e) => { setIP(e.target.value); setResult(null) }} />
+              <Input value={process} aria-label="进程名或路径" placeholder="进程名或路径" onChange={(e) => { setProcess(e.target.value); setResult(null) }} />
+            </div>
+          </details>
           {result && (
             <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs">
               <span className="font-mono font-medium text-foreground">{str(result.target)}</span>
@@ -379,7 +395,7 @@ export default function Routing({ snapshot, refresh }: PageProps) {
               <div className="border-t pt-3.5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold">匹配条件</h3>
-                  <span className="text-xs text-muted-foreground">每行填写一条记录</span>
+                  <span className="text-xs text-muted-foreground">域名和网段任一命中即可，端口、进程和规则集须同时满足</span>
                 </div>
 
                 {["域名", "地址", "应用与端口"].map((grp) => {

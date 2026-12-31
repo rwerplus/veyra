@@ -43,7 +43,7 @@ func TestBuiltInMihomoDraftAndLiveTargets(t *testing.T) {
 		Providers map[string]any `json:"rule-providers"`
 		DNS       map[string]any
 	}
-	if err = json.Unmarshal(reply.Config, &cfg); err != nil || cfg.Mode != "rule" || len(cfg.Rules) != 21 || len(cfg.Providers) != 13 || cfg.DNS["enable"] != true || cfg.DNS["listen"] != nil {
+	if err = json.Unmarshal(reply.Config, &cfg); err != nil || cfg.Mode != "rule" || len(cfg.Rules) != 21 || len(cfg.Providers) != 11 || cfg.DNS["enable"] != true || cfg.DNS["listen"] != nil {
 		t.Fatal("incomplete preset")
 	}
 	groups, err := mihomo.RuleGroupNames(reply.Config)

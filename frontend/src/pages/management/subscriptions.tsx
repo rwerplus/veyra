@@ -134,7 +134,10 @@ export default function Subscriptions({ snapshot, refresh, onOpenGroup }: PagePr
                       title="编辑订阅"
                       aria-label={"编辑 " + str(g.name)}
                       disabled={a.busy}
-                      onClick={() => setDraft(clone(g))}
+                      onClick={() => {
+                        if (!str(g.sub_url).endsWith("…")) return setDraft(clone(g))
+                        void a.run(async () => setDraft(await invoke<JSONRecord>("GroupForEdit", g.id)), "", false)
+                      }}
                     >
                       <Pencil />
                     </Button>

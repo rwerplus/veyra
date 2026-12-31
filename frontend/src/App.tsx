@@ -12,15 +12,10 @@ import { invoke, normalizeSnapshot, subscribe, type Snapshot } from "@/bridge"
 import { applyAccent } from "@/lib/accent"
 import { cleanIPCError } from "@/lib/format"
 import { usePageVisible } from "@/lib/page-visible"
-import { smoothLogo } from "@/lib/smooth-logo"
+import { BrandLogo } from "@/components/brand-logo"
 import { cn } from "@/lib/utils"
 import { NodesPage, useNodeTests, type RunAction } from "@/pages/nodes"
 import { ManagementPage } from "@/pages/management"
-import fastSVG from "../../internal/brand/assets/app-fast.svg?raw"
-import normalSVG from "../../internal/brand/assets/app-normal.svg?raw"
-import slowSVG from "../../internal/brand/assets/app-slow.svg?raw"
-import idleSVG from "../../internal/brand/assets/app-disconnected.svg?raw"
-import connectingSVG from "../../internal/brand/assets/app-connecting.svg?raw"
 
 const nav = [
   { label: "首页仪表盘", id: "home", icon: Home, items: [{ id: "home", label: "首页仪表盘" }] },
@@ -74,38 +69,6 @@ function useAppearance(s: Snapshot | null) {
     s?.settings.ui_font_mode,
     systemDark,
   ])
-}
-
-// Use the owner's original artwork including its padding, expressions and
-// square viewBox. Only the two paint values change for the monochrome theme.
-function monochromeLogo(svg: string) {
-  const themed = svg.replaceAll("url(#gradient)", "#181818").replaceAll("#1E293B", "#181818")
-  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(themed)
-}
-
-const [brandFast, brandNormal, brandSlow, brandIdle, brandConnecting] =
-  [fastSVG, normalSVG, slowSVG, idleSVG, connectingSVG].map(monochromeLogo)
-
-function BrandImage({ snapshot, pending }: { snapshot: Snapshot | null; pending: string }) {
-  const s = snapshot?.status
-  const verified = snapshot?.status_verified === true
-  const active = verified && s?.running
-  const latency = s?.active_latency_ms || 0
-  const asset =
-    pending === "连接节点" || pending === "切换节点"
-      ? brandConnecting
-      : !active
-        ? brandIdle
-        : latency > 0 && latency < 120
-          ? brandFast
-          : latency >= 260
-            ? brandSlow
-            : brandNormal
-  const logo = useRef<HTMLImageElement>(null)
-  useLayoutEffect(() => {
-    if (logo.current) return smoothLogo(logo.current, asset)
-  }, [asset])
-  return <img ref={logo} className="brand-image" src={asset} alt="" />
 }
 
 export function App() {
@@ -255,7 +218,7 @@ export function App() {
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
-            <BrandImage snapshot={snapshot} pending={pending} />
+            <BrandLogo snapshot={snapshot} pending={pending} />
           </div>
           <div className="brand-copy">
             <strong>

@@ -164,7 +164,8 @@ func TestRealHysteria2TrafficAndFailureDiagnostics(t *testing.T) {
 	if err != nil || got != "verified-hy2-loopback" || delivered.Load() != 1 {
 		t.Fatalf("real QUIC tunnel did not relay fixture: %q %v count %d", got, err, delivered.Load())
 	}
-	if ms, e := probeConfig(ctx, rawClient, target.URL+"/probe"); e != nil || ms < 1 || delivered.Load() != 2 {
+	probe := ProbeOptions{URL: target.URL + "/probe", Timeout: 7 * time.Second}
+	if ms, e := probeConfig(ctx, rawClient, probe); e != nil || ms < 1 || delivered.Load() != 2 {
 		t.Fatalf("protocol-aware probe failed: %d %v", ms, e)
 	}
 	// A wrong password must not silently fall back to direct.

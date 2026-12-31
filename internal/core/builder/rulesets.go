@@ -27,6 +27,9 @@ func ProviderTarget(p rulesets.Provider, policy storage.PolicyDocument) string {
 }
 
 func RoutingLists(rp *storage.RoutingProfile, rules []storage.RoutingRule, policy storage.PolicyDocument, lists *rulesets.Collection) ([]storage.RoutingRule, error) {
+	if PresetLists(rp) && lists != nil {
+		rules = storage.UserRoutingRules(rules)
+	}
 	if !IsRuleMode(rp) {
 		return nil, nil
 	}
@@ -34,9 +37,9 @@ func RoutingLists(rp *storage.RoutingProfile, rules []storage.RoutingRule, polic
 		if !r.Enabled {
 			continue
 		}
-		c, err := r.ParseConditions()
+		c, err := ValidatedConditions(r)
 		if err != nil {
-			return nil, fmt.Errorf("规则 %q 条件无法读取", r.Name)
+			return nil, fmt.Errorf("规则 %q：%w", r.Name, err)
 		}
 		for _, tag := range c.RuleSets {
 			if !rulesets.Known(tag) || lists.Count(tag) == 0 {
@@ -49,6 +52,10 @@ func RoutingLists(rp *storage.RoutingProfile, rules []storage.RoutingRule, polic
 	}
 	result := append([]storage.RoutingRule(nil), rules...)
 	for _, p := range rulesets.Providers() {
+		if p.Tag == "private" {
+			local, _ := json.Marshal(storage.RoutingConditions{Domains: []string{"clash.razord.top", "yacd.haishan.me"}})
+			result = append(result, storage.RoutingRule{Enabled: true, Name: "本地控制台", ConditionsJSON: string(local), Action: "direct"})
+		}
 		cond, _ := json.Marshal(storage.RoutingConditions{RuleSets: []string{p.Tag}})
 		result = append(result, storage.RoutingRule{Enabled: true, Name: p.Label + " · " + p.Tag, ConditionsJSON: string(cond), Action: ProviderTarget(p, policy)})
 	}

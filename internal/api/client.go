@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"veyra/internal/storage"
@@ -18,7 +19,10 @@ import (
 
 type Client struct {
 	address    string
+	tokenMu    sync.RWMutex
 	token      string
+	release    func() error
+	attach     func() error
 	httpClient *http.Client
 	streamHTTP *http.Client
 }
@@ -65,7 +69,7 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody any, r
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+c.credential())
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -117,8 +121,11 @@ func (c *Client) StartProfile(ctx context.Context, req StartProfileReq) (*Runtim
 }
 
 func (c *Client) CheckConnection(ctx context.Context) (*RuntimeStatus, error) {
- var out RuntimeStatus
- if err := c.doJSON(ctx, http.MethodPost, "/v1/core/check", nil, &out); err != nil { return nil, err }; return &out, nil
+	var out RuntimeStatus
+	if err := c.doJSON(ctx, http.MethodPost, "/v1/core/check", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func (c *Client) StopCore(ctx context.Context) error {
@@ -327,7 +334,7 @@ func (c *Client) SubscribeEvents(ctx context.Context, sub EventSubReq) (<-chan D
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+c.credential())
 
 	resp, err := c.streamHTTP.Do(req)
 	if err != nil {
@@ -424,4 +431,49 @@ func (c *Client) AssignNativeRule(ctx context.Context, req NativeRuleRequest) (*
 	var out RuntimeStatus
 	err := c.doJSON(ctx, http.MethodPost, "/v1/cores/rules", req, &out)
 	return &out, err
+}
+
+func (c *Client) ReorderRoutingRules(ctx context.Context, id int64, ids []int64) error {
+	return c.doJSON(ctx, http.MethodPost, "/v1/routing/order", map[string]any{"Profile": id, "IDs": ids}, nil)
+}
+
+func (c *Client) credential() string { c.tokenMu.RLock(); defer c.tokenMu.RUnlock(); return c.token }
+func (c *Client) CheckBuild(ctx context.Context, version string) error {
+	st, err := c.GetStatus(ctx)
+	if err != nil {
+		return err
+	}
+	return st.CheckBuild(version)
+}
+func (s *RuntimeStatus) CheckBuild(version string) error {
+	if s.AppBuild == version {
+		return nil
+	}
+	v := s.AppBuild
+	if v == "" {
+		v = "旧版"
+	}
+	return fmt.Errorf("客户端 %s 与后台 %s 不一致，请先从托盘退出旧版 Velora 再打开新版", version, v)
+}
+
+// Configured once by the desktop that owns the child process. Neither callback
+// nor credentials are exported to the WebView.
+func (c *Client) SetTUNHandoff(release, attach func() error) { c.release = release; c.attach = attach }
+func (c *Client) ReleaseForTUN() error {
+	if c.release == nil {
+		return fmt.Errorf("当前窗口没有后台控制权")
+	}
+	return c.release()
+}
+func (c *Client) AttachForTUN() error {
+	if c.attach == nil {
+		return fmt.Errorf("后台未就绪")
+	}
+	return c.attach()
+}
+func (c *Client) Adopt(next *Client) {
+	c.Close()
+	c.tokenMu.Lock()
+	c.token = next.credential()
+	c.tokenMu.Unlock()
 }

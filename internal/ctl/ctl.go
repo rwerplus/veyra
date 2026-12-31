@@ -12,7 +12,7 @@ import (
 	"veyra/internal/api"
 )
 
-func Run(ctx context.Context, args []string, stdout io.Writer) error {
+func Run(ctx context.Context, args []string, stdout io.Writer, expectedBuild string) error {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return nil
@@ -25,6 +25,9 @@ func Run(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	client := api.NewClient(ep.Address, token)
 	defer client.Close()
+	if err := client.CheckBuild(ctx, expectedBuild); err != nil {
+		return err
+	}
 
 	switch strings.ToLower(args[0]) {
 	case "status":

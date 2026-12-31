@@ -105,7 +105,7 @@ export function lanValidation(d: JSONRecord): string {
     return "请输入 1024–65535 且不同于本地混合代理的端口。"
   if (!/^[A-Za-z0-9_-]{1,48}$/.test(str(d.lan_username)))
     return "用户名需为 1–48 位字母、数字、下划线或连字符。"
-  if (!/^[A-Za-z0-9]{20,64}$/.test(str(d.lan_password)))
+  if (d.lan_password !== "••••••••" && !/^[A-Za-z0-9]{20,64}$/.test(str(d.lan_password)))
     return "密码需为 20–64 位字母或数字，可点击生成随机密码。"
   return ""
 }
@@ -186,7 +186,7 @@ export function WindowsNetwork({ draft, change, locked, access }: {
       <p className="leading-relaxed border-t pt-2">
         <strong>Windows TUN · {access === "admin" ? "已有管理员权限" : "需要管理员权限"}</strong>
         {" "}已内置 Wintun，无需另装服务。请先关闭其他软件的 TUN。
-        {access === "standard" && "从托盘退出 Velora，再右键以管理员身份运行。"}
+        {access === "standard" && "开启 TUN 时可选择以管理员身份重启 Velora。"}
         使用 Xray 的节点需指定出口网卡，服务器地址需为固定 IP。
       </p>
     </div>

@@ -50,6 +50,7 @@ type session struct {
 	dir        string
 	cmd        *exec.Cmd
 	done       chan struct{}
+	exitErr    error // published by closing done
 	control    controlled
 	diagnostic *limitedDiagnostic
 	secret     string
@@ -327,7 +328,7 @@ func freePort() (int, error) {
 func portAvailable(port int) error {
 	l, e := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if e != nil {
-		return errors.New("本地代理端口已被占用")
+		return startFailure("本地代理端口已被占用", e)
 	}
 	return l.Close()
 }
@@ -355,7 +356,7 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	_, err = io.Copy(h, io.LimitReader(file, 512<<20))
 	closeErr := file.Close()
 	if err != nil || closeErr != nil || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), info.SHA256) {
-		return nil, errors.New("内核文件完整性校验失败")
+		return nil, startFailure("内核文件完整性校验失败", nil)
 	}
 	ctrl, err := freePort()
 	if err != nil {
@@ -424,12 +425,13 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 	var out limitedDiagnostic
 	versionCmd.Stdout, versionCmd.Stderr = &out, &out
 	versionErr := runCoreCommand(versionCmd, nil)
+	versionContextErr := versionCtx.Err()
 	cancelVersion()
 	if versionErr != nil {
-		return nil, fmt.Errorf("无法运行内核版本检查: %w", versionErr)
+		return nil, startFailure("无法运行内核版本检查", errors.Join(versionContextErr, versionErr))
 	}
 	if out.truncated || !versionMatches(out.String(), info.Version) {
-		return nil, errors.New("真实内核版本未匹配已校验的安装版本")
+		return nil, startFailure("真实内核版本未匹配已校验的安装版本", nil)
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
@@ -445,7 +447,7 @@ func (s *Supervisor) stage(ctx context.Context, info manager.Installed, raw []by
 		if s.diagnostic != nil {
 			fmt.Fprintf(s.diagnostic, "native %s configuration diagnostic (synthetic CI only): %s\n", info.Kind, strings.ReplaceAll(diagnostic.String(), secret, "[redacted]"))
 		}
-		return nil, fmt.Errorf("%s 原生配置校验未通过（%w）", info.Kind, err)
+		return nil, startFailure("原生配置校验未通过，请检查节点参数和内核版本", errors.Join(checkCtx.Err(), err))
 	}
 	x := &session{info: info, state: State{Kind: info.Kind, Version: info.Version, Port: port}, raw: append([]byte(nil), raw...), dir: dir, done: make(chan struct{})}
 	if info.Kind != "xray" {
@@ -490,12 +492,12 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 	}
 	started := make(chan error)
 	go func() {
-		_ = runCoreCommand(x.cmd, started)
+		x.exitErr = runCoreCommand(x.cmd, started)
 		close(x.done)
 		s.exited(x)
 	}()
 	if err := <-started; err != nil {
-		return err
+		return startFailure("无法启动内核进程", err)
 	}
 	startup := 12 * time.Second
 	if x.info.Kind == "mihomo" && bytes.Contains(x.raw, []byte("rule-providers")) {
@@ -507,10 +509,10 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 	for {
 		select {
 		case <-x.done:
-			return errors.New("内核进程在启动过程中退出")
+			return startFailure("内核进程在启动过程中退出", x.exitErr)
 		case <-deadline.Done():
 			_ = s.kill(x)
-			return errors.New("未能确认内核本地监听及管理 API 已就绪")
+			return startFailure("内核本地监听或管理接口未就绪", deadline.Err())
 		default:
 		}
 		if err := waitSOCKS(deadline, x.state.Port); err == nil {
@@ -542,7 +544,7 @@ func (s *Supervisor) launch(ctx context.Context, x *session) error {
 				}
 				select {
 				case <-x.done:
-					return errors.New("核心未持续运行")
+					return startFailure("核心未持续运行", x.exitErr)
 				default:
 				}
 				x.state.Running = true

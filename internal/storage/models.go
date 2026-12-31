@@ -53,7 +53,7 @@ type RoutingProfile struct {
 	UpdatedAt       int64  `json:"updated_at"`
 }
 
-// RoutingConditions encodes the AND-between-fields, OR-within-field rule matcher.
+// RoutingConditions uses sing-box destination alternatives, AND with ports, processes and rule sets.
 type RoutingConditions struct {
 	Domains        []string `json:"domains,omitempty"`
 	DomainSuffixes []string `json:"domain_suffixes,omitempty"`

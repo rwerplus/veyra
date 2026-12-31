@@ -404,6 +404,7 @@ export default function PolicyPage({ snapshot, refresh }: PageProps) {
             ]}
           />
         </div>
+        <p className="text-xs text-muted-foreground">全局代理固定走当前节点。白名单未命中时只使用代理出口，兜底组无法保证代理时回到当前节点。</p>
         {list(d.rules).length > 0 ? (
           <div className="space-y-2 pt-1">
             {list(d.rules).map((r, i) => (

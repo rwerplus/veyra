@@ -95,7 +95,7 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		active, activeRoute := d.activeProfile, d.activeRouting
 		d.mu.RUnlock()
 		running := d.engine.Running()
-		profiles, finishMembers, err := d.stageMembers(ctx, settings, next, profiles, running && !directRouting(activeRoute))
+		profiles, finishMembers, err := d.stageMembers(ctx, settings, next, profiles, running && builder.IsRuleMode(activeRoute))
 		if err != nil {
 			writeError(w, 400, err.Error())
 			return
@@ -128,7 +128,7 @@ func (d *Daemon) handlePolicy(w http.ResponseWriter, r *http.Request) {
 		var previousProxy sysproxy.Config
 		var tunRollback func() error
 		hadTUN := d.tunSession != nil
-		applyNow := running && active != nil && (activeRoute == nil || !activeRoute.IsPreset || activeRoute.Name != "直连模式")
+		applyNow := running && active != nil && builder.IsRuleMode(activeRoute)
 		rollback := func() error {
 			var restoreErr error
 			if tunRollback != nil {

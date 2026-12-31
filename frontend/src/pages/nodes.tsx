@@ -1,4 +1,5 @@
 import { useToast } from "@/components/ui/toast"
+import { useTUNRestart } from "@/components/tun-restart"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowUpDown, ChevronDown, ClipboardPaste, FolderOpen,
@@ -16,7 +17,7 @@ import { emptyProfile, NodeEditor } from "./nodes/node-editor"
 import { NodeImportDialog } from "./nodes/node-import-dialog"
 import { HomeNodes } from "./nodes/home-nodes"
 import { NodeTable } from "./nodes/node-table"
-import { useNodeTests, type RunAction } from "./nodes/node-tests"
+import { isSummary, useNodeTests, type RunAction } from "./nodes/node-tests"
 
 export { useNodeTests, type RunAction }
 
@@ -25,7 +26,7 @@ export function NodesPage({
   snapshot,
   run,
   tests,
-  pending,
+  pending: actionPending,
   onNavigate,
   selectedId,
   setSelectedId,
@@ -42,6 +43,8 @@ export function NodesPage({
   initialGroup?: number
 }) {
   const [search, setSearch] = useState("")
+  const pending = actionPending || !!snapshot.capabilities.resuming_tun_profile
+  const restart = useTUNRestart(snapshot, run, pending)
   const [group, setGroup] = useState(initialGroup)
   useEffect(() => {
     setGroup(initialGroup)
@@ -171,6 +174,7 @@ export function NodesPage({
     const active = s.running && s.active_profile_id === p.id
     if (s.core_external && !active) return
     setSelectedId(p.id)
+    if (restart.beforeConnect(p.id)) return
     void run(active ? "断开连接" : s.running ? "切换节点" : "连接节点", () =>
       active ? invoke("StopCore") : invoke("StartProfile", p.id)
     )
@@ -206,6 +210,7 @@ export function NodesPage({
 
   return (
     <div className="nodes-page">
+      {restart.dialog}
       {home ? (
         <HomeNodes snapshot={snapshot} pending={pending} tests={tests} run={run}
           selectedId={selectedId} onSelect={setSelectedId} onConnect={connectOrSwitch}
@@ -392,11 +397,14 @@ export function NodesPage({
             pending={pending}
             onConnectOrSwitch={connectOrSwitch}
             onTestNodes={testNodes}
-            onEdit={setEditing}
+            onEdit={(p) => {
+              if (!isSummary(p)) return setEditing(p)
+              void invoke<Profile>("ProfileForEdit", p.id).then(setEditing).catch(() => setError("节点读取失败，请刷新重试。"))
+            }}
             onDelete={setDeleting}
             onInstallXray={installXray}
             onCopyShareURI={(p, uri) =>
-              void invoke("CopyText", uri).then(() => setNotice(`已复制「${p.name}」分享链接`)).catch(() => setError("复制失败，请检查剪贴板。"))
+              void (isSummary(p) ? invoke("CopyProfileLink", p.id) : invoke("CopyText", uri)).then(() => setNotice(`已复制「${p.name}」分享链接`)).catch(() => setError("复制失败，请检查剪贴板。"))
             }
           />
         )}

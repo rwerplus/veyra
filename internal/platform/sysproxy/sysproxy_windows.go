@@ -97,6 +97,16 @@ func (m *windowsManager) Recover(dir string) error {
 }
 
 func (m *windowsManager) Apply(cfg Config) error {
+	return m.apply(cfg, false)
+}
+
+// ApplyIfDisabled is used only when leaving TUN. Another application may have
+// taken ownership while Velora was using the virtual adapter alone.
+func (m *windowsManager) ApplyIfDisabled(cfg Config) error {
+	return m.apply(cfg, true)
+}
+
+func (m *windowsManager) apply(cfg Config, onlyIfDisabled bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -126,6 +136,9 @@ func (m *windowsManager) Apply(cfg Config) error {
 	}
 	if m.orig != nil && before != m.last {
 		return m.externalChange(before)
+	}
+	if onlyIfDisabled && m.orig == nil && before.Enable.Number != 0 {
+		return errors.New("Windows 已启用其他系统代理，已保留原设置")
 	}
 	if m.orig == nil {
 		original := before

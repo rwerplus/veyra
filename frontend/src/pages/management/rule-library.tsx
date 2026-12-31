@@ -58,7 +58,7 @@ export function RuleLibrary({ snapshot, refresh }: PageProps) {
     "当前模式未启用" : !live ? "连接时加载" : lib.applied ? "已加载" : "待重新连接"
   return (
     <Box title={"本地规则集 · " + lib.lists.filter((f) => f.count > 0).length + " / " + lib.lists.length + "  ·  " + total.toLocaleString() + " 条"}
-      description={"Loyalsoldier · 每天自动更新 · " + time(lib.updated) + " · " + state}
+      description={"Loyalsoldier 白名单 · " + (lib.bundled ? "内置离线版" : "每天自动更新") + " · " + time(lib.updated) + " · " + state}
       extra={<Button variant="outline" size="sm" disabled={updating || !snapshot.status_verified} onClick={async () => {
         setSending(true)
         try {

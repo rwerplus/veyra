@@ -9,6 +9,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { invoke } from "@/bridge"
 import { useConfirm } from "../management-confirm"
+import { WindowsLoopback } from "./windows-loopback"
 import { type JSONRecord, asList, Field, Toggle } from "../management-form"
 import {
   type PageProps, str, num, rec, clone, opts, useAction, Header, Box, TextField, BoolField, PickField,
@@ -373,7 +374,9 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                 请先停止内核并确认系统路由已恢复，再修改监听地址、端口、TUN 网络栈或网卡名称。
               </p>
             )}
-            {bool("auto_set_system_proxy", "连接节点时自动开启系统代理", "开启后点击连接即可自动接管浏览器与系统网络流量")}
+            {bool("auto_set_system_proxy", "连接节点时自动开启系统代理", status.windows_tun_access
+              ? "使用 TUN 时暂停自动开启，以兼容微软商店等应用。关闭 TUN 后会先验证连接再恢复代理。"
+              : "开启后点击连接即可自动接管浏览器与系统网络流量")}
             <Field name="系统代理绕过地址（每行一项）">
               <Textarea
                 className="font-mono text-xs"
@@ -384,6 +387,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
             </Field>
           </Box>
 
+          {snapshot.status.windows_tun_access && <WindowsLoopback action={a} />}
           <Box
             title="局域网认证共享"
             extra={
@@ -430,6 +434,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                     type={showLANPassword ? "text" : "password"}
                     autoComplete="new-password"
                     value={str(d.lan_password)}
+                    onFocus={(e) => { if (d.lan_password === "••••••••") e.target.select() }}
                     onChange={(e) => set({ ...d, lan_password: e.target.value })}
                   />
                   <Button
@@ -445,7 +450,14 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                     variant="ghost"
                     type="button"
                     size="sm"
-                    onClick={() => setShowLANPassword(!showLANPassword)}
+                    onClick={() => {
+                      if (d.lan_password !== "••••••••") return setShowLANPassword(!showLANPassword)
+                      void a.run(async () => {
+                        const value = await invoke<string>("RevealLANPassword")
+                        set({ ...d, lan_password: value })
+                        setShowLANPassword(true)
+                      }, "", false)
+                    }}
                   >
                     {showLANPassword ? "隐藏" : "显示"}
                   </Button>
@@ -458,7 +470,7 @@ export default function Settings({ snapshot, refresh, networkShortcut }: PagePro
                 variant="outline"
                 disabled={!d.lan_password || a.busy}
                 onClick={() =>
-                  void a.run(() => invoke("CopyText", str(d.lan_password)), "密码已复制到系统剪贴板", false)
+                  void a.run(() => d.lan_password === "••••••••" ? invoke("CopyLANPassword") : invoke("CopyText", str(d.lan_password)), "密码已复制到系统剪贴板", false)
                 }
               >
                 复制认证密码

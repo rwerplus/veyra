@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"regexp"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -40,11 +40,13 @@ import (
 const maxLogRingSize = 5000
 
 type Options struct {
+	TUNWorker     bool
+	AppBuild      string
 	RuleDirectory string
-	Endpoint  api.Endpoint
-	DBPath    string
-	SysProxy  sysproxy.Manager
-	StatsTick time.Duration
+	Endpoint      api.Endpoint
+	DBPath        string
+	SysProxy      sysproxy.Manager
+	StatsTick     time.Duration
 	// Test-only injection of trusted local HTTPS fixtures. Production always uses system roots.
 	connectionProbe func(context.Context, connection.Endpoint, string, time.Duration) (int, error)
 }
@@ -55,18 +57,18 @@ type subscriber struct {
 }
 
 type Daemon struct {
-	lists listCache
-	opts     Options
-	repo     *storage.Repository
-	engine   *singbox.Engine
-	external *external.Supervisor
-	cores    *manager.Manager
-	sysproxy sysproxy.Manager
-	token    string
-	connection connection.Manager
-	xrayProbeSlots chan struct{}
-	policyXrays policyRelays
-	profileXray *external.Supervisor // writes hold policyMu and mu, status reads hold mu
+	lists           listCache
+	opts            Options
+	repo            *storage.Repository
+	engine          *singbox.Engine
+	external        *external.Supervisor
+	cores           *manager.Manager
+	sysproxy        sysproxy.Manager
+	token           string
+	connection      connection.Manager
+	xrayProbeSlots  chan struct{}
+	policyXrays     policyRelays
+	profileXray     *external.Supervisor // writes hold policyMu and mu, status reads hold mu
 	realityFailures atomic.Uint64
 
 	policyMu      sync.Mutex // serializes start/stop and policy application
@@ -222,6 +224,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	mux.HandleFunc("/v1/policy", d.handlePolicy)
 	mux.HandleFunc("POST /v1/policy/connection", d.handlePolicy)
 	mux.HandleFunc("/v1/routing/rules", d.handleRoutingRules)
+	mux.HandleFunc("/v1/routing/order", d.handleRoutingOrder)
 	mux.HandleFunc("/v1/routing/test", d.handleTestRule)
 	mux.HandleFunc("/v1/routing/sets", d.handleRuleSets)
 	mux.HandleFunc("/v1/routing/preview", d.handlePreviewRouting)
@@ -273,6 +276,10 @@ func (d *Daemon) authMiddleware(next http.Handler) http.Handler {
 		got := strings.TrimPrefix(auth, "Bearer ")
 		if auth == "" || got == auth || !api.ConstantTimeTokenMatch(got, d.token) {
 			writeError(w, http.StatusUnauthorized, "unauthorized IPC request")
+			return
+		}
+		if d.opts.TUNWorker && (strings.HasPrefix(r.URL.Path, "/v1/cores/") || r.URL.Path == "/v1/backup/restore") {
+			writeError(w, http.StatusForbidden, "请退出 TUN 后台并重新打开普通窗口，再管理外部内核或还原备份")
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
@@ -411,18 +418,21 @@ func (d *Daemon) currentStatus(ctx context.Context) api.RuntimeStatus {
 	defer d.mu.RUnlock()
 
 	st := api.RuntimeStatus{
-		RuleSets: d.ruleSetStatus(),
-		Running:     d.engine.Running(),
+		TUNWorker:         d.opts.TUNWorker,
+		AppBuild:          d.opts.AppBuild,
+		TUNSplitActive:    d.tunEnabled && d.engine.UsesResolver("managed-tun-cn"),
+		RuleSets:          d.ruleSetStatus(),
+		Running:           d.engine.Running(),
 		ConnectivityState: evidence.State, ConnectivityCheckedAt: evidence.CheckedAt, ConnectivityLatencyMs: evidence.LatencyMS, ConnectivityDetail: evidence.Detail,
-		SystemProxy: proxyCfg.Enabled,
-		TUNEnabled:  d.tunEnabled && d.engine.Running(),
-		TUNOnConnect: settings.TUNOnConnect,
-		TUNState:    d.tunState,
+		SystemProxy:      proxyCfg.Enabled,
+		TUNEnabled:       d.tunEnabled && d.engine.Running(),
+		TUNOnConnect:     settings.TUNOnConnect,
+		TUNState:         d.tunState,
 		WindowsTUNAccess: platformtun.WindowsAccess(),
-		KillSwitch:  d.killSwitch,
-		AllowLAN:    d.lanVerified && settings.AllowLAN && d.engine.Running(),
-		MixedPort:   settings.MixedPort,
-		CoreType:    "sing-box", CoreVersion: EmbeddedVersion(), CoreStatsAvailable: true, CoreConnectionAvailable: true, CoreModesAvailable: true,
+		KillSwitch:       d.killSwitch,
+		AllowLAN:         d.lanVerified && settings.AllowLAN && d.engine.Running(),
+		MixedPort:        settings.MixedPort,
+		CoreType:         "sing-box", CoreVersion: EmbeddedVersion(), CoreStatsAvailable: true, CoreConnectionAvailable: true, CoreModesAvailable: true,
 		UploadBytes:     stats.UploadBytes,
 		DownloadBytes:   stats.DownloadBytes,
 		UploadRateBps:   d.upRateBps,
@@ -543,9 +553,15 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		rules []storage.RoutingRule
 	)
 	if routingID > 0 {
-		if foundRP, err := d.repo.GetRoutingProfile(ctx, routingID); err == nil {
-			rp = foundRP
-			rules, _ = d.repo.ListRoutingRules(ctx, rp.ID)
+		rp, err = d.repo.GetRoutingProfile(ctx, routingID)
+		if err != nil {
+			writeError(w, 409, "路由方案不可用，已取消连接")
+			return
+		}
+		rules, err = d.repo.ListRoutingRules(ctx, rp.ID)
+		if err != nil {
+			writeError(w, 500, "无法读取路由规则，已取消连接")
+			return
 		}
 	}
 
@@ -555,7 +571,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if d.opts.RuleDirectory != "" && builder.PresetLists(rp) && d.lists.active.Load() == nil {
-		writeError(w, 409, "本地规则集尚未就绪，请在路由规则页查看下载进度或重试。")
+		writeError(w, 409, ruleStorageError)
 		return
 	}
 	mode := activationMode{preserveProxy: req.PreserveProxyMode}
@@ -605,7 +621,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 			}()
 		}
 	}
-	allProfiles, finishMembers, err := d.stageWithPrimary(ctx, settings, policy, allProfiles, !directRouting(rp), policyRelay{*profile, relay})
+	allProfiles, finishMembers, err := d.stageWithPrimary(ctx, settings, policy, allProfiles, builder.IsRuleMode(rp), policyRelay{*profile, relay})
 	if err != nil {
 		writeError(w, 400, err.Error())
 		return
@@ -633,6 +649,7 @@ func (d *Daemon) handleStartProfile(w http.ResponseWriter, r *http.Request) {
 		writeError(w, code, err.Error())
 		return
 	}
+	d.retryRulesOnConnect()
 	d.emitStatus(ctx)
 	writeJSON(w, http.StatusOK, d.currentStatus(ctx))
 }
@@ -697,6 +714,7 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 
 	if req.TUNOnConnect != nil || req.TUNEnabled != nil {
 		choice := req.TUNOnConnect
+		resumeProxy := false
 		if choice != nil {
 			if d.engine.Running() || d.external.State().Kind != "" || d.tunSession != nil {
 				writeError(w, 409, "当前连接状态已变化，请刷新后重试")
@@ -710,6 +728,7 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 			// Retrying route recovery is not a new user preference.
 			if *req.TUNEnabled || d.tunVerified() {
 				choice = req.TUNEnabled
+				resumeProxy = !*choice && d.tunSession.resumeProxy(settings.AutoSetSystemProxy)
 			}
 			if code, err := d.switchTUN(ctx, *req.TUNEnabled, settings); err != nil {
 				d.appendLog("error", "tun", err.Error())
@@ -718,13 +737,23 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		var saveErr, restoreErr error
 		if choice != nil && settings.TUNOnConnect != *choice {
 			settings.TUNOnConnect = *choice
 			if err := d.repo.SaveSettings(ctx, settings); err != nil {
-				d.emitStatus(ctx)
-				writeError(w, 500, "未能保存下次连接的 TUN 偏好，请核对当前状态")
-				return
+				saveErr = errors.New("未能保存下次连接的 TUN 偏好，请核对当前状态")
 			}
+		}
+		if resumeProxy {
+			recovery, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			restoreErr = d.resumeSystemProxy(recovery, settings)
+			cancel()
+		}
+		if err := errors.Join(saveErr, restoreErr); err != nil {
+			d.appendLog("error", "tun", err.Error())
+			d.emitStatus(context.Background())
+			writeError(w, 409, err.Error())
+			return
 		}
 		d.emitStatus(ctx)
 		writeJSON(w, http.StatusOK, d.currentStatus(ctx))
@@ -732,6 +761,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SystemProxy != nil {
 		if *req.SystemProxy {
+			if runtime.GOOS == "windows" && d.tunSession != nil && (!d.tunVerified() || !req.ConfirmTUNProxy) {
+				writeError(w, 409, "TUN 接管后请先确认系统代理的微软应用回环风险")
+				return
+			}
 			if !d.engine.Running() && !d.external.State().Running {
 				writeError(w, http.StatusConflict, "请先启动代理核心")
 				return
@@ -761,6 +794,10 @@ func (d *Daemon) handleProxyMode(w http.ResponseWriter, r *http.Request) {
 			d.emitStatus(ctx)
 			writeError(w, http.StatusInternalServerError, proxyErr.Error())
 			return
+		}
+		if d.tunSession != nil {
+			// A manual change during TUN supersedes the earlier proxy state.
+			d.tunSession.suspendedProxy, d.tunSession.deferredAutoProxy = false, false
 		}
 		d.appendLog("info", "sysproxy", fmt.Sprintf("系统代理已切换为 %v (%s:%d)", *req.SystemProxy, settings.MixedListenAddr, settings.MixedPort))
 	}
@@ -1138,7 +1175,9 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			if xray.UsesRelay(prof, settings.XrayInterface) && settings.TestMode == "url" {
 				ms, e := d.probeXrayRelay(ctx, prof, settings)
 				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
-				if e != nil { results[idx].Error = e.Error() }
+				if e != nil {
+					results[idx].Error = e.Error()
+				}
 				return
 			}
 			if e := builder.ValidateTransport(&prof); e != nil {
@@ -1147,7 +1186,11 @@ func (d *Daemon) handlePingProfiles(w http.ResponseWriter, r *http.Request) {
 			}
 
 			if settings.TestMode == "url" {
-				ms, e := singbox.ProbeProfile(ctx, &prof, settings.TestURL, time.Duration(settings.TestTimeoutSec)*time.Second)
+				ms, e := singbox.ProbeProfile(ctx, &prof, singbox.ProbeOptions{
+					URL:        settings.TestURL,
+					Timeout:    time.Duration(settings.TestTimeoutSec) * time.Second,
+					ManagedTUN: d.tunVerified(),
+				})
 				results[idx] = api.PingResult{ProfileID: prof.ID, LatencyMs: ms}
 				if e != nil {
 					results[idx].Error = singbox.DiagnosticReason(e.Error())
@@ -1212,143 +1255,9 @@ func (d *Daemon) handleRouting(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, list)
 }
 
-func (d *Daemon) reloadRunningRoutingRules(ctx context.Context, changedRoutingID int64) {
-	if !d.engine.Running() || d.external.State().Kind != "" {
-		return
-	}
-	d.mu.RLock()
-	activeProf, activeRoute := d.activeProfile, d.activeRouting
-	d.mu.RUnlock()
-	if activeProf == nil || activeRoute == nil || (changedRoutingID > 0 && activeRoute.ID != changedRoutingID) {
-		return
-	}
-	settings, err := d.repo.LoadSettings(ctx)
-	if err != nil {
-		return
-	}
-	rules, err := d.repo.ListRoutingRules(ctx, activeRoute.ID)
-	if err != nil {
-		return
-	}
-	policy, allProfiles, err := d.readPolicyInput(ctx)
-	if err != nil {
-		return
-	}
-	allProfiles, finishMembers, err := d.stageMembers(ctx, settings, policy, allProfiles, !directRouting(activeRoute))
-	if err != nil {
-		d.appendLog("warn", "routing", "未能准备代理组传输，将在下次重连时生效")
-		return
-	}
-	defer finishMembers(false)
-	rawJSON, err := buildWithTransport(builder.BuildInput{
-		Profile:        activeProf,
-		RoutingProfile: activeRoute,
-		RoutingRules:   rules,
-		RuleSets:       d.lists.active.Load(),
-		Settings:       settings,
-		Policy:         policy,
-		PolicyProfiles: allProfiles,
-	}, d.profileXray)
-	if err != nil {
-		d.appendLog("warn", "routing", "路由规则已保存，但在线编译未通过："+singbox.DiagnosticReason(err.Error()))
-		return
-	}
-	if _, err := d.activateEmbedded(ctx, activeProf, activeRoute, settings, activationMode{preserveProxy: true}, rawJSON, d.profileXray, finishMembers); err != nil {
-		d.appendLog("warn", "routing", "路由规则已保存，将在下次重连时生效："+err.Error())
-		return
-	}
-	d.emitStatus(ctx)
-}
-
-func (d *Daemon) handleRoutingRules(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if r.Method != http.MethodGet {
-		d.policyMu.Lock()
-		defer d.policyMu.Unlock()
-	}
-	switch r.Method {
-	case http.MethodGet:
-		rid, _ := strconv.ParseInt(r.URL.Query().Get("routing_profile_id"), 10, 64)
-		if rid <= 0 {
-			settings, _ := d.repo.LoadSettings(ctx)
-			rid = settings.ActiveRoutingID
-		}
-		rules, err := d.repo.ListRoutingRules(ctx, rid)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, rules)
-	case http.MethodPost:
-		var rule storage.RoutingRule
-		if err := json.NewDecoder(r.Body).Decode(&rule); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid rule payload")
-			return
-		}
-		if rule.RoutingProfileID <= 0 {
-			settings, _ := d.repo.LoadSettings(ctx)
-			rule.RoutingProfileID = settings.ActiveRoutingID
-		}
-		rule.Name = strings.TrimSpace(rule.Name)
-		if rule.Name == "" {
-			writeError(w, http.StatusBadRequest, "规则名称不能为空")
-			return
-		}
-		conditions, err := rule.ParseConditions()
-		if err != nil {
-			writeError(w, 400, "规则条件格式无效")
-			return
-		}
-		for _, tag := range conditions.RuleSets {
-			if !rulesets.Known(tag) || d.lists.active.Load().Count(tag) == 0 {
-				writeError(w, 400, "规则集不存在或尚未下载："+tag)
-				return
-			}
-		}
-		if rule.Action == "" {
-			rule.Action = "proxy"
-		}
-		if rule.ID > 0 {
-			if err := d.repo.UpdateRoutingRule(ctx, &rule); err != nil {
-				writeError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			d.appendLog("info", "routing", fmt.Sprintf("已更新路由规则 %q (%s)", rule.Name, rule.Action))
-			d.reloadRunningRoutingRules(ctx, rule.RoutingProfileID)
-			writeJSON(w, http.StatusOK, rule)
-			return
-		}
-		created, err := d.repo.CreateRoutingRule(ctx, &rule)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		d.appendLog("info", "routing", fmt.Sprintf("已新增路由规则 %q (%s)", created.Name, created.Action))
-		d.reloadRunningRoutingRules(ctx, created.RoutingProfileID)
-		writeJSON(w, http.StatusOK, created)
-	case http.MethodDelete:
-		id, _ := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
-		if id <= 0 {
-			writeError(w, http.StatusBadRequest, "missing rule id")
-			return
-		}
-		if err := d.repo.DeleteRoutingRule(ctx, id); err != nil {
-			if errors.Is(err, storage.ErrNotFound) {
-				writeError(w, http.StatusNotFound, "rule not found")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		d.appendLog("info", "routing", fmt.Sprintf("已删除路由规则 #%d", id))
-		d.reloadRunningRoutingRules(ctx, 0)
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-	default:
-		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
-	}
-}
-
 func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
+	d.policyMu.Lock()
+	defer d.policyMu.Unlock()
 	if r.Method != http.MethodPost {
 		writeError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
@@ -1357,6 +1266,12 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid rule test request")
 		return
+	}
+	if req.DestinationIP != "" {
+		if _, err := netip.ParseAddr(req.DestinationIP); err != nil {
+			writeError(w, 400, "目标 IP 格式无效")
+			return
+		}
 	}
 	target := strings.TrimSpace(req.Target)
 	if target == "" {
@@ -1375,7 +1290,11 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "未找到当前路由方案")
 		return
 	}
-	rules, _ := d.repo.ListRoutingRules(ctx, rp.ID)
+	rules, err := d.repo.ListRoutingRules(ctx, rp.ID)
+	if err != nil {
+		writeError(w, 500, "无法读取路由规则")
+		return
+	}
 
 	policy, err := d.repo.LoadPolicy(ctx)
 	if err != nil {
@@ -1396,7 +1315,7 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 	}
 	lists := d.lists.active.Load()
 	if d.opts.RuleDirectory != "" && builder.PresetLists(rp) && lists == nil {
-		writeError(w, 409, "请等待本地规则集下载完成")
+		writeError(w, 409, ruleStorageError)
 		return
 	}
 	if lists != nil && builder.PresetLists(rp) && d.engine.Running() && !d.appliedLists(lists) {
@@ -1414,8 +1333,8 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp := evaluateRoutingTarget(req, rp, rules, lists)
-	if resp.MatchedRule == "默认兜底策略 (Final)" && rp.Name != "直连模式" && policy.DefaultTarget != "" {
-		resp.Action = policy.DefaultTarget
+	if resp.MatchedRule == "默认兜底策略 (Final)" {
+		resp.Action = builder.FinalTarget(rp, policy)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -1423,12 +1342,19 @@ func (d *Daemon) handleTestRule(w http.ResponseWriter, r *http.Request) {
 func evaluateRoutingTarget(req api.TestRuleReq, rp *storage.RoutingProfile, rules []storage.RoutingRule, lists *rulesets.Collection) api.TestRuleResp {
 	rawTarget := strings.TrimSpace(req.Target)
 	host := strings.TrimSpace(rawTarget)
+	var port uint16
 	if strings.Contains(host, "://") {
 		if u, err := url.Parse(host); err == nil && u.Host != "" {
-			host = u.Host
+			host = u.Hostname()
+			if u.Port() != "" {
+				host = u.Host
+			} else if u.Scheme == "https" {
+				port = 443
+			} else if u.Scheme == "http" {
+				port = 80
+			}
 		}
 	}
-	var port uint16
 	if h, pStr, err := net.SplitHostPort(host); err == nil {
 		host = h
 		if pNum, err := strconv.Atoi(pStr); err == nil && pNum > 0 && pNum <= 65535 {
@@ -1475,132 +1401,19 @@ func evaluateRoutingTarget(req api.TestRuleReq, rp *storage.RoutingProfile, rule
 	}
 }
 
-func matchConditions(host string, isIP bool, ip netip.Addr, port uint16, c storage.RoutingConditions, req api.TestRuleReq, lists *rulesets.Collection) (bool, string) {
-	hasAny := false
-	reasons := make([]string, 0, 2)
-
-	if len(c.RuleSets) > 0 {
-		tag := ""
-		for _, name := range c.RuleSets {
-			if lists.Match(name, host, ip, req.ProcessName) {
-				tag = name
-				break
-			}
-		}
-		if tag == "" {
-			return false, ""
-		}
-		hasAny = true
-		reasons = append(reasons, "本地规则集 "+tag)
-	}
-	for _, field := range []struct {
-		values []string
-		actual string
-	}{{c.ProcessNames, req.ProcessName}, {c.ProcessPaths, req.ProcessPath}} {
-		if len(field.values) > 0 {
-			if !slices.Contains(field.values, field.actual) {
-				return false, ""
-			}
-			hasAny = true
-			reasons = append(reasons, "匹配进程 "+field.actual)
-		}
-	}
-	if len(c.DomainRegexes) > 0 {
-		found := false
-		for _, pattern := range c.DomainRegexes {
-			if ok, _ := regexp.MatchString(pattern, host); ok {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return false, ""
-		}
-		hasAny = true
-		reasons = append(reasons, "命中域名正则")
-	}
-	if len(c.Domains) > 0 {
-		hasAny = true
-		ok := false
-		for _, d := range c.Domains {
-			if host == strings.ToLower(strings.TrimSpace(d)) {
-				ok = true
-				reasons = append(reasons, "完全匹配域名 "+d)
-				break
-			}
-		}
-		if !ok {
-			return false, ""
-		}
-	}
-	if len(c.DomainSuffixes) > 0 {
-		hasAny = true
-		ok := false
-		for _, s := range c.DomainSuffixes {
-			suf := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(s)), ".")
-			if host == suf || strings.HasSuffix(host, "."+suf) {
-				ok = true
-				reasons = append(reasons, "命中域名后缀 ."+suf)
-				break
-			}
-		}
-		if !ok {
-			return false, ""
-		}
-	}
-	if len(c.DomainKeywords) > 0 {
-		hasAny = true
-		ok := false
-		for _, kw := range c.DomainKeywords {
-			k := strings.ToLower(strings.TrimSpace(kw))
-			if k != "" && strings.Contains(host, k) {
-				ok = true
-				reasons = append(reasons, "命中关键词 "+kw)
-				break
-			}
-		}
-		if !ok {
-			return false, ""
-		}
-	}
-	if len(c.IPCIDRs) > 0 {
-		hasAny = true
-		if !isIP {
-			return false, ""
-		}
-		ok := false
-		for _, raw := range c.IPCIDRs {
-			if pfx, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil && pfx.Contains(ip) {
-				ok = true
-				reasons = append(reasons, "命中网段 "+raw)
-				break
-			}
-		}
-		if !ok {
-			return false, ""
-		}
-	}
-	if len(c.Ports) > 0 {
-		hasAny = true
-		if port == 0 {
-			return false, ""
-		}
-		ok := false
-		for _, p := range c.Ports {
-			if p == port {
-				ok = true
-				reasons = append(reasons, fmt.Sprintf("命中端口 %d", p))
-				break
-			}
-		}
-		if !ok {
-			return false, ""
-		}
-	}
-	if !hasAny {
+func matchConditions(host string, _ bool, ip netip.Addr, port uint16, c storage.RoutingConditions, req api.TestRuleReq, lists *rulesets.Collection) (bool, string) {
+	if !builder.MatchFields(c, host, ip, port, req.ProcessName, req.ProcessPath) {
 		return false, ""
 	}
-	return true, strings.Join(reasons, " 且 ")
+	if len(c.RuleSets) > 0 {
+		for _, name := range c.RuleSets {
+			if lists.Match(name, host, ip, req.ProcessName) {
+				return true, "本地规则集 " + name
+			}
+		}
+		return false, ""
+	}
+	return true, "内核匹配条件命中"
 }
 
 func (d *Daemon) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
@@ -1637,6 +1450,14 @@ func (d *Daemon) handlePreviewRouting(w http.ResponseWriter, r *http.Request) {
 	policy, allProfiles, err := d.readPolicyInput(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rp == nil {
+		writeError(w, 404, "未找到路由方案")
+		return
+	}
+	if d.opts.RuleDirectory != "" && builder.PresetLists(rp) && d.lists.active.Load() == nil {
+		writeError(w, 409, ruleStorageError)
 		return
 	}
 	raw, err := builder.Build(builder.BuildInput{

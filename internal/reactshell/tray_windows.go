@@ -106,8 +106,8 @@ func darkSystemTaskbar() bool {
 	return err != nil || value == 0
 }
 func trayArtwork(state string, dynamic, dark bool) ([]byte, error) {
-	// Connected sessions invert the two tones only when requested.
-	return assets.ICO(state, dark != (dynamic && state != "disconnected"))
+	// Use the frameless tray artwork with a transparent-cutout status dot.
+	return assets.TrayICO(state, dark, dynamic)
 }
 
 func privateIconTemp(dataDir string) (func(), error) {

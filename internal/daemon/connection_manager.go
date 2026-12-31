@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime"
 	"slices"
 	"strconv"
 	"time"
@@ -136,6 +137,25 @@ func (d *Daemon) applyVerifiedSystemProxy(ctx context.Context, settings storage.
 	return nil
 }
 
+func (d *Daemon) resumeSystemProxy(ctx context.Context, settings storage.GlobalSettings) error {
+	if d.sysproxy.Current().Enabled {
+		return nil
+	}
+	if err := d.verifyRunningPath(ctx, settings); err != nil {
+		return fmt.Errorf("TUN 已关闭，连接验证失败，未接管系统代理：%w", err)
+	}
+	apply := d.sysproxy.Apply
+	if m, ok := d.sysproxy.(interface{ ApplyIfDisabled(sysproxy.Config) error }); ok {
+		apply = m.ApplyIfDisabled
+	}
+	if err := apply(sysproxy.Config{
+		Enabled: true, Host: settings.MixedListenAddr, Port: settings.MixedPort, Bypass: settings.SystemProxyBypass,
+	}); err != nil {
+		return fmt.Errorf("TUN 已关闭，未能恢复系统代理：%w", err)
+	}
+	return nil
+}
+
 func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg sysproxy.Config) error {
 	if !cfg.Enabled {
 		return nil
@@ -152,8 +172,16 @@ func (d *Daemon) restorePreviousProxy(settings storage.GlobalSettings, cfg syspr
 }
 
 type activationMode struct {
+	persistRules  func() error
 	preserveProxy bool
 	startTUN      bool
+}
+
+func (m activationMode) needsSystemProxy(owned, automatic, hadTUN bool) bool {
+	// WinINET points to localhost, which Store apps may not be allowed to
+	// reach. Respect an explicit request for both, but never add it on a
+	// TUN connection, node change or reload just because auto-connect is on.
+	return owned || (automatic && !m.preserveProxy && !(runtime.GOOS == "windows" && (m.startTUN || hadTUN)))
 }
 
 // activateEmbedded is the profile transition coordinator. Configuration is
@@ -171,7 +199,7 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	previousRaw := d.engine.CurrentConfig()
 	previousProxy := d.sysproxy.Current()
 	hadTUN := d.tunSession != nil
-	needProxy := previousProxy.Enabled || (settings.AutoSetSystemProxy && !mode.preserveProxy)
+	needProxy := mode.needsSystemProxy(previousProxy.Enabled, settings.AutoSetSystemProxy, hadTUN)
 	// The HTTPS check already performs its own SOCKS handshake. Never reuse
 	// cached connectivity evidence, even for a repeated selection.
 	verify := func() error {
@@ -277,7 +305,23 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 	}
 	// A cold TUN start needs the active relays for its checks. Don't replace
 	// the last working profile in storage until those checks have succeeded.
-	if !mode.startTUN && d.repo.SaveSettings(ctx, settings) != nil {
+	if mode.persistRules != nil {
+		// Keep the previous live session available until OS state and storage agree.
+		if needProxy {
+			if err = d.sysproxy.Apply(previousProxy); err != nil {
+				return reject(errors.New("系统代理重新应用失败"))
+			}
+			needProxy = false
+		}
+		if err = mode.persistRules(); err != nil {
+			if previousProxy.Enabled {
+				if e := d.sysproxy.Restore(); e != nil {
+					return 500, fmt.Errorf("规则写入和代理恢复失败：%w", e)
+				}
+			}
+			return reject(err)
+		}
+	} else if !mode.startTUN && d.repo.SaveSettings(ctx, settings) != nil {
 		return reject(errors.New("无法保存当前节点设置"))
 	}
 	finishMembers(true)
@@ -301,6 +345,9 @@ func (d *Daemon) activateEmbedded(ctx context.Context, profile *storage.Profile,
 		// Only a cold start can enter here. Never leave a partial connection
 		// or apply the automatic system proxy if the requested TUN failed.
 		code, err := d.switchTUN(ctx, true, settings)
+		if err == nil && runtime.GOOS == "windows" {
+			d.tunSession.deferredAutoProxy = settings.AutoSetSystemProxy
+		}
 		if err == nil && d.repo.SaveSettings(ctx, settings) != nil {
 			code, err = 500, errors.New("无法保存当前节点设置")
 		}

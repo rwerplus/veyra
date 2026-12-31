@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { PingResult, Profile, Snapshot } from "@/bridge"
 import { latency } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { needsXray, rawURIOf, serverPortsOf } from "./node-tests"
+import { isSummary, needsXray, rawURIOf, serverPortsOf } from "./node-tests"
 
 export function NodeTable({
   shown,
@@ -234,7 +234,7 @@ export function NodeTable({
                       <DropdownMenuItem disabled={isPinging} onSelect={() => onTestNodes([p.id])}>
                         <Gauge /> 延迟测速
                       </DropdownMenuItem>
-                      {shareURI && (
+                      {(shareURI || isSummary(p, "has_raw_uri")) && (
                         <DropdownMenuItem onSelect={() => onCopyShareURI(p, shareURI)}>
                           <Copy /> 复制分享链接
                         </DropdownMenuItem>

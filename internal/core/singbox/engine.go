@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -57,6 +58,7 @@ type LogSink func(level, message string)
 // Engine wraps an embedded sing-box instance with atomic start, stop, hot-reload,
 // and live connection + traffic accounting.
 type Engine struct {
+	lifecycle  sync.Mutex
 	mu         sync.Mutex
 	instance   *box.Box
 	cancel     context.CancelFunc
@@ -66,6 +68,8 @@ type Engine struct {
 	tracker    *trafficTracker
 	logSink    LogSink
 	cacheDir   string
+	listPaths  map[string]string
+	dnsTags    map[string]bool
 }
 
 // NewEngine creates a new embedded sing-box core manager.
@@ -86,6 +90,8 @@ func (e *Engine) Start(ctx context.Context, rawJSON []byte) error {
 // still handles traffic. The daemon may veto the swap before any old socket
 // is closed. It serializes transitions and owns the system proxy.
 func (e *Engine) StartWithHandoff(ctx context.Context, rawJSON []byte, beforeSwap func() error) error {
+	e.lifecycle.Lock()
+	defer e.lifecycle.Unlock()
 	runCtx, cancel := context.WithCancel(include.Context(ctx))
 	opts, err := builder.ParseAndValidate(runCtx, rawJSON)
 	if err != nil {
@@ -101,32 +107,39 @@ func (e *Engine) StartWithHandoff(ctx context.Context, rawJSON []byte, beforeSwa
 		cancel()
 		return err
 	}
-	cacheDir := filepath.Join(os.TempDir(), "veyra-core-"+hex.EncodeToString(nonce[:]))
-	if err = api.PreparePrivateDir(cacheDir); err != nil {
-		cancel()
-		return fmt.Errorf("prepare core diagnostics cache: %w", err)
-	}
-	cleanupCache := true
-	defer func() {
-		if cleanupCache {
-			_ = os.RemoveAll(cacheDir)
+	// One private cache per connection session. sing-box keeps Fake-IP in
+	// shared buckets. Rotate cache IDs so selector choices never carry over.
+	generation := hex.EncodeToString(nonce[:])
+	cacheDir := e.cacheDir
+	if cacheDir == "" {
+		cacheDir = filepath.Join(os.TempDir(), "veyra-core-"+generation)
+		if err = api.PreparePrivateDir(cacheDir); err != nil {
+			cancel()
+			return err
 		}
-	}()
+
+		defer func() {
+			if e.cacheDir != cacheDir {
+				_ = os.RemoveAll(cacheDir)
+			}
+		}()
+		path := filepath.Join(cacheDir, "cache.db")
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			cancel()
+			return err
+		}
+		if err = file.Close(); err != nil {
+			cancel()
+			return err
+		}
+		if err = api.SecurePrivateFile(path); err != nil {
+			cancel()
+			return err
+		}
+	}
 	cacheFile := filepath.Join(cacheDir, "cache.db")
-	cache, err := os.OpenFile(cacheFile, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		cancel()
-		return err
-	}
-	if err = cache.Close(); err != nil {
-		cancel()
-		return err
-	}
-	if err = api.SecurePrivateFile(cacheFile); err != nil {
-		cancel()
-		return err
-	}
-	opts.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{Enabled: true, Path: cacheFile}, ClashAPI: &option.ClashAPIOptions{}}
+	opts.Experimental = &option.ExperimentalOptions{CacheFile: &option.CacheFileOptions{Enabled: true, Path: cacheFile, CacheID: generation, StoreFakeIP: true}, ClashAPI: &option.ClashAPIOptions{}}
 	if opts.Log == nil {
 		opts.Log = &option.LogOptions{Level: "info"}
 	}
@@ -158,10 +171,6 @@ func (e *Engine) StartWithHandoff(ctx context.Context, rawJSON []byte, beforeSwa
 
 	if e.instance != nil {
 		_ = e.instance.Close()
-		if e.cacheDir != "" {
-			_ = os.RemoveAll(e.cacheDir)
-			e.cacheDir = ""
-		}
 		if e.cancel != nil {
 			e.cancel()
 		}
@@ -181,7 +190,21 @@ func (e *Engine) StartWithHandoff(ctx context.Context, rawJSON []byte, beforeSwa
 
 	e.instance = inst
 	e.cacheDir = cacheDir
-	cleanupCache = false
+	e.listPaths = make(map[string]string)
+	if opts.Route != nil {
+		for _, set := range opts.Route.RuleSet {
+			for _, tag := range set.Tag {
+				e.listPaths[tag] = set.LocalOptions.Path
+			}
+		}
+	}
+	e.dnsTags = make(map[string]bool)
+	if opts.DNS != nil {
+		for _, server := range opts.DNS.Servers {
+			e.dnsTags[server.Tag] = true
+		}
+	}
+
 	e.cancel = cancel
 	e.running = true
 	e.configJSON = append([]byte(nil), rawJSON...)
@@ -194,6 +217,22 @@ func (e *Engine) emitLog(level, message string) {
 	if e.logSink != nil {
 		e.logSink(level, message)
 	}
+}
+
+// Status polling only needs the approved list paths and active resolver
+// tags. Avoid copying and reparsing the entire credential-bearing JSON.
+func (e *Engine) RuleSetPaths() map[string]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.running {
+		return nil
+	}
+	return maps.Clone(e.listPaths)
+}
+func (e *Engine) UsesResolver(tag string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.running && e.dnsTags[tag]
 }
 
 // CurrentConfig copies the last successfully applied configuration; callers
@@ -215,17 +254,20 @@ func (e *Engine) Reload(ctx context.Context, rawJSON []byte) error {
 
 // Stop terminates the running sing-box instance and releases all sockets.
 func (e *Engine) Stop() error {
+	e.lifecycle.Lock()
+	defer e.lifecycle.Unlock()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	if e.instance == nil {
-		e.running = false
-		return nil
+	var err error
+	if e.instance != nil {
+		err = e.instance.Close()
 	}
-	err := e.instance.Close()
 	if e.cacheDir != "" {
 		_ = os.RemoveAll(e.cacheDir)
 		e.cacheDir = ""
+		e.listPaths = nil
+		e.dnsTags = nil
 	}
 	if e.cancel != nil {
 		e.cancel()

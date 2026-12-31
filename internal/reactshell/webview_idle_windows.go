@@ -49,10 +49,15 @@ var (
 	delSubclass   = controlsDLL.NewProc("RemoveWindowSubclass")
 	nextSubclass  = controlsDLL.NewProc("DefSubclassProc")
 	viewUser32    = windows.NewLazySystemDLL("user32.dll")
+	viewKernel32  = windows.NewLazySystemDLL("kernel32.dll")
 	viewVisible   = viewUser32.NewProc("IsWindowVisible")
 	viewIconic    = viewUser32.NewProc("IsIconic")
 	setViewTimer  = viewUser32.NewProc("SetTimer")
 	killViewTimer = viewUser32.NewProc("KillTimer")
+	loadImageW    = viewUser32.NewProc("LoadImageW")
+	getSysMetric  = viewUser32.NewProc("GetSystemMetrics")
+	sendMsgW      = viewUser32.NewProc("SendMessageW")
+	getModHandle  = viewKernel32.NewProc("GetModuleHandleW")
 	viewProc      = windows.NewCallback(webViewWindowProc)
 	viewWindows   sync.Map // HWND -> *idleView, owned by the window thread
 )
@@ -76,6 +81,7 @@ func installWebViewIdle(ctx context.Context) {
 		if ok, _, _ := addSubclass.Call(hwnd, viewProc, viewProc, 0); ok != 0 {
 			v := &idleView{browser: browser}
 			viewWindows.Store(hwnd, v)
+			applyWindowIcon(hwnd)
 			v.update(hwnd, viewProc)
 		}
 	})
@@ -89,8 +95,11 @@ func webViewWindowProc(hwnd, msg, wp, lp, id, _ uintptr) uintptr {
 		wmWindowPosChanged = 0x0047
 		wmNCDestroy        = 0x0082
 		wmTimer            = 0x0113
+		wmDPIChanged       = 0x02E0
 	)
 	switch msg {
+	case wmDPIChanged:
+		applyWindowIcon(hwnd)
 	case wmWindowPosChanged:
 		if val, ok := viewWindows.Load(hwnd); ok {
 			val.(*idleView).update(hwnd, id)
@@ -137,4 +146,37 @@ func (v *idleView) update(hwnd, id uintptr) {
 	// put_IsVisible(TRUE) also resumes a suspended WebView and resets its
 	// memory target, even if TrySuspend was still in flight when restored.
 	_ = v.browser.Show()
+}
+
+// applyWindowIcon binds the embedded #1 group icon at exact big/small shell
+// metrics so Wails' default #3 lookup does not leave a blurry or missing icon.
+func applyWindowIcon(hwnd uintptr) {
+	const (
+		wmSetIcon  = 0x0080
+		iconSmall  = 0
+		iconBig    = 1
+		imageIcon  = 1
+		lrShared   = 0x8000
+		smCXIcon   = 11
+		smCYIcon   = 12
+		smCXSmIcon = 49
+		smCYSmIcon = 50
+	)
+	if loadImageW.Find() != nil || getSysMetric.Find() != nil || sendMsgW.Find() != nil || getModHandle.Find() != nil {
+		return
+	}
+	hInst, _, _ := getModHandle.Call(0)
+	if hInst == 0 {
+		return
+	}
+	cxBig, _, _ := getSysMetric.Call(smCXIcon)
+	cyBig, _, _ := getSysMetric.Call(smCYIcon)
+	if hBig, _, _ := loadImageW.Call(hInst, 1, imageIcon, cxBig, cyBig, lrShared); hBig != 0 {
+		sendMsgW.Call(hwnd, wmSetIcon, iconBig, hBig)
+	}
+	cxSm, _, _ := getSysMetric.Call(smCXSmIcon)
+	cySm, _, _ := getSysMetric.Call(smCYSmIcon)
+	if hSm, _, _ := loadImageW.Call(hInst, 1, imageIcon, cxSm, cySm, lrShared); hSm != 0 {
+		sendMsgW.Call(hwnd, wmSetIcon, iconSmall, hSm)
+	}
 }

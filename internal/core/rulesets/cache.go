@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,6 +34,7 @@ type fileRecord struct {
 type manifest struct {
 	Folder  string                `json:"folder"`
 	Updated int64                 `json:"updated"`
+	Bundled bool                  `json:"bundled,omitempty"`
 	Files   map[string]fileRecord `json:"files"`
 }
 
@@ -64,13 +67,29 @@ func readChecked(dir, name, sum string) ([]byte, error) {
 	return data, nil
 }
 
+// Existing installations have two additional blacklist files. Validate
+// the required eleven and leave the older cache intact for rollback.
+func validManifestFiles(files map[string]fileRecord) bool {
+	for _, p := range providers {
+		if _, ok := files[p.Tag]; !ok {
+			return false
+		}
+	}
+	for tag := range files {
+		if !Known(tag) && tag != "gfw" && tag != "tld-not-cn" {
+			return false
+		}
+	}
+	return true
+}
+
 func readManifest(dir string) (manifest, error) {
 	var m manifest
 	b, err := readFile(dir, manifestName, 32<<10)
 	if err != nil {
 		return m, err
 	}
-	if json.Unmarshal(b, &m) != nil || !folderPattern.MatchString(m.Folder) || len(m.Files) != len(providers) || m.Updated <= 0 || m.Updated > time.Now().Add(time.Hour).Unix() {
+	if json.Unmarshal(b, &m) != nil || !folderPattern.MatchString(m.Folder) || !validManifestFiles(m.Files) || m.Updated <= 0 || m.Updated > time.Now().Add(time.Hour).Unix() {
 		return m, errors.New("本地规则清单无效")
 	}
 	return m, nil
@@ -89,7 +108,7 @@ func load(dir string, m manifest) (*Collection, error) {
 	if st, err := os.Lstat(base); err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
 		return nil, errors.New("规则集目录无效")
 	}
-	c := &Collection{Directory: base, Updated: m.Updated, lists: make(map[string]list)}
+	c := &Collection{Directory: base, Updated: m.Updated, Bundled: m.Bundled, lists: make(map[string]list)}
 	for _, p := range providers {
 		record := m.Files[p.Tag]
 		if record.Count <= 0 {
@@ -138,9 +157,22 @@ func download(ctx context.Context, client *http.Client, base, tag string) ([]byt
 // Update stages a complete generation and switches one manifest only after all
 // sources have compiled and the local sing-box reader has loaded every binary.
 func Update(ctx context.Context, dir string) (*Collection, error) {
+	return UpdateVia(ctx, dir, netip.AddrPort{})
+}
+
+// UpdateVia only accepts a verified local mixed listener. With no active
+// listener, go directly to the fixed HTTPS sources, ignoring proxy env vars.
+func UpdateVia(ctx context.Context, dir string, proxy netip.AddrPort) (*Collection, error) {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConnsPerHost: 4}
+	if proxy != (netip.AddrPort{}) {
+		if !proxy.Addr().IsLoopback() || proxy.Port() == 0 || proxy.Addr().Zone() != "" {
+			return nil, errors.New("无效的本地规则更新代理")
+		}
+		transport.Proxy = http.ProxyURL(&url.URL{Scheme: "socks5", Host: proxy.String()})
+	}
 	client := &http.Client{
 		Timeout:       18 * time.Second,
-		Transport:     &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, MaxIdleConnsPerHost: 4},
+		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
@@ -170,6 +202,10 @@ func Update(ctx context.Context, dir string) (*Collection, error) {
 type fetch func(context.Context, string) ([]byte, error)
 
 func update(ctx context.Context, dir string, get fetch) (*Collection, error) {
+	return publish(ctx, dir, 0, get)
+}
+
+func publish(ctx context.Context, dir string, snapshotTime int64, get fetch) (*Collection, error) {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return nil, err
 	}
@@ -188,7 +224,10 @@ func update(ctx context.Context, dir string, get fetch) (*Collection, error) {
 		}
 	}()
 	m := manifest{Folder: filepath.Base(stage), Files: make(map[string]fileRecord)}
-	previous, _ := readManifest(dir)
+	var previous manifest
+	if snapshotTime == 0 {
+		previous, _ = readManifest(dir)
+	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	var mu sync.Mutex
@@ -223,7 +262,11 @@ func update(ctx context.Context, dir string, get fetch) (*Collection, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	m.Updated = time.Now().Unix()
+	m.Updated = snapshotTime
+	m.Bundled = snapshotTime != 0
+	if m.Updated == 0 {
+		m.Updated = time.Now().Unix()
+	}
 	c, err := load(dir, m)
 	if err != nil {
 		return nil, err

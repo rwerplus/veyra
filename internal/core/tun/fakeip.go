@@ -16,10 +16,10 @@ const (
 // Keep the real DoH transport as both final and default_domain_resolver.
 // In particular, a proxy endpoint or outbound dial must never resolve to a
 // synthetic address. No additional OS listener is needed.
-func configureDNS(dns map[string]any, opts Options, routes []any, detour string) error {
+func configureDNS(dns map[string]any, opts Options, routes, outbounds []any, detour string) error {
 	var scope *dnsScope
 	if opts.SplitDNS {
-		scope = domesticScope(routes, opts.DirectDNS)
+		scope = domesticScope(routes, outbounds, opts.DirectDNS)
 	}
 	if !opts.FakeIP && !opts.ParallelDNS && scope == nil {
 		return nil
@@ -62,7 +62,7 @@ func configureDNS(dns map[string]any, opts Options, routes []any, detour string)
 		servers = append(servers, map[string]any{"type": "fakeip", "tag": fakeTag, "inet4_range": fakeIPv4, "inet6_range": fakeIPv6})
 		// FakeIP maps A/AAAA and returns empty HTTPS/SVCB responses so
 		// address hints cannot bypass the mapping. Keep OS cache lifetime
-		// short because this engine's mappings are scoped to its instance.
+		// short because a complete disconnect ends the private mapping cache.
 		rules = append(rules, map[string]any{"inbound": InboundTag, "query_type": []string{"A", "AAAA", "HTTPS", "SVCB"}, "action": "route", "server": fakeTag, "rewrite_ttl": 1})
 	} else if opts.ParallelDNS {
 		servers = append(servers, dnsServer(remoteAltTag, remoteAlternate, detour))

@@ -8,8 +8,12 @@ import (
 	"veyra/internal/reactshell"
 )
 
-func runGUI(ctx context.Context, client *api.Client, version, dataDir string) error {
-	return reactshell.RunGUI(ctx, client, version, dataDir)
+func awaitTUNRestart(args []string) (<-chan struct{}, error) {
+	return reactshell.AwaitTUNRestart(args)
+}
+
+func runGUI(ctx context.Context, client *api.Client, version, dataDir string, owned bool) error {
+	return reactshell.RunGUI(ctx, client, version, dataDir, owned)
 }
 
 const guiDescription = "React + shadcn/ui via Wails"

@@ -33,7 +33,7 @@ const dnsConfig = {
   "proxy-server-nameserver": [...domesticNameservers, ...foreignNameservers],
   "nameserver-policy": {
     "geosite:private,cn,geolocation-cn": domesticNameservers,
-    "geosite:google,youtube,telegram,gfw,geolocation-!cn": foreignNameservers,
+    "geosite:google,youtube,telegram,geolocation-!cn": foreignNameservers,
   },
 };
 // 规则集通用配置
@@ -88,18 +88,6 @@ const ruleProviders = {
     url: "https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/private.txt",
     path: "./rulesets/loyalsoldier/private.yaml",
   },
-  gfw: {
-    ...ruleProviderCommon,
-    behavior: "domain",
-    url: "https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/gfw.txt",
-    path: "./rulesets/loyalsoldier/gfw.yaml",
-  },
-  "tld-not-cn": {
-    ...ruleProviderCommon,
-    behavior: "domain",
-    url: "https://fastly.jsdelivr.net/gh/Loyalsoldier/clash-rules@release/tld-not-cn.txt",
-    path: "./rulesets/loyalsoldier/tld-not-cn.yaml",
-  },
   telegramcidr: {
     ...ruleProviderCommon,
     behavior: "ipcidr",
@@ -133,16 +121,16 @@ const rules = [
   "DOMAIN-SUFFIX,xn--ngstr-lra8j.com,节点选择", // Google Play下载服务
   "DOMAIN-SUFFIX,github.io,节点选择", // Github Pages
   "DOMAIN,v2rayse.com,节点选择", // V2rayse节点工具
-  // Loyalsoldier 规则集
+  // 与内嵌内核使用相同的白名单顺序
+  "RULE-SET,applications,全局直连",
+  "DOMAIN,clash.razord.top,全局直连",
+  "DOMAIN,yacd.haishan.me,全局直连",
+  "RULE-SET,private,全局直连",
   "RULE-SET,reject,广告过滤",
-  "RULE-SET,icloud,微软服务",
+  "RULE-SET,icloud,苹果服务",
   "RULE-SET,apple,苹果服务",
   "RULE-SET,google,谷歌服务",
   "RULE-SET,proxy,节点选择",
-  "RULE-SET,gfw,节点选择",
-  "RULE-SET,tld-not-cn,节点选择",
-  "RULE-SET,applications,全局直连",
-  "RULE-SET,private,全局直连",
   "RULE-SET,direct,全局直连",
   "RULE-SET,lancidr,全局直连,no-resolve",
   "RULE-SET,cncidr,全局直连,no-resolve",
@@ -283,12 +271,12 @@ function main(config) {
       name: "苹果服务",
       type: "select",
       proxies: [
+        "全局直连",
         "节点选择",
         "延迟选优",
         "故障转移",
         "负载均衡(散列)",
         "负载均衡(轮询)",
-        "全局直连",
       ],
       "include-all": true,
       icon: "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/apple.svg",
@@ -332,7 +320,6 @@ function main(config) {
         "故障转移",
         "负载均衡(散列)",
         "负载均衡(轮询)",
-        "全局直连",
       ],
       "include-all": true,
       icon: "https://fastly.jsdelivr.net/gh/clash-verge-rev/clash-verge-rev.github.io@main/docs/assets/icons/fish.svg",

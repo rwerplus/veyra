@@ -33,10 +33,12 @@ async function setup(page:Page,state:Snapshot){
   const listeners=new Map<string,Set<(...args:unknown[])=>void>>()
   const emit=()=>{for(const f of listeners.get("veyra:state")??[])f(qa.snapshot)}
   const clone=()=>JSON.parse(JSON.stringify(qa.snapshot))
+  let resumeProxy=false
   const record=(method:string,args:unknown[])=>qa.calls.push({method,args})
   const bridge:Record<string,(...args:any[])=>Promise<any>>={
    SetFavorite:async(id:number,on:boolean)=>{record("SetFavorite",[id,on]);const ids=new Set(qa.snapshot.settings.favorite_ids);if(on)ids.add(id);else ids.delete(id);qa.snapshot.settings.favorite_ids=[...ids];emit()},
    SetAutoStart:async(on:boolean)=>{record("SetAutoStart",[on]);qa.snapshot.capabilities.auto_start=on;emit()},
+   RestartForTUN:async(action:string,id:number)=>{record("RestartForTUN",[action,id]);if(qa.rejectTUN)throw Error("已取消管理员授权，当前连接未更改")},
    Snapshot:async()=>clone(),RefreshAll:async()=>clone(),
    PingOne:async(id:number)=>{record("PingOne",[id]);await new Promise(r=>setTimeout(r,id===1?100:400));return id===1?{profile_id:id,latency_ms:42}:{profile_id:id,latency_ms:0,error:"TLS 握手或证书校验失败"}},SetVisible:async()=>undefined,CloseWindow:async()=>{record("CloseWindow",[])},
    ListLiveConnections:async()=>{record("ListLiveConnections",[]);if(qa.rejectConnections)throw Error("测试：连接接口失效");return JSON.parse(JSON.stringify(qa.snapshot.connections))},
@@ -44,9 +46,13 @@ async function setup(page:Page,state:Snapshot){
    SetProxyMode:async(req:{system_proxy?:boolean;tun_enabled?:boolean;tun_on_connect?:boolean})=>{
     record("SetProxyMode",[req]);
     if(req.tun_enabled && qa.rejectTUN)throw Error("测试：TUN 权限不足");
-    if(req.system_proxy!==undefined)qa.snapshot.status.system_proxy=req.system_proxy
+    if(req.system_proxy!==undefined){qa.snapshot.status.system_proxy=req.system_proxy;resumeProxy=false}
     if(req.tun_on_connect!==undefined)qa.snapshot.status.tun_on_connect=req.tun_on_connect
     if(req.tun_enabled!==undefined){
+     if(qa.snapshot.status.windows_tun_access){
+      if(req.tun_enabled){resumeProxy=qa.snapshot.status.system_proxy;qa.snapshot.status.system_proxy=false}
+      else if(resumeProxy){qa.snapshot.status.system_proxy=true;resumeProxy=false}
+     }
      if(qa.snapshot.status.tun_state!=="restore_failed")qa.snapshot.status.tun_on_connect=req.tun_enabled
      qa.snapshot.status.tun_enabled=req.tun_enabled
      qa.snapshot.status.tun_state=req.tun_enabled?"active":"off"
@@ -63,7 +69,10 @@ async function setup(page:Page,state:Snapshot){
      s.tun_enabled=true
      s.tun_state="active"
     }
-    if(!s.running)s.system_proxy=qa.snapshot.settings.auto_set_system_proxy
+    if(!s.running){
+     resumeProxy=!!s.windows_tun_access&&s.tun_enabled&&qa.snapshot.settings.auto_set_system_proxy
+     s.system_proxy=qa.snapshot.settings.auto_set_system_proxy&&!resumeProxy
+    }
     s.running=true
     s.active_profile_id=id
     const p=qa.snapshot.profiles.find(p=>p.id===id)
@@ -165,7 +174,7 @@ test("TUN preselection waits for connect and is remembered across disconnects",a
  await page.screenshot({path:info.outputPath("tun-preselected.png")})
  await connect.click()
  await expect(tun).toHaveAccessibleDescription(/已接管/)
- await expect(proxy).toBeChecked()
+ await expect(proxy).not.toBeChecked()
  await connect.click()
  await expect(tun).toHaveAccessibleDescription(/已预选/)
  await expect(proxy).not.toBeChecked()
@@ -183,6 +192,61 @@ test("TUN preselection waits for connect and is remembered across disconnects",a
  await connect.click()
  await expect(proxy).toBeChecked()
  await expect(tun).not.toBeChecked()
+})
+test("Windows TUN pauses the local proxy and asks before allowing both",async({page})=>{
+ const state=fixture()
+ state.status.windows_tun_access="admin"
+ state.status.system_proxy=true
+ await setup(page,state)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ const proxy=page.getByRole("switch",{name:"系统代理"})
+ await tun.click()
+ await page.getByRole("button",{name:"确认启用"}).click()
+ await expect(tun).toBeChecked()
+ await expect(proxy).not.toBeChecked()
+ await proxy.click()
+ await expect(page.getByRole("dialog")).toContainText("微软商店")
+ await page.getByRole("button",{name:"取消",exact:true}).click()
+ await expect(proxy).not.toBeChecked()
+ await tun.click()
+ await expect(proxy).toBeChecked()
+ await tun.click()
+ await page.getByRole("button",{name:"确认启用"}).click()
+ await proxy.click()
+ await page.getByRole("button",{name:"仍然开启"}).click()
+ await expect(proxy).toBeChecked()
+ await proxy.click()
+ await tun.click()
+ await expect(proxy).not.toBeChecked()
+})
+test("Windows loopback changes require explicit per-app confirmation",async({page})=>{
+ const state=fixture()
+ state.status.windows_tun_access="admin"
+ await setup(page,state)
+ await page.evaluate(()=>{
+  const host=(window as any).go.reactshell.Bridge
+  const status={admin:true,apps:[{name:"微软商店",family:"store-fixture",allowed:false}]}
+  host.WindowsLoopbackStatus=async()=>structuredClone(status)
+  host.SetWindowsLoopback=async(family:string,allow:boolean)=>{
+   ;(window as any).__veyraQA.calls.push({method:"SetWindowsLoopback",args:[family,allow]})
+   status.apps[0].allowed=allow
+   return structuredClone(status)
+  }
+ })
+ await page.getByRole("button",{name:"系统设置",exact:true}).click()
+ await page.getByRole("tab",{name:"网络与代理"}).click()
+ await page.getByRole("button",{name:"查看应用",exact:true}).click()
+ const app=page.getByRole("switch",{name:"允许微软商店访问本机服务"})
+ await app.click()
+ await page.getByRole("button",{name:"取消",exact:true}).click()
+ await expect(app).not.toBeChecked()
+ for(const enabled of [true,false]){
+  await app.click()
+  await page.getByRole("button",{name:"确认",exact:true}).click()
+  await expect(app).toBeChecked({checked:enabled})
+ }
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls.filter((c:any)=>c.method==="SetWindowsLoopback").map((c:any)=>c.args)))
+  .toEqual([["store-fixture",true],["store-fixture",false]])
 })
 test("saved TUN preference can be cleared after a failed start without touching routes",async({page})=>{
  const state=fixture("dark","modern",100,false)
@@ -329,11 +393,11 @@ test("local lists show all categories, support paging, and use the themed condit
  state.settings.accent_color="violet"
  const samples=[
   ["reject","广告与追踪",218685],["icloud","iCloud",53],["apple","Apple 服务",165],["google","Google 服务",112],
-  ["proxy","境外代理域名",26944],["gfw","GFW 域名",4537],["tld-not-cn","境外顶级域名",817],["applications","直连应用",98],
+  ["proxy","境外代理域名",26944],["applications","直连应用",98],
   ["private","私有网络域名",132],["direct","国内直连域名",108094],["lancidr","局域网地址",28],["cncidr","中国大陆 IP",5404],["telegramcidr","Telegram IP",12],
  ] as const
- state.status.rule_sets={directory:"Velora / rulesets / loyalsoldier",updated:Math.floor(Date.now()/1000),updating:false,applied:false,
-  lists:samples.map(([tag,label,count])=>({tag,label,count,group:"",action:tag==="reject"?"block":["proxy","google","gfw","tld-not-cn","telegramcidr"].includes(tag)?"proxy":"direct"}))}
+ state.status.rule_sets={directory:"Velora / rulesets / loyalsoldier",updated:Math.floor(Date.now()/1000),updating:false,applied:false,bundled:true,
+  lists:samples.map(([tag,label,count])=>({tag,label,count,group:"",action:tag==="reject"?"block":["proxy","google","telegramcidr"].includes(tag)?"proxy":"direct"}))}
  await page.setViewportSize({width:1220,height:820})
  await setup(page,state)
  await page.evaluate(()=>{
@@ -343,7 +407,8 @@ test("local lists show all categories, support paging, and use the themed condit
  })
  await page.getByRole("button",{name:"路由策略",exact:true}).click()
  await page.getByRole("button",{name:"路由规则",exact:true}).click()
- await expect(page.getByText(/13 \/ 13.*365,081/)).toBeVisible()
+ await expect(page.getByText(/11 \/ 11.*359,727/)).toBeVisible()
+ await expect(page.getByText(/内置离线版/)).toBeVisible()
  await page.screenshot({path:info.outputPath("rule-library.png"),animations:"disabled"})
  await page.getByRole("button",{name:/国内直连域名/}).click()
  const dlg=page.getByRole("dialog")
@@ -686,19 +751,83 @@ test("Windows connection error opens an editable network setup without automatic
  expect((await settings()).mixed_port).toBe(2082)
 })
 
-test("Windows TUN explains elevation and never enables from an unprivileged daemon",async({page})=>{
+test("Windows TUN asks before restarting and preserves the live connection on UAC cancellation",async({page},info)=>{
  const s=fixture()
  s.status.windows_tun_access="standard"
  s.status.transport_core="xray"
  s.settings.xray_interface="Ethernet"
+ s.status.system_proxy=true
  await setup(page,s)
  const tun=page.getByRole("switch",{name:"TUN 模式"})
+ const dialog=page.getByRole("dialog")
  await tun.click()
- await expect(page.getByRole("dialog")).toContainText("以管理员身份运行")
+ await expect(dialog).toContainText("以管理员身份重启 Velora")
+ await expect(dialog).toContainText("重连「香港 · 测试节点」")
  await expect(page.getByRole("button",{name:"确认启用"})).toHaveCount(0)
- await page.getByRole("button",{name:"知道了"}).click()
- expect(await page.evaluate(()=>(window as any).__veyraQA.calls.some((c:any)=>c.method==="SetProxyMode"))).toBe(false)
+ await page.screenshot({path:info.outputPath("tun-admin.png"),animations:"disabled"})
+ await dialog.getByRole("button",{name:"取消",exact:true}).click()
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([])
+ await page.evaluate(()=>{(window as any).__veyraQA.rejectTUN=true})
+ await tun.click()
+ await dialog.getByRole("button",{name:"以管理员身份重启"}).click()
+ await expect(page.getByText(/已取消管理员授权/).first()).toBeVisible()
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([{method:"RestartForTUN",args:["enable",1]}])
  await expect(tun).not.toBeChecked()
+ await expect(page.getByRole("switch",{name:"系统代理"})).toBeChecked()
+ await expect(page.locator(".connect-button")).toHaveAccessibleName("断开")
+})
+
+test("Windows TUN can save just the preference and prompt for the correct profile when connecting",async({page})=>{
+ const s=fixture("light","modern",100,false)
+ s.status.windows_tun_access="standard"
+ await setup(page,s)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ const dialog=page.getByRole("dialog")
+ const calls=()=>page.evaluate(()=>(window as any).__veyraQA.calls)
+ await tun.click()
+ await dialog.getByRole("button",{name:"仅预选"}).click()
+ await expect(tun).toBeChecked()
+ await page.locator(".connect-button").click()
+ await expect(dialog).toContainText("香港 · 测试节点")
+ await dialog.getByRole("button",{name:"取消",exact:true}).click()
+ await page.getByRole("button",{name:"选择 东京 · 测试节点"}).dblclick()
+ await expect(dialog).toContainText("东京 · 测试节点")
+ await dialog.getByRole("button",{name:"以管理员身份重启"}).click()
+ await expect.poll(calls).toEqual([
+  {method:"SetProxyMode",args:[{tun_on_connect:true}]},{method:"RestartForTUN",args:["connect",2]}
+ ])
+})
+
+test("Windows TUN restart before connecting carries no node and a changed session blocks confirmation",async({page})=>{
+ const s=fixture("light","modern",100,false)
+ s.status.windows_tun_access="standard"
+ await setup(page,s)
+ const tun=page.getByRole("switch",{name:"TUN 模式"})
+ const confirm=page.getByRole("button",{name:"以管理员身份重启"})
+ await tun.click()
+ await confirm.click()
+ await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([{method:"RestartForTUN",args:["preselect",0]}])
+ await expect(tun).not.toBeChecked()
+ await tun.click()
+ await page.evaluate(async()=>{
+   const qa=(window as any).__veyraQA
+   qa.snapshot.status.running=true
+   await (window as any).go.reactshell.Bridge.CheckConnection()
+ })
+ await expect(confirm).toBeDisabled()
+})
+
+test("Windows TUN shows the selected profile and prevents duplicate starts during reconnection",async({page})=>{
+ const s=fixture("light","modern",100,false)
+ s.status.windows_tun_access="admin"
+ s.capabilities.resuming_tun_profile=2
+ await setup(page,s)
+ const header=page.getByLabel("网络控制台")
+ await expect(header).toContainText("正在启用 TUN")
+ await expect(header.locator("strong")).toHaveText("东京 · 测试节点")
+ await expect(page.locator(".connect-button")).toBeDisabled()
+ await expect(page.getByRole("switch",{name:"TUN 模式"})).toBeDisabled()
+ expect(await page.evaluate(()=>(window as any).__veyraQA.calls)).toEqual([])
 })
 
 test("Windows bound Xray only confirms TUN when the daemon permits it",async({page})=>{
@@ -841,29 +970,31 @@ test("石墨灰图标与内核版本分开显示，启动只引用已保存配�
  await setup(page,state)
  await page.evaluate(()=>{
   const host=(window as any).go.reactshell.Bridge
-  host.ManagedCoreCatalog=async()=>({embedded_version:"v1.14.11",versions:[{kind:"sing-box",version:"v1.14.10"}]})
+  host.ManagedCoreCatalog=async()=>({embedded_version:"v1.14.11",versions:[{kind:"sing-box",version:"v1.14.10",path:"C:/example/cores/sing-box/v1.14.10/sing-box.exe"}]})
   host.NativeCoreConfig=async()=>({config:'{"outbounds":[{"type":"direct","tag":"direct"}]}',revision:"checked"})
   host.StartNativeCore=async(...args:unknown[])=>{(window as any).__veyraQA.calls.push({method:"StartNativeCore",args})}
  })
  await expect(page.locator("html")).toHaveAttribute("data-accent","graphite")
- const logo=page.locator(".brand-mark img")
+ const logo=page.locator(".brand-mark svg")
  await expect(logo).toBeVisible()
- await expect.poll(()=>logo.evaluate(el=>{
-  const img=el as HTMLImageElement
-  return img.currentSrc.startsWith("data:image/png") && img.complete &&
-   img.naturalWidth===Math.round(img.getBoundingClientRect().width*devicePixelRatio) && img.naturalHeight===img.naturalWidth
- })).toBe(true)
  const art=await logo.evaluate(el=>{
-  const img=el as HTMLImageElement
-  const svg=new DOMParser().parseFromString(decodeURIComponent(img.src.split(",")[1]),"image/svg+xml")
+  const rect=el.querySelector("rect")
   const b=el.getBoundingClientRect()
-  return {viewBox:svg.documentElement.getAttribute("viewBox"),tile:svg.querySelector("rect")?.getAttribute("fill"),
-   width:b.width,height:b.height,em:parseFloat(getComputedStyle(document.documentElement).fontSize)}
+  return {
+   viewBox:el.getAttribute("viewBox"),
+   fill:rect?.getAttribute("fill")||"",
+   colorful:el.getAttribute("data-colorful"),
+   width:Math.round(b.width),
+   height:Math.round(b.height),
+   gradients:el.querySelectorAll("linearGradient").length,
+  }
  })
  expect(art.viewBox).toBe("0 0 128 128")
- expect(art.tile).toBe("#181818")
- expect(art.width).toBeCloseTo(2.05*art.em,1)
- expect(art.height).toBe(art.width)
+ expect(art.fill.startsWith("url(#")).toBe(true)
+ expect(art.gradients).toBe(1)
+ expect(art.colorful).toBe("true")
+ expect(art.width).toBe(32)
+ expect(art.height).toBe(32)
  const button=(name:string)=>page.getByRole("button",{name,exact:true})
  await button("系统设置").click()
  await button("内核管理").click()
@@ -872,6 +1003,7 @@ test("石墨灰图标与内核版本分开显示，启动只引用已保存配�
  await expect(page.getByText("内置 sing-box",{exact:true})).toBeVisible()
  await expect(page.getByText("v1.14.11",{exact:true})).toBeVisible()
  await expect(page.getByRole("combobox",{name:"已安装版本"})).toContainText("v1.14.10")
+ await expect(page.getByText("C:/example/cores/sing-box/v1.14.10/sing-box.exe",{exact:true})).toBeVisible()
  await button("启动此独立内核").click()
  await expect.poll(()=>page.evaluate(()=>(window as any).__veyraQA.calls.find((c:any)=>c.method==="StartNativeCore")?.args))
   .toEqual([{kind:"sing-box",version:"v1.14.10",expected_revision:"checked"}])

@@ -71,7 +71,9 @@ func (d *Daemon) startXrayRelay(ctx context.Context, p storage.Profile, s storag
 	supervisor := external.NewProfile(filepath.Join(d.opts.Endpoint.DataDir, root), onExit, s.XrayInterface)
 	if err = supervisor.Start(ctx, installed[0], raw, port); err != nil {
 		_ = supervisor.Stop()
-		return nil, errors.New("Xray 原生配置校验或进程启动失败，请检查内核版本和节点参数")
+		reason := "Xray " + installed[0].Version + " " + external.RelayStartReason(err)
+		d.appendLog("error", "core", reason)
+		return nil, errors.New(reason)
 	}
 	return supervisor, nil
 }

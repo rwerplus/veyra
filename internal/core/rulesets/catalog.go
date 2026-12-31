@@ -26,15 +26,13 @@ type Provider struct {
 
 // Order matters. Keep specific services before the general lists.
 var providers = []Provider{
+	{"applications", "直连应用", "direct", "direct"},
+	{"private", "私有网络域名", "direct", "direct"},
 	{"reject", "广告与追踪", "block", ""},
 	{"icloud", "iCloud", "direct", "apple"},
 	{"apple", "Apple 服务", "direct", "apple"},
 	{"google", "Google 服务", "proxy", "google"},
 	{"proxy", "境外代理域名", "proxy", "choice"},
-	{"gfw", "GFW 域名", "proxy", "choice"},
-	{"tld-not-cn", "境外顶级域名", "proxy", "choice"},
-	{"applications", "直连应用", "direct", "direct"},
-	{"private", "私有网络域名", "direct", "direct"},
 	{"direct", "国内直连域名", "direct", "direct"},
 	{"lancidr", "局域网地址", "direct", "direct"},
 	{"cncidr", "中国大陆 IP", "direct", "direct"},
@@ -55,6 +53,16 @@ func Known(tag string) bool {
 var domainPattern = regexp.MustCompile(`^[a-z0-9_-]+(\.[a-z0-9_-]+)*$`)
 var processPattern = regexp.MustCompile(`^[A-Za-z0-9_.% -]+$`)
 
+// A release may quote a plain scalar with either YAML delimiter. Do not
+// interpret escapes, tags or aliases. The field-specific validators below
+// reject nested, mismatched and escaped delimiters.
+func scalarValue(s string) string {
+	if len(s) >= 2 && (s[0] == '\'' || s[0] == '"') && s[0] == s[len(s)-1] {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
 // Parse just the flat scalar list emitted by the release feed. Reject a changed
 // grammar, unsupported matches or a single malformed line as a failed update.
 func compile(tag string, payload []byte) ([]byte, int, error) {
@@ -73,9 +81,7 @@ func compile(tag string, payload []byte) ([]byte, int, error) {
 		if !ok || len(item) > 300 || count >= 1000000 {
 			return nil, 0, fmt.Errorf("第 %d 行格式或数量异常", count+2)
 		}
-		if len(item) >= 2 && item[0] == '\'' && item[len(item)-1] == '\'' {
-			item = item[1 : len(item)-1]
-		}
+		item = scalarValue(item)
 		switch {
 		case tag == "applications":
 			name, ok := strings.CutPrefix(item, "PROCESS-NAME,")
@@ -116,6 +122,7 @@ func compile(tag string, payload []byte) ([]byte, int, error) {
 type Collection struct {
 	Directory string
 	Updated   int64
+	Bundled   bool
 	lists     map[string]list
 }
 
@@ -166,7 +173,7 @@ func (c *Collection) Search(tag, query string, offset int) (Page, error) {
 	sc.Scan()
 	page.Entries = []string{}
 	for sc.Scan() {
-		row := strings.Trim(strings.TrimPrefix(sc.Text(), "  - "), "'")
+		row := scalarValue(strings.TrimPrefix(sc.Text(), "  - "))
 		if row == "" || query != "" && !strings.Contains(strings.ToLower(row), query) {
 			continue
 		}

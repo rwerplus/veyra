@@ -106,3 +106,7 @@ export function useNodeTests(snapshot: Snapshot | null, refresh: () => Promise<v
 
   return { checks, checking, testProgress, testNodes }
 }
+
+export function isSummary(p: Profile, key = "summary_only") {
+  try { return JSON.parse(p.config_json || "{}")[key] === true } catch { return false }
+}
